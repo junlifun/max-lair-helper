@@ -1,0 +1,45 @@
+# 运行时用户数据
+data/
+运行/
+
+# 构建产物
+build/stage/
+build/launcher-work/
+build/launcher-spec/
+dist/
+release/
+runtime/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+
+# 日志/截图/缓存
+*.log
+captures/
+logs/
+*.jpg
+*.png.part
+
+# 敏感数据
+resources/keys/
+keys/
+*.keys
+
+# 宝可梦图片（改为运行时下载）
+ui/sprites/
+ui/sprites.js
+
+# 编辑器/系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 旧备份
+ui/_backup_*/
+ui/index.v2.bak

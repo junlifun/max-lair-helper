@@ -1,0 +1,2 @@
+# pokeldn 开房/手柄运行时依赖（从 vendor/pokeldn 安装）
+-r vendor/pokeldn/requirements.txt

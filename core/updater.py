@@ -1,0 +1,148 @@
+# -*- coding: utf-8 -*-
+"""安装版在线更新：GitHub Release 的 update.json + 完整 Setup.exe。
+
+只做完整包更新（不做增量、暂停续传、回滚）；便携版不启用。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import threading
+import time
+import urllib.request
+from pathlib import Path
+from typing import Any, Callable
+
+from . import paths
+
+OWNER = "junlifun"
+REPO = "max-lair-helper"
+MANIFEST = f"https://github.com/{OWNER}/{REPO}/releases/latest/download/update.json"
+UA = "MaxLairHelper-Updater/0.1.0"
+
+
+def _ver(value: str) -> tuple[int, ...]:
+    out = []
+    for part in str(value).strip().lstrip("v").split("."):
+        try:
+            out.append(int("".join(ch for ch in part if ch.isdigit()) or 0))
+        except ValueError:
+            out.append(0)
+    return tuple(out)
+
+
+class Updater:
+    def __init__(self, current_version: str, log: Callable[..., Any] | None = None):
+        self.current = str(current_version)
+        self.log = log or (lambda *a, **k: None)
+        self._lock = threading.RLock()
+        self._worker: threading.Thread | None = None
+        self._state: dict[str, Any] = {"status": "idle", "error": "", "latest": "",
+                                       "notes": "", "asset": None, "progress": 0}
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            return {"ok": True, "installed": paths.is_installed(),
+                    "current": self.current, **self._state}
+
+    def _manifest(self) -> dict[str, Any]:
+        req = urllib.request.Request(MANIFEST, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"HTTP {resp.status}")
+            raw = resp.read(1024 * 1024)
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict) or not data.get("version"):
+            raise RuntimeError("update.json 格式不对")
+        return data
+
+    def check(self) -> dict[str, Any]:
+        if not paths.is_installed():
+            return {"ok": False, "error": "便携版不支持在线更新，请手动下载新版压缩包",
+                    **self.status()}
+        try:
+            data = self._manifest()
+            latest = str(data.get("version") or "")
+            if _ver(latest) <= _ver(self.current):
+                with self._lock:
+                    self._state.update({"status": "up_to_date", "latest": latest,
+                                        "error": "", "notes": "", "asset": None})
+                return {"ok": True, "has_update": False, "latest": latest,
+                        "current": self.current}
+            setup = ((data.get("assets") or {}).get("setup") or {})
+            if not setup.get("url"):
+                raise RuntimeError("update.json 里没有 setup 资产")
+            with self._lock:
+                self._state.update({"status": "available", "latest": latest,
+                                    "notes": str(data.get("notes") or ""),
+                                    "error": "", "asset": setup})
+            return {"ok": True, "has_update": True, "latest": latest,
+                    "current": self.current, "notes": self._state["notes"],
+                    "setup": setup}
+        except Exception as exc:  # noqa: BLE001
+            with self._lock:
+                self._state.update({"status": "error", "error": str(exc)[:200]})
+            return {"ok": False, "error": str(exc)[:200], "current": self.current}
+
+    def install(self) -> dict[str, Any]:
+        if not paths.is_installed():
+            return {"ok": False, "error": "便携版不支持在线更新"}
+        with self._lock:
+            if self._worker and self._worker.is_alive():
+                return {"ok": False, "error": "更新已在下载/安装中"}
+            asset = self._state.get("asset")
+            if not asset:
+                return {"ok": False, "error": "请先检查更新"}
+            self._state.update({"status": "downloading", "progress": 0, "error": ""})
+            self._worker = threading.Thread(target=self._run_install, args=(asset,),
+                                            daemon=True, name="updater")
+            self._worker.start()
+        return {"ok": True}
+
+    def _run_install(self, asset: dict[str, Any]) -> None:
+        try:
+            url = str(asset.get("url") or "")
+            name = str(asset.get("name") or "MaxLairHelper-Setup.exe")
+            tmp = Path(os.environ.get("TEMP", str(Path.home()))) / name
+            part = tmp.with_suffix(tmp.suffix + ".part")
+            part.parent.mkdir(parents=True, exist_ok=True)
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=60) as resp, open(part, "wb") as fh:
+                total = int(resp.headers.get("Content-Length") or 0)
+                got = 0
+                while True:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    got += len(chunk)
+                    if total:
+                        with self._lock:
+                            self._state["progress"] = min(99, int(got * 100 / total))
+            size = int(asset.get("size") or 0)
+            if size and part.stat().st_size != size:
+                raise RuntimeError("下载大小校验失败")
+            sha = str(asset.get("sha256") or "").lower()
+            if sha:
+                h = hashlib.sha256()
+                with open(part, "rb") as fh:
+                    for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                        h.update(chunk)
+                if h.hexdigest().lower() != sha:
+                    raise RuntimeError("SHA256 校验失败")
+            part.replace(tmp)
+            with self._lock:
+                self._state.update({"status": "installing", "progress": 100})
+            subprocess.Popen([str(tmp), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
+                             close_fds=True)
+            time.sleep(1.5)
+            os._exit(0)
+        except Exception as exc:  # noqa: BLE001
+            with self._lock:
+                self._state.update({"status": "error", "error": str(exc)[:200]})
+            try:
+                self.log("warn", f"更新失败：{exc}")
+            except Exception:  # noqa: BLE001
+                pass

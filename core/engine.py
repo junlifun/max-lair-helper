@@ -1,0 +1,3892 @@
+﻿# -*- coding: utf-8 -*-
+"""一趟极巨大冒险的状态机。
+
+写成脚本式线程：每个阶段用“等标签 → 按键”的顺序推进，节奏参考 v2.7 脚本，
+但所有判断改为识图结果驱动，而不是固定 sleep。
+"""
+from __future__ import annotations
+
+import json
+import random
+import re
+import threading
+import time
+from difflib import SequenceMatcher
+from typing import Any, Callable
+
+import numpy as np
+
+from . import paths
+from . import settings as settings_mod
+from .ocr import ITEM_SLOTS, LAIR_BOX, MOVE_ATTR_SLOTS, ROI, OcrReader, roi_label
+
+FLOW_KEYS = ("现在就出发", "选路", "战斗开始", "保存")
+BALL_NAMES = ("精灵球", "超级球", "高级球", "大师球", "狩猎球", "等级球", "月亮球", "诱饵球",
+              "沉重球", "甜蜜球", "友友球", "梦境球", "速度球", "纪念球", "究极球", "豪华球",
+              "治愈球", "巢穴球", "重复球", "计时球", "先机球", "黑暗球", "潜水球", "捕网球", "快速球")
+BATTLE_KEYS = ("战斗", "战斗开始", "捕捉", "是否捕捉", "替换", "助威", "极巨准备", "使出")
+RESULT_KEYS = ("捉到", "冒险失败", "失去了踪影", "闪光")
+
+# 选租借页的等待节奏（秒）
+RENTAL_PAGE_TIMEOUT = 30.0     # 等「按顺序选择」出现
+RENTAL_TURN_TIMEOUT = 10.0     # 等轮到自己
+RENTAL_TURN_GUESS = 2.5        # 读不到横幅时，队长位置等这么久就直接选
+RENTAL_DONE_TIMEOUT = 75.0     # 等真人 + 两个 NPC 选完
+
+# 事件策略的日志用词：NPC 是随机遇到的，"无"表示没预设，遇到时按安全默认处理
+RESEARCHER_TEXT = {"none": "无（遇到就不换）", "keep": "不换", "swap": "换"}
+BAG_TEXT = {"none": "无（遇到就空手）", "skip": "空手", "pick": "按清单挑"}
+
+
+_DLG_DROP = set(" \t\r\n，。！？、；：,.!?;:…—～\"'（）()【】[]<>《》·")
+
+# 2026-12-05 用户要求：把本次全部改动 + 尚未实现的待办逐条写进日志，便于直接转发给别人看。
+# 启动时逐行 log("info", ...)，日志文件里搜 "ENGINE v20261205d" 就能看到整份清单。
+_CHANGELOG_V20261205D = (
+    "========== ENGINE v20261205d · 本次改动清单（完整版） ==========",
+    "【0】版本：v20261205c → v20261205d。请务必完全关掉旧进程再启动，否则跑的还是旧代码。",
+    "【1】结算退出三屏 OCR 判定（新增）：A 确认「不带回」后依次认 17-10 过场气泡 / "
+    "17-11「获得了报酬」页 / 17-13 洞口「写下了记录」；任一命中即判退出成功，不再按键。",
+    "【2】A 之后只等画面、绝不补 B：等待从 2.5 秒延长到 12 秒；只有「确定吗」确认框"
+    "重新出现（说明 A 没生效）才 B 取消重试一次，其余情况存图停下，避免滚乱列表/误开菜单。",
+    "【3】收尾阶段（_stage_restart）识别报酬页并按 A「下一步」（最多 3 次），"
+    "识别洞口记录对话后安静等下一轮，不再空等 25 秒超时。",
+    "【4】新增 OCR ROI：reward_title / reward_next / door_record，并补中文日志名。",
+    "【5】实测核对：失败帧 leave_fail_084056.jpg 能读出「之前租用的宝可梦」「都交给了研究员」；"
+    "帧差异 23.956 > 缓存阈值 6.0，排除帧缓存问题。四张参考图判据全部命中。",
+    "【6】【仍未实现·待办】结尾继续按 A：17-13 洞口写完记录后，"
+    "目前引擎只等「辛苦了」再按 A 回洞口；用户指出还需要在结尾继续按 A 推进到"
+    "「现在就出发 / 下一轮」，这一项本次仍未修改，原样记录在此，供检查。",
+    "================================================================",
+)
+
+
+# 2026-12-05e：按用户反馈补上「结尾继续按 A 推进到洞口」。
+_CHANGELOG_V20261205E = (
+    "========== ENGINE v20261205e · 本次改动清单 ==========",
+    "【0】版本：v20261205d → v20261205e。请完全关掉旧进程再启动（搜日志里的 v20261205e 确认）。",
+    "【1】收尾阶段改为自动推进：报酬页 → 按 A（下一步）；洞口记录 /「辛苦了」/ 普通对话 → 按 A；"
+    "直到看到「现在就出发」才交给进洞阶段。",
+    "【2】同一画面按 5 次 A 仍没推动 → 停下并存图 restart_fail_*.jpg，绝不在未知页面继续乱按。",
+    "【3】收尾失败不再交给下一轮：_stage_settle 里 _stage_restart 返回 False 会直接停止，"
+    "避免新一趟在报酬页/记录页上盲按 A（这就是“结尾收不干净”的原因）。",
+    "【4】「不做反应」（timeout=0）保持原来的只等不按，由玩家自己按到洞口。",
+    "================================================================",
+)
+
+
+def _dlg_norm(text: str) -> str:
+    """比较用：去掉标点和空白，只留文字。"""
+    return "".join(ch for ch in str(text) if ch not in _DLG_DROP)
+
+
+def dialog_frame(band) -> tuple[str, tuple[int, int, int, int]] | tuple[None, None]:
+    """判断这条底部带子里有没有「对话框」，并返回 (样式, 框体)。
+
+    只认两种：白底圆角框（亮、中性色）和黑底梯形条（灰 ~#333、中性色）。
+    队伍面板/招式面板/纯黑画面/战斗背景都会被排除：
+      · 非中性色（粉、棕、青）直接不算
+      · 被上下边缘裁掉的（不是完整框）不算
+      · 太窄/太矮/太方的（卡片、血条）不算
+    """
+    import cv2
+    h, w = band.shape[:2]
+    b = band[:, :, 0].astype(np.int16)
+    g = band[:, :, 1].astype(np.int16)
+    r = band[:, :, 2].astype(np.int16)
+    gray = (b + g + r) / 3.0
+    neutral = (np.maximum(np.maximum(b, g), r) - np.minimum(np.minimum(b, g), r)) < 14
+    cands = []
+    for kind, mask in (("white", neutral & (gray >= 224)),
+                       ("dark", neutral & (gray >= 38) & (gray <= 72))):
+        m = mask.astype(np.uint8)
+        n, _lab, stats, _ = cv2.connectedComponentsWithStats(m, 8)
+        for i in range(1, n):
+            x, y, bw, bh, area = stats[i]
+            if bw < w * 0.35 or bh < 55:
+                continue
+            if bw < bh * 2.0:
+                continue
+            # 白框必须是完整的一框（队伍面板会被上边裁掉）；
+            # 黑条允许贴着上边（有的系统提示就在最上面），但不能上下都贴（那是黑屏）
+            if kind == "white":
+                if y <= 2 or y + bh >= h - 2:
+                    continue
+            elif y <= 2 and y + bh >= h - 2:
+                continue
+            fill = area / float(bw * bh)
+            if fill < 0.5:
+                continue
+            cands.append((area, kind, (int(x), int(y), int(bw), int(bh))))
+    if not cands:
+        return None, None
+    _, kind, box = max(cands)
+    return kind, box
+
+
+class StopRequested(Exception):
+    pass
+
+
+class Engine:
+    def __init__(self, capture, templates, pad, on_log: Callable[[str, str, dict], None] | None = None,
+                 on_stat: Callable[[str, dict], None] | None = None,
+                 on_host: Callable[[], None] | None = None):
+        self.capture = capture
+        self.templates = templates
+        self.pad = pad
+        self.on_log = on_log
+        # on_host()：让 app 层确认"开房程序在跑"，每趟开始和进匹配界面前各叫一次
+        self.on_host = on_host
+        # on_stat("run" | "shiny", profile)：记账用，由 app 层写进 profiles.json
+        self.on_stat = on_stat
+
+        conf = settings_mod.load().get("ocr", {}) or {}
+        self.ocr = OcrReader(
+            min_score=float(conf.get("min_score") or 0.35),
+            enabled=bool(conf.get("enabled", True)),
+            tolerance=float(conf.get("tolerance") or 0.74),
+        )
+        self.my_name = str(conf.get("my_name") or "").strip()
+        # 连续帧确认：页面切换有动画，单帧可能同时像两个页面，连续两帧才动手
+        self._confirm_frames = max(1, int(conf.get("confirm_frames") or 1))
+        # 每块 ROI 最后一次识别的原始结果，超时/兜底时用来交代「到底看到了什么」
+        self._last_see: dict[str, dict[str, Any]] = {}
+        # OCR 结果缓存：画面没变就不重复跑（这台机器一次 OCR 0.6 秒，一輪 4 次就 2.4 秒）
+        self._ocr_key: tuple | None = None
+        self._ocr_val = ""
+        self._frame_tok = 0
+        self._frame_cache = None
+        self._frame_cache_at = 0.0
+        # 版本标记：改引擎后忘了重启是最常见的"改了没生效"。
+        # 启动后搜引擎日志里有没有这一行，没有就说明跑的还是旧进程。
+        # 2026-12-05：按用户要求，把本次全部改动 + 未做的待办逐条写进日志，便于直接转发。
+        for line in _CHANGELOG_V20261205D:
+            self.log("info", line)
+        for line in _CHANGELOG_V20261205E:
+            self.log("info", line)
+        # 底部对话采集（后台线程）：只看画面变化，静止且主循环空闲时才 OCR
+        self.latest_dialog: dict[str, Any] = {}
+        self._dlg_thread: threading.Thread | None = None
+        self._dlg_stop = threading.Event()
+        self._last_activity = 0.0
+        # 按键后的等待倍数：NS1 加载慢一点、NS2 快一点（设置里可切换）
+        self._speed = 1.0
+        # 出错时自动重启游戏（开关在设置/主页/小窗，随时可切）
+        self._auto_recover = False
+        self.recoveries = 0
+        # 安全停下（闪光/关底）：绝不允许自动重启游戏来“恢复”
+        self._safety_stop = False
+        # 关底闪光后的回调（由主程序注册：直接退出程序）
+        self.on_boss_shiny = None
+        self.on_notify = None
+        # 关底闪时是否直接退出程序（设置里的开关，默认开；关=只停止不退出）
+        self._boss_exit = True
+        self._boss_shiny_hit = False
+        self._guard_stop = False
+        self._take_fail = False
+        self.step_started = 0.0
+        self.progress = 0.0
+        self._progress_at = 0.0
+        self._tracked_step = None
+        self._tracked_at = 0.0
+        self._prog_group_cache = None
+        self._dlg_enabled = bool((settings_mod.load().get("dialog") or {}).get("enabled", True))
+        # 本趟捕获到的宝可梦（按顺序，最后一个是关底）：结算时用来数「有几只可以检查」
+        self._trip_catches: list[dict[str, Any]] = []
+        self.boss_shinies = 0
+        self._dlg_last_norm = ""
+        self._dlg_last_t = 0.0
+        self._dlg_seq = 0
+        self._last_small = None
+
+        self._lock = threading.RLock()
+        self._thread: threading.Thread | None = None
+        self._alive = threading.Event()
+        self._paused = threading.Event()
+        self._gate = threading.Event()
+        self._gate.set()
+        self._single_step = False
+        self._dry_run = True
+
+        self.profile: dict[str, Any] | None = None
+        self.state = "空闲"
+        # 界面用的“阶段块 / 当前等待什么”（和内部 state 分开，显示更稳定）
+        self.phase = "空闲"
+        self.step = 0
+        self.detail = ""
+        self.step_index = 0
+        self.trips = 0
+        self.wins = 0
+        self.fails = 0
+        self.shinies = 0
+        # 本次运行（点一次「开始」算一次）的计数，和 profiles.json 里的历史账本分开
+        self.session_trips = 0
+        self.session_shinies = 0
+        self._safety_stop = False
+        self._take_fail = False
+        self._guard_stop = False
+        self.trip_started = 0.0
+        self.trip_ended = 0.0        # 停下时冻结用时，别让计时器一直走
+        self.session_started = 0.0   # 本次「开始」的时间（总用时）
+        self.session_ended = 0.0
+        self.stage_started = 0.0
+        self._state_seen = ""
+        self.last_result = ""
+        self._door_missed = False
+        self._dynamaxed = False          # 本场是否已经极巨化过（每场只能一次）
+        self._move_sig = None            # 这只宝可梦已经导航到哪一招（游戏会记住）
+        self.last_action = ""
+        self.last_scores: dict[str, float] = {}
+        self.last_error = ""
+        self.frame: np.ndarray | None = None
+
+    # ---------- 对外 ----------
+    @property
+    def running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
+
+    def status(self) -> dict[str, Any]:
+        now = time.time()
+        if self.state != self._state_seen:      # 阶段变了，重置阶段计时
+            self._state_seen = self.state
+            self.stage_started = now
+        return {
+            "running": self.running,
+            "state": self.state,
+            "phase": self.phase,
+            "stage_step": int(self.step) if self.running else -1,
+            "step_elapsed": round(time.time() - self.step_started, 1) if self.running and self.step_started else 0.0,
+            "progress": round(float(getattr(self, "progress", 0.0)), 1),
+            "detail": self.detail,
+            "step": self.step_index,
+            "trips": self.trips,
+            "wins": self.wins,
+            "fails": self.fails,
+            "shinies": self.shinies,
+            "recoveries": self.recoveries,
+            "auto_recover": bool(self._auto_recover),
+            "session_trips": self.session_trips,
+            "session_shinies": self.session_shinies,
+            "elapsed": int(((now if self.running else (self.trip_ended or now)) - self.trip_started))
+            if self.trip_started else 0,
+            "stage_elapsed": int(now - self.stage_started) if self.stage_started else 0,
+            "session_elapsed": int(
+                ((now if self.running else (self.session_ended or now)) - self.session_started)
+            ) if self.session_started else 0,
+            "next_hint": self._next_hint(),
+            "last_result": self.last_result,
+            "dry_run": self._dry_run,
+            "single_step": self._single_step,
+            "paused": self._paused.is_set(),
+            "last_action": self.last_action,
+            "error": self.last_error,
+            "scores": dict(sorted(self.last_scores.items(), key=lambda kv: kv[1], reverse=True)[:10]),
+            "dialog": self.latest_dialog,
+        }
+
+    def _next_hint(self) -> str:
+        """把当前阶段翻成「它接下来要干什么」。
+
+        玩家真正关心的是下一步预期，而不是我内部叫第几步。
+        """
+        if not self.running:
+            return "等待开始"
+        s = self.state or ""
+        node = self.profile or {}
+        if "进洞" in s:
+            return "一路 A 推进 → 存档询问按「是」 → 目标列表选「不指定」"
+        if "开房" in s or "洞口" in s:
+            return "等「现在就出发」，点进去"
+        if "租借" in s:
+            return f"等轮到你，选第 {int(node.get('rental') or 1)} 只"
+        if "等队友" in s:
+            return "等其他人选完（最多 75 秒）"
+        if "选路" in s:
+            m = re.search(r"第\s*(\d+)\s*批", str(s))
+            idx = int(m.group(1)) if m else 1
+            nodes = node.get("nodes") or []
+            route = int((nodes[idx - 1] if idx - 1 < len(nodes) else {}).get("route") or 1)
+            return f"按方案选第 {route} 条路"
+        if "选招" in s or "对战" in s:
+            return "按方案出招"
+        if "捕捉" in s:
+            return "按方案投球 → 等替换界面（不换按 ↓ 选「维持现状」）"
+        if "事件" in s:
+            return "看是研究员还是背包客"
+        if "最终" in s or "BOSS" in s:
+            return "打 BOSS"
+        if "结算·等提示" in s:
+            return "等「捉到宝可梦了」→ 逐只查闪光"
+        if "结算·等你操作" in s:
+            return "在结算页，等你用虚拟按键操作（按到「辛苦了」自动继续）"
+        if "收尾" in s:
+            return "等「辛苦了」→ 按 A 回洞口"
+        if "闪光·已停" in s:
+            return "已停在闪光页，等你处理"
+        if "结算" in s:
+            take = str((node.get("settle") or {}).get("take") or "shiny")
+            return "逐只查闪光 → 带走闪光" if take != "none" else "不做反应（等你操作）"
+        return "推进中"
+
+    def mark_shiny(self, boss: bool = False) -> int:
+        """记一次闪光。
+
+        boss=False：普通宝可梦闪光（进总闪光数）
+        boss=True ：关底 BOSS 闪光（单独计数，不混进普通闪光）
+        """
+        if boss:
+            self.boss_shinies += 1
+            self.log("warn", f"★★ 关底 BOSS 闪光（累计 {self.boss_shinies} 次）")
+            if self.on_stat:
+                try:
+                    self.on_stat("shiny_boss", self.profile or {})
+                except Exception:  # noqa: BLE001
+                    pass
+            return self.boss_shinies
+        self.session_shinies += 1
+        self.shinies += 1
+        self.log("warn", f"★ 普通宝可梦闪光（本次第 {self.session_shinies} 次）")
+        if self.on_stat:
+            try:
+                self.on_stat("shiny", self.profile or {})
+            except Exception:  # noqa: BLE001
+                pass
+        return self.session_shinies
+
+    def start(self, profile: dict[str, Any], dry_run: bool = True, single_step: bool = False,
+              resume: str = "") -> bool:
+        if self.running:
+            return False
+        if self._thread is not None and self._thread.is_alive():
+            self.log("warn", "上一个任务线程还没退出，先不能再开始（再点一次「停止」或等几秒）")
+            return False
+        self.profile = profile
+        self._dry_run = bool(dry_run)
+        self._single_step = bool(single_step)
+        self._resume = str(resume or "").strip().lower()
+        self._alive.set()
+        self._paused.clear()
+        self._gate.set()
+        self.step_index = 0
+        self.last_error = ""
+        # 每次「开始」清零本次计数，历史账本在 profiles.json 里不动
+        self.session_trips = 0
+        self.session_shinies = 0
+        self.session_started = time.time()   # 本次「开始」的总用时起点
+        self.session_ended = 0.0
+        self.trip_started = 0.0
+        self.trip_ended = 0.0
+        self.stage_started = 0.0
+        self._state_seen = ""
+        self.last_result = ""
+        # ===== 铁律（用户要求写死在日志里，任何一趟都能在日志开头看到）=====
+        self.log("warn", "【铁律】① 关底 BOSS 闪光 → 立即停手、不按任何键：开关开=退出程序，开关关=停在详情页")
+        self.log("warn", "【铁律】② 关底 BOSS 没闪 → 绝不带走关底；普通闪带走失败=按卡住处理（退游戏重进继续刷）")
+        self.log("warn", "【铁律】③ 性能优先：过载先暂停，持续过载 / 长时间没动作才安全停止")
+        self._thread = threading.Thread(target=self._run, daemon=True, name="engine")
+        self._thread.start()
+        self._dlg_stop.clear()
+        if self._dlg_thread is None or not self._dlg_thread.is_alive():
+            self._dlg_thread = threading.Thread(target=self._dialog_watch_loop, daemon=True,
+                                                name="dialog-watch")
+            self._dlg_thread.start()
+        return True
+
+    def stop(self) -> None:
+        self._dlg_stop.set()
+        self._alive.clear()
+        self._gate.set()
+        self._paused.clear()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=5)
+        # 只有确认线程真的退出了才清空；否则保留引用，start() 会拒绝再开，
+        # 避免新旧两个状态机同时按同一个手柄。
+        if self._thread is not None and not self._thread.is_alive():
+            self._thread = None
+        self.session_ended = time.time()
+        self.state = "已停止"
+
+    def pause(self) -> None:
+        self._paused.set()
+        self.state = "已暂停"
+
+    def resume(self) -> None:
+        self._paused.clear()
+
+    def step(self) -> None:
+        """单步模式下放行一个动作。"""
+        self._gate.set()
+
+    # ---------- 日志 ----------
+    def log(self, level: str, message: str, **data) -> None:
+        if self.on_log:
+            self.on_log(level, message, **data)
+
+    # ---------- 基础等待 ----------
+    def _check(self) -> None:
+        self._track_step()
+        if not self._alive.is_set():
+            raise StopRequested
+        while self._paused.is_set():
+            if not self._alive.is_set():
+                raise StopRequested
+            time.sleep(0.2)
+        # 画面卡死保护：采集子进程 read 阻塞时帧会停住，所有识图都拿不到新帧，
+        # 状态机会退化成「盲按 A」。宁可停下，也别在无人值守时乱按。
+        try:
+            if self.capture.stale() > 40:
+                self.last_error = "采集画面停了 40 秒没有新帧，已停下（工具菜单里可以重连采集卡）"
+                self.log("error", self.last_error)
+                raise StopRequested
+        except AttributeError:
+            pass
+
+    def _sleep(self, ms: int) -> None:
+        end = time.time() + ms / 1000.0
+        while time.time() < end:
+            self._check()
+            time.sleep(min(0.1, max(0.01, end - time.time())))
+
+    def say(self, text: str) -> None:
+        """界面“当前在等什么”的播报（同时写进日志）。"""
+        self.detail = str(text or "")
+        self.log("act", text)
+
+    _STEP_BOUNDS = (7.2, 29.4, 52.9, 70.7, 100.0)
+    _STEP_SECONDS = (47.0, 145.0, 153.0, 116.0, 191.0)
+
+    def _progress_group(self) -> tuple[str, str, str, str]:
+        """返回 (boss, seed, config_hash, 日志文件路径)。按 boss/seed/配置 分组。"""
+        cached = getattr(self, "_prog_group_cache", None)
+        if cached:
+            return cached
+        import hashlib
+        import json as _json
+        import re as _re
+        prof = self.profile or {}
+        boss = _re.sub(r'[\\/:*?"<>|]', "_", str(prof.get("name") or "未知"))[:24] or "未知"
+        seed = _re.sub(r'[\\/:*?"<>|]', "_", str(prof.get("seed") or "random"))[:24] or "random"
+        raw = _json.dumps(prof, sort_keys=True, ensure_ascii=False, default=str)
+        cfg = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:10]
+        out = paths.logs_dir() / "steps" / boss
+        try:
+            out.mkdir(parents=True, exist_ok=True)
+            meta = out / f"{seed}_{cfg}.profile.json"
+            if not meta.exists():
+                meta.write_text(_json.dumps(prof, ensure_ascii=False, indent=2, default=str),
+                                encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
+        result = (boss, seed, cfg, str(out / f"{seed}_{cfg}.jsonl"))
+        self._prog_group_cache = result
+        return result
+
+    def _progress_pct(self) -> float:
+        """按历史中位数给当前操作算一个进度百分比（0~99）。"""
+        step = max(0, min(4, int(getattr(self, "step", 0))))
+        lo = 0.0 if step == 0 else self._STEP_BOUNDS[step - 1]
+        hi = self._STEP_BOUNDS[step]
+        exp = self._STEP_SECONDS[step] or 1.0
+        started = float(getattr(self, "step_started", 0.0) or 0.0)
+        frac = 0.0 if not started else min(1.0, max(0.0, (time.time() - started) / exp))
+        pct = lo + frac * (hi - lo)
+        if any(w in str(getattr(self, "phase", "")) for w in ("结算", "收尾")):
+            pct = max(pct, 96.0)
+        return round(min(99.0, pct), 1)
+
+    def _update_progress(self) -> None:
+        """进度只在“距上次更新满 5 秒后的第一次操作”时重算，避免每帧抖动。"""
+        now = time.time()
+        if not self._progress_at or now - self._progress_at >= 5.0:
+            self.progress = self._progress_pct()
+            self._progress_at = now
+
+    def _log_action(self, action: str) -> None:
+        """把每次按键/识别操作写进“boss+seed+配置”分组的详细进度日志。"""
+        self._update_progress()
+        if not action or getattr(self, "_dry_run", False):
+            return
+        try:
+            import json as _json
+            boss, seed, cfg, path = self._progress_group()
+            rec = {
+                "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "kind": "action",
+                "boss": boss,
+                "species": (self.profile or {}).get("species"),
+                "seed": seed,
+                "config": cfg,
+                "trip": int(self.trips) + 1,
+                "step": int(getattr(self, "step", 0)),
+                "phase": str(getattr(self, "phase", "")),
+                "action": str(action)[:120],
+                "progress": self._progress_pct(),
+                "step_elapsed": round(time.time() - (self.step_started or time.time()), 1),
+            }
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(_json.dumps(rec, ensure_ascii=False) + "\n")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _track_step(self) -> None:
+        """记录每次“进度段”切换：按 boss/seed/配置 分组写 JSONL，带时间戳和本段耗时。"""
+        now = time.time()
+        cur = int(getattr(self, "step", 0))
+        prev = getattr(self, "_tracked_step", None)
+        if prev is None:
+            self._tracked_step = cur
+            self._tracked_at = now
+            self.step_started = now
+            return
+        if cur == prev:
+            return
+        dur = max(0.0, now - (self._tracked_at or now))
+        try:
+            import json as _json
+            boss, seed, cfg, path = self._progress_group()
+            rec = {
+                "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "kind": "step",
+                "boss": boss,
+                "species": (self.profile or {}).get("species"),
+                "seed": seed,
+                "config": cfg,
+                "trip": int(self.trips) + 1,
+                "step": cur,
+                "phase": str(getattr(self, "phase", "")),
+                "duration_s": round(dur, 1),
+                "progress": self._progress_pct(),
+            }
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(_json.dumps(rec, ensure_ascii=False) + "\n")
+        except Exception:  # noqa: BLE001
+            pass
+        self._tracked_step = cur
+        self._tracked_at = now
+        self.step_started = now
+
+    def _notify(self, kind: str, name: str = "", score: float = 0.0,
+                boss: bool = False, extra: str = "", image: str = "") -> None:
+        """把“出闪/检查未完成”交给 app 发通知；绝不按键、绝不影响停手。"""
+        if not self.on_notify:
+            return
+        key = (kind, name, int(float(score)), bool(boss))
+        if key in getattr(self, "_notified", set()):
+            return
+        try:
+            self._notified.add(key)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.on_notify(kind, name, float(score), bool(boss), str(extra), str(image or ""))
+        except Exception as exc:  # noqa: BLE001
+            self.log("warn", f"通知失败：{exc}")
+
+    def _frame(self) -> np.ndarray | None:
+        # 0.12 秒内的取帧复用同一份：一次识别里会连续取好几帧，
+        # 每帧拷贝 6MB 太浪费（OCR/模板都是只读）。
+        now = time.time()
+        if getattr(self, "_frame_cache", None) is not None and now - self._frame_cache_at < 0.12:
+            return self._frame_cache
+        # 只认新鲜帧：采集卡偶尔掉帧，用过期画面做判断会点错。
+        # 原来是 2.0 秒——按键后立刻 OCR 很可能读到 2 秒前的画面（"看不清光标"的根源），
+        # 收到 1.2 秒：正常的 30/60fps 采集卡每帧只要 16~33ms，1.2 秒已经足够宽容。
+        frame = self.capture.fresh_frame(max_age=1.2)
+        if frame is not None:
+            self.frame = frame
+            # 画面变了才换 token：OCR 结果按 token 缓存，静态界面不用每轮重跑
+            try:
+                # 32 倍下采样：NPC 的小动作、光标闪烁会被平均掉，
+                # 只有真正换页（对话/列表/匹配界面）才超过阈值
+                small = frame[::32, ::32].astype(np.int16)
+                if self._last_small is not None and small.shape == self._last_small.shape:
+                    if float(np.abs(small - self._last_small).mean()) > 6.0:
+                        self._frame_tok += 1
+                        self._last_small = small
+                else:
+                    self._frame_tok += 1
+                    self._last_small = small
+            except Exception:  # noqa: BLE001
+                self._frame_tok += 1
+            self._frame_cache = frame
+            self._frame_cache_at = now
+        return frame
+
+    def _scores(self, keys) -> dict[str, float]:
+        frame = self._frame()
+        if frame is None:
+            return {}
+        results = self.templates.match_many(frame, keys)
+        return {k: r.score for k, r in results.items()}
+
+    def _hit(self, keys, threshold: float | None = None) -> tuple[str, float]:
+        self._last_activity = time.time()
+        frame = self._frame()
+        if frame is None:
+            return "", 0.0
+        results = self.templates.match_many(frame, keys)
+        self.last_scores = {k: r.score for k, r in results.items()}
+        best_key, best_score = "", 0.0
+        for key, res in results.items():
+            limit = threshold if threshold is not None else self.templates.threshold(key)
+            if res.score >= limit and res.score > best_score:
+                best_key, best_score = key, res.score
+        return best_key, best_score
+
+    def wait_for(self, keys, timeout: float, poll: float = 0.15,
+                 fallback_key: str | None = None, fallback_every: float = 0.0,
+                 confirm: int = 1) -> str:
+        """等某个标签命中；可选每 fallback_every 秒按一次 fallback_key 推进。
+
+        confirm > 1 表示要连续这么多帧都命中才认——页面切换动画会产生
+        只有一帧的假命中，靠连续帧过滤比抬高单帧阈值安全。
+        """
+        deadline = time.time() + timeout
+        next_press = time.time() + fallback_every
+        streak_key, streak = "", 0
+        while time.time() < deadline:
+            self._check()
+            key, score = self._hit(keys)
+            if key:
+                streak = streak + 1 if key == streak_key else 1
+                streak_key = key
+                if streak >= max(1, confirm):
+                    self.log("see", f"匹配·{key} 命中（{score:.0f} 分，阈值 {self.templates.threshold(key)}）"
+                                    + (f"，连续 {streak} 帧" if confirm > 1 else ""))
+                    return key
+            else:
+                streak_key, streak = "", 0
+            if fallback_key and fallback_every > 0 and time.time() >= next_press:
+                self.press(fallback_key, note="推进")
+                next_press = time.time() + fallback_every
+            time.sleep(poll)
+        # 超时：把这几张标签当前的最高分报出来，能立刻看出是「没到页面」还是「模板不准」
+        top = max(((k, v) for k, v in self.last_scores.items() if k in keys),
+                  key=lambda kv: kv[1], default=("", 0.0))
+        self.log("warn",
+                 f"匹配 {timeout:.0f}s 内未命中「{'/'.join(keys)}」"
+                 + (f"，其中「{top[0]}」最高 {top[1]:.0f} 分（阈值 {self.templates.threshold(top[0])}）"
+                    if top[0] else "，期间没有取到画面"))
+        return ""
+
+    # ---------- OCR 判页 ----------
+    def _see_ok(self, roi: str, hit: str, info: dict) -> None:
+        """识别命中：记下「看哪块 → 看到哪个词 → 置信度/耗时」，这是判页的直接依据。"""
+        self.log("see",
+                 f"识图·{roi_label(roi)} 命中「{hit}」"
+                 f"（{info.get('score', 0):.2f} / {info.get('ms', 0):.0f}ms）")
+
+    def _see_miss(self, roi: str, keywords, info: dict, why: str = "超时") -> None:
+        """识别没命中：把实际读到的原文写出来，否则没法判断是没到页面还是认错了字。"""
+        want = "/".join(keywords)
+        raw = str(info.get("raw") or "").strip()
+        if raw:
+            self.log("warn", f"识图·{roi_label(roi)} {why}未命中「{want}」，实际读到「{raw[:30]}」"
+                             f"（{info.get('score', 0):.2f}）")
+        else:
+            self.log("warn", f"识图·{roi_label(roi)} {why}未命中「{want}」，这块区域没有读出任何字")
+
+    def _ocr_text(self, roi: str, invert: bool = False) -> str:
+        frame = self._frame()
+        if frame is None:
+            return ""
+        return self.ocr.text(frame, ROI.get(roi), invert=invert)
+
+    def _ocr_here(self, roi: str, keywords, invert: bool = False,
+                  auto_invert: bool = False) -> str:
+        self._last_activity = time.time()
+        frame = self._frame()
+        if frame is None:
+            return ""
+        # 画面没换 token 就复用上次结果：静态界面上不用每轮都跑 OCR
+        key = (roi, tuple(keywords) if not isinstance(keywords, str) else keywords,
+               invert, auto_invert, self._frame_tok)
+        if key == self._ocr_key:
+            return self._ocr_val
+        info = self.ocr.probe(frame, ROI.get(roi), keywords, invert=invert,
+                              auto_invert=auto_invert)
+        self._last_see[roi] = info
+        hit = str(info.get("hit") or "")
+        self._ocr_key, self._ocr_val = key, hit
+        return hit
+
+    def _wait_ocr(self, roi: str, keywords, timeout: float, poll: float = 0.2,
+                  confirm: int | None = None, quiet: bool = False) -> str:
+        """等某块区域出现某个关键词，命中返回关键词，超时返回空串。
+
+        quiet=True 用于「试探性」等待（比如按完准备就绪看有没有进租借页），
+        超时是正常分支，不该在日志里刷一条警告。
+        """
+        need = self._confirm_frames if confirm is None else max(1, confirm)
+        deadline = time.time() + timeout
+        streak_key, streak = "", 0
+        while time.time() < deadline:
+            self._check()
+            hit = self._ocr_here(roi, keywords)
+            if hit:
+                streak = streak + 1 if hit == streak_key else 1
+                streak_key = hit
+                if streak >= need:
+                    self._see_ok(roi, hit, self._last_see.get(roi, {}))
+                    return hit
+            else:
+                streak_key, streak = "", 0
+            time.sleep(poll)
+        # quiet=True 表示「试探性等待」，超时是正常分支：既不刷警告，
+        # 也绝不能引用只在非 quiet 分支里赋值的 _last（那样会抛 UnboundLocalError，
+        # 直接把整个状态机打断）。
+        if not quiet:
+            _last = self._last_see.get(roi, {}) or {}
+            self.log("see", f"{roi} 超时：实际读到 {(_last.get('text') or '空')!r}，"
+                            f"想找 {list(keywords)}")
+            self._see_miss(roi, keywords, self._last_see.get(roi, {}),
+                           why=f"{timeout:.0f}s ")
+        return ""
+
+    def _hit_gone(self, keys, timeout: float = 3.0) -> bool:
+        """等这几块模板都消失（= 这一页真的过去了）。"""
+        end = time.time() + timeout
+        while time.time() < end:
+            if not self._hit(keys)[0]:
+                return True
+            self._sleep(250)
+        return False
+
+    def _ocr_gone(self, roi: str, keywords, timeout: float = 3.0) -> bool:
+        """等某块 ROI 读不到这些词（= 这一页真的过去了）。"""
+        end = time.time() + timeout
+        while time.time() < end:
+            if not self._ocr_here(roi, keywords):
+                return True
+            self._sleep(250)
+        return False
+
+    def _wait_text(self, roi: str, keywords, timeout: float, press: str | None = None,
+                   gap: float = 1.2, poll: float = 0.15, confirm: int | None = None) -> str:
+        """等某块区域出现关键词；等的时候可以每 gap 秒按一次键推进对话。"""
+        need = self._confirm_frames if confirm is None else max(1, confirm)
+        deadline = time.time() + timeout
+        next_press = time.time() + gap
+        streak_key, streak = "", 0
+        while time.time() < deadline:
+            self._check()
+            hit = self._ocr_here(roi, keywords)
+            if hit:
+                streak = streak + 1 if hit == streak_key else 1
+                streak_key = hit
+                if streak >= need:
+                    self._see_ok(roi, hit, self._last_see.get(roi, {}))
+                    return hit
+            else:
+                streak_key, streak = "", 0
+            if press and time.time() >= next_press:
+                self.press(press, note="推进", wait_ms=0)
+                next_press = time.time() + gap
+            time.sleep(poll)
+        self._see_miss(roi, keywords, self._last_see.get(roi, {}),
+                       why=f"{timeout:.0f}s ")
+        return ""
+
+    def press(self, buttons: str, note: str = "", wait_ms: int = 0, hold_ms: int = 90) -> None:
+        self._last_activity = time.time()
+        self._check()
+        if self._single_step:
+            self._gate.clear()
+            self.state = f"单步等待：{buttons}" + (f"（{note}）" if note else "")
+            while not self._gate.is_set():
+                if not self._alive.is_set():
+                    raise StopRequested
+                time.sleep(0.1)
+        self.step_index += 1
+        self.last_action = f"{buttons}" + (f"（{note}）" if note else "")
+        if self._dry_run:
+            self.log("dry", f"[演练] 按键 {self.last_action}", step=self.step_index)
+        else:
+            self.pad.press(buttons, ms=hold_ms)
+            self.log("act", f"按键 {self.last_action}", step=self.step_index)
+        self._log_action(note or buttons)
+        if wait_ms:
+            self._sleep(int(wait_ms * getattr(self, "_speed", 1.0)))
+
+    def _dialog_text(self) -> str:
+        return _dlg_norm((self.latest_dialog or {}).get("text") or "")
+
+    def _wait_dialog_text(self, words, timeout: float) -> bool:
+        end = time.time() + timeout
+        while time.time() < end:
+            t = self._dialog_text()
+            if any(w in t for w in words):
+                return True
+            self._sleep(120)
+        return False
+
+    def _press_step(self, key: str = "A", note: str = "推进对话", timeout: float = 2.0) -> bool:
+        """稳健按键：按一次，等对话框换句；换句了返回 True，超时返回 False（不重按）。"""
+        prev = self._dlg_seq
+        self.press(key, note=note, wait_ms=250)
+        end = time.time() + timeout
+        while time.time() < end:
+            self._check()
+            if self._dlg_seq != prev:
+                return True
+            self._sleep(100)
+        return False
+
+    def _press_step_probe(self, key: str, note: str, timeout: float,
+                          probe: Callable[[], bool]) -> bool:
+        """按一次，然后「对话换句」或「probe 命中」任一发生就立刻返回。
+
+        用途：推进对话时，菜单/白面板一出现就该马上回主循环去识别，
+        不需要等满 timeout。原来那种「按一下等满 2 秒」就是洞口顿 5 秒的主因。
+        """
+        prev = self._dlg_seq
+        self.press(key, note=note, wait_ms=200)
+        end = time.time() + timeout
+        n = 0
+        while time.time() < end:
+            self._check()
+            if self._dlg_seq != prev:
+                return True
+            n += 1
+            if n % 2 == 0 and probe():     # 隔一次查，别把 1080p 拷贝做成每 100ms 一次
+                return True
+            self._sleep(100)
+        return False
+
+    # ---------- 统一原语：先确认 → 等稳定 → 按键 → 再确认 ----------
+    # 规矩：锚点没出现就一个键都不按；按完必须验证；验证不过只重按同一个键一次，
+    # 绝不顺手补方向键（补一下就可能把光标挪到关底、或在菜单里选中「带走」）。
+    def _roi_ok(self, roi: str, keywords, invert: bool = False) -> Callable[[], bool]:
+        return lambda: bool(self._ocr_here(roi, keywords, invert=invert))
+
+    def _await(self, cond: Callable[[], bool], timeout: float, poll_ms: int = 150) -> bool:
+        end = time.time() + timeout
+        while time.time() < end:
+            self._check()
+            if cond():
+                return True
+            self._sleep(poll_ms)
+        return False
+
+    def _await_gone(self, cond: Callable[[], bool], timeout: float, poll_ms: int = 150) -> bool:
+        end = time.time() + timeout
+        while time.time() < end:
+            self._check()
+            if not cond():
+                return True
+            self._sleep(poll_ms)
+        return False
+
+    def _stable(self, quiet_ms: int = 280, timeout: float = 2.0) -> bool:
+        """画面稳定：连续 quiet_ms 内帧 token 不再变化。
+
+        按键前先等这一下，专治「动画没播完就按」。注意光标闪烁、血条抖动
+        会被 32 倍下采样抹平，所以小动画不会被误判成"还在变"。
+        """
+        end = time.time() + timeout
+        tok = self._frame_tok
+        last_change = time.time()
+        while time.time() < end:
+            self._check()
+            self._frame()          # 触发 token 更新
+            if self._frame_tok != tok:
+                tok = self._frame_tok
+                last_change = time.time()
+            elif (time.time() - last_change) * 1000.0 >= quiet_ms:
+                return True
+            self._sleep(60)
+        return False
+
+    def press_when(self, key: str, anchor, expect=None, note: str = "",
+                   timeout: float = 3.0, retry: int = 1, wait_ms: int = 400,
+                   dump_tag: str = "", settle_ms: int = 280) -> bool:
+        """先确认锚点 → 等画面稳定 → 按键 → 验证结果。
+
+        anchor / expect 可以是 (roi, keywords) 元组，也可以是 callable() -> bool。
+        expect 为 None 时，用「锚点消失」当作这一步生效。
+        锚点不成立：一个键都不按，存图后返回 False（由调用方决定停下还是换路）。
+        """
+        cond = anchor if callable(anchor) else (lambda: bool(self._ocr_here(*anchor)))
+        if not self._await(cond, timeout):
+            self.log("error", f"锚点没出现 → 没按键（{note or key}）")
+            if dump_tag:
+                self._dump_frame(dump_tag)
+            return False
+        if not self._stable(settle_ms):
+            self.log("warn", f"{note or key}：画面仍在变，多等了一下再按")
+        for i in range(retry + 1):
+            self.press(key, note=note, wait_ms=wait_ms)
+            if expect is None:
+                ok = self._await_gone(cond, 2.2)
+            else:
+                exp = expect if callable(expect) else (lambda: bool(self._ocr_here(*expect)))
+                ok = self._await(exp, 2.2)
+            if ok:
+                return True
+            if i < retry:
+                self.log("warn", f"{note or key}：按了没生效，只重按同一个键一次")
+                self._sleep(300)
+        self.log("error", f"{note or key}：按键后目标状态没出现 → 停手")
+        if dump_tag:
+            self._dump_frame(dump_tag)
+        return False
+
+    def tap_move(self, direction: str, times: int = 1, gap_ms: int = 220, note: str = "") -> None:
+        for _ in range(max(0, int(times))):
+            self.press(direction, note=note, wait_ms=gap_ms)
+
+    # ---------- 一趟 ----------
+    def _run(self) -> None:
+        profile = self.profile or {}
+        name = profile.get("name", "?")
+        retry_max = int(profile.get("retry", {}).get("max") or 0)
+        fails = 0
+        self.log("info", f"开始：{name}（{'演练' if self._dry_run else '实跑'}）")
+        door_miss = 0
+        try:
+            while self._alive.is_set():
+                try:
+                    ok = self._one_adventure(profile)
+                except StopRequested:
+                    if self._safety_stop:
+                        # 闪光 / 关底这类“等你处理”的停下：绝不自动重启游戏
+                        raise
+                    if getattr(self, "_guard_stop", False):
+                        # 保护（过载/卡死）停止：只停，不关游戏
+                        raise
+                    if getattr(self, "_take_fail", False):
+                        # 普通闪带走失败：按“卡住”处理 —— 关游戏重进后继续刷。
+                        # 关底闪在更前面（_safety_stop）已经拦住，绝不会走到这里。
+                        self._take_fail = False
+                        if self._auto_recover:
+                            self.log("warn", "【恢复】普通闪带走失败 → 退出游戏、重新进入，继续刷")
+                            if self._recover_game():
+                                self.recoveries += 1
+                                self.last_error = ""
+                                continue
+                        raise
+                    if not self._auto_recover or not self._recover_allowed(self.last_error):
+                        raise
+                    self.log("warn", f"【恢复】卡住：{str(self.last_error)[:40]} … 尝试重启游戏")
+                    if not self._recover_game():
+                        raise
+                    self.recoveries += 1
+                    self.last_error = ""
+                    continue
+                if not ok:
+                    # 战斗异常结束但画面已经是「捉到宝可梦了」：先按结算页检查闪光，
+                    # 不能直接“不带走”离开，否则列表里的闪会被静默丢掉。
+                    if getattr(self, "_early_settle", False) and self._trip_catches:
+                        self._early_settle = False
+                        self.log("warn", f"战斗失败：出现结算列表（按投球次数本趟捕获 {len(self._trip_catches)} 只）→ 先检查闪光，再按结算流程离开")
+                        try:
+                            self._stage_settle(profile)
+                        except StopRequested:
+                            raise
+                        except Exception as exc:  # noqa: BLE001
+                            self.log("warn", f"异常结算检查失败：{exc}")
+                        self.trips += 1
+                        self.session_trips += 1
+                        self.last_result = "失败"
+                        if self.on_stat and not self._dry_run:
+                            try:
+                                self.on_stat("run", profile)
+                            except Exception:  # noqa: BLE001
+                                pass
+                        continue
+                    self._early_settle = False
+                    # 战斗失败/中途异常：游戏可能还停在失败画面或结算页。
+                    # 以前直接开下一趟，于是新一趟在错误画面上按 A（会打开菜单/选走宝可梦）。
+                    self.log("info", "上一趟没正常结束 → 先把画面推进到洞口/保存/目标列表")
+                    try:
+                        self._stage_restart(40)
+                    except StopRequested:
+                        raise
+                    except Exception:  # noqa: BLE001
+                        pass
+                self.trips += 1
+                self.session_trips += 1
+                self.last_result = "成功" if ok else "失败"
+                if self.on_stat and not self._dry_run:
+                    try:
+                        self.on_stat("run", profile)   # 记账：这只神兽累计趟数 +1（演练不算）
+                    except Exception:  # noqa: BLE001
+                        pass
+                if self._door_missed:
+                    door_miss += 1
+                else:
+                    door_miss = 0
+                if door_miss >= 3:
+                    self.last_error = "连续 3 次没找到「现在就出发」，已停下"
+                    self.log("error", "连续 3 次没看到「现在就出发」，已停下。"
+                                       "请确认游戏正停在极巨大冒险门口，再点开始")
+                    break
+                if ok:
+                    self.wins += 1
+                    fails = 0
+                else:
+                    self.fails += 1
+                    fails += 1
+                    if profile.get("retry", {}).get("on_fail", True) is False:
+                        self.log("warn", "失败后不重开，已停止")
+                        break
+                    if retry_max and fails > retry_max:
+                        self.log("warn", f"连续失败 {fails} 次，超过上限，已停止")
+                        break
+                self.log("info", f"第 {self.trips} 趟结束，累计成功 {self.wins} / 失败 {self.fails}")
+                self._sleep(1500)
+        except StopRequested:
+            self.log("info", "已停止")
+        except Exception as exc:  # noqa: BLE001 - 线程里必须把异常带回界面
+            self.last_error = str(exc)
+            self.log("error", f"状态机异常：{exc}")
+        finally:
+            self.trip_ended = time.time()
+            self.state = "空闲"
+
+    def _one_adventure(self, profile: dict[str, Any]) -> bool:
+        """一趟 = ⓪ 进洞 → ① 开房入房 → ② 选租借 → ③④⑤⑥ 三批循环 → ⑦⑧ BOSS 与结算"""
+        self._door_missed = False
+        self.trip_started = time.time()
+        self._trip_catches = []
+        self._notified = set()
+        self._early_settle = False
+        self.step_started = time.time()
+        self.progress = 0.0
+        self._progress_at = 0.0
+        self._tracked_step = 0
+        self._tracked_at = self.step_started
+        self._prog_group_cache = None
+        try:
+            flow = settings_mod.load().get("flow") or {}
+            self._speed = {"ns2": 0.85, "normal": 1.0, "ns1": 1.3}.get(
+                str(flow.get("speed") or "normal"), 1.0)
+            self._auto_recover = bool(flow.get("auto_recover", False))
+        except Exception:  # noqa: BLE001
+            self._speed = 1.0
+        self.step = 0
+        self.log("info", f"—— 第 {self.trips + 1} 趟开始 ——")
+        # 「继续刷」只影响第一趟：用掉就清掉，避免失败后每一趟都去等“中间画面”
+        resume = str(self._resume or "").strip().lower()
+        self._resume = ""
+        if resume and self._at_entrance():
+            self.log("info", "继续模式：画面在洞口/存档/目标列表 → 按正常流程进洞")
+            resume = ""
+        if not resume:
+            self._ensure_host()      # 中途继续时不重开房（房间还在）
+        if resume:
+            # 重启后从中间继续：跳过进洞/开房/选租借，按用户选的波次 + 画面识别接上
+            return self._resume_wave(profile, resume)
+        if not self._stage_enter_lair():
+            self._door_missed = True
+            return False
+        if not self._stage_open_room():
+            self._door_missed = True
+            return False
+        self._pick_rental(profile)
+        for node in profile.get("nodes") or []:
+            if not self._stage_node(node):
+                return False
+        # 第三批打完不用选路，直接走向 BOSS：这段路上可能遇到 NPC/树果
+        nodes = profile.get("nodes") or []
+        if nodes:
+            last = nodes[-1]
+            res = str(last.get("npc_researcher") or "none")
+            bag = str((last.get("npc_bag") or {}).get("mode") or "none")
+            self._stage_event(last, 8 if (res == "none" and bag == "none") else 25)
+        return self._stage_final(profile)
+
+    # ---------- ⓪ 结算后 → 研究员对话 → 进洞 → 匹配界面 ----------
+    def _match_screen_state(self, waiting: bool = True) -> str:
+        """现在是不是停在「极巨大冒险」的匹配相关界面。
+
+        menu    = 选挑战方式（右侧「大家一起挑战！」）
+        room    = 已在房间里（右侧「准备就绪！」）
+        waiting = 匹配中（下方「正在等待连接…… 请稍等片刻」）
+        空串    = 不在这些界面
+        """
+        # 模板先判（~4ms）：实测 2-1 菜单帧「一起挑战」100 分、2-3 房间帧「准备就绪」100 分，
+        # 其余帧都 ≤31 分，阈值 94 区分度很足。OCR 只在模板不中时兜底。
+        tm = self._hit(("一起挑战", "准备就绪"))[0]
+        if tm == "一起挑战":
+            return "menu"
+        # 「正在等待连接」必须判在「准备就绪」之前：参考图 2-4 是**转场中间态**，
+        # 按钮已经显示「准备就绪」但人还没进房，此时按 A 会被转场吃掉。
+        # 实测 2-2（匹配中）、2-4（连接进入）都有这句话，2-3（真房间）没有。
+        if waiting and self._ocr_here("event_panel",
+                                      ("正在等待连接", "请稍等片刻", "等待连接")):
+            return "waiting"
+        if tm == "准备就绪":
+            return "room"
+        # 关键词只取「一起挑战」：完整句「大家一起挑战！」的「大家」在 1080p 下
+        # 常被 OCR 漏掉（实测只读出「一起挑战！」），短词包含匹配更稳
+        hit = self._ocr_here("match_menu", ("一起挑战", "准备就绪"))
+        if hit:
+            return "menu" if hit == "一起挑战" else "room"
+        if waiting:
+            # 对话框位置会漂（有时偏右），再扫一遍底部宽区
+            if self._ocr_here("waiting_wide", ("正在等待连接", "请稍等片刻", "等待连接")):
+                return "waiting"
+        return ""
+
+    def _lair_box_white(self) -> bool:
+        """洞口右侧那块白面板在不在（目标列表 / 「现在就出发」菜单都画在这）。
+
+        只统计近白像素占比，不做 OCR，几毫秒。参考图实测：对话 0.00、
+        出发菜单 0.58、目标列表 0.69~0.73，所以 0.25 足够分干净。
+        """
+        frame = self._frame()
+        if frame is None:
+            return False
+        fh, fw = frame.shape[:2]
+        x, y, w, h = LAIR_BOX
+        kx, ky = fw / 1920.0, fh / 1080.0
+        roi = frame[int(y * ky):int((y + h) * ky), int(x * kx):int((x + w) * kx)]
+        if roi.size == 0:
+            return False
+        return float((roi.min(axis=2) > 200).mean()) > 0.25
+
+    def _menu_selected(self, bands, x0: int = 1350, x1: int = 1590) -> int | None:
+        """看竖向菜单里哪一行是"高亮"（选中行是深底，未选是白底）。
+
+        参考图实测：选中行亮度 ~63~108，未选行 ~200~240。返回 1/2/3，认不出返回 None。
+        """
+        frame = self._frame()
+        if frame is None:
+            return None
+        fh, fw = frame.shape[:2]
+        kx, ky = fw / 1920.0, fh / 1080.0
+        means = []
+        for (y0, y1) in bands:
+            roi = frame[int(y0 * ky):int(y1 * ky), int(x0 * kx):int(x1 * kx)]
+            if roi.size == 0:
+                return None
+            means.append(float(roi.reshape(-1, 3).mean()))
+        order = sorted(range(len(means)), key=lambda i: means[i])
+        best = order[0]
+        if means[best] < 150 and (len(means) == 1 or means[order[1]] - means[best] > 40):
+            return best + 1
+        return None
+
+    def _match_menu_sel(self) -> int | None:
+        """联机菜单：1=大家一起挑战 2=发起单人挑战 3=退出（房间态：1=准备就绪 2=退出）。"""
+        return self._menu_selected(((735, 810), (817, 892), (900, 975)))
+
+    def _door_menu_sel(self) -> int | None:
+        """洞口菜单：1=现在就要出发 2=我想听讲解 3=还是先算了。"""
+        return self._menu_selected(((637, 693), (697, 757), (762, 817)))
+
+    def _match_panel_white(self) -> bool:
+        """右下角那三颗白色选项按钮在不在（联机菜单/房间都画在这）。
+
+        只算近白像素占比，几毫秒。用来在**盲按 A 之前**拦住：
+        这一页上按 A = 选中当前项，光标要是在「退出」上就直接退出去了。
+        """
+        frame = self._frame()
+        if frame is None:
+            return False
+        fh, fw = frame.shape[:2]
+        x, y, w, h = 1320, 690, 470, 210
+        kx, ky = fw / 1920.0, fh / 1080.0
+        roi = frame[int(y * ky):int((y + h) * ky), int(x * kx):int((x + w) * kx)]
+        if roi.size == 0:
+            return False
+        ratio = float((roi.min(axis=2) > 205).mean())
+        # 参考图实测：联机菜单/房间 0.63~0.68，普通洞口对话 0.08，取 0.30 分得很开
+        return ratio > 0.30
+
+    def _confirm_target_selected(self, timeout: float = 0.9) -> bool | None:
+        """按完 ↑ 后等画面更新，再确认「不指定」那行到底有没有变黑。"""
+        end = time.time() + timeout
+        last: bool | None = None
+        while time.time() < end:
+            last = self._target_row_selected()
+            if last is not None:
+                return last
+            self._sleep(120)
+        return last
+
+    def _target_row_selected(self) -> bool | None:
+        """目标列表里「不指定」那一行是不是黑底（= 光标正停在它上面）。
+
+        选中态是黑底白字、未选中是白底黑字（参考图实测 ROI 均值 233 vs 72），
+        比 OCR 便宜也更直接：只算一次均值，不怕字认不出。
+        拿不到画面返回 None，不在这一层卡住。
+        """
+        frame = self._frame()
+        if frame is None:
+            return None
+        fh, fw = frame.shape[:2]
+        x, y, w, h = ROI["target_menu"]
+        kx, ky = fw / 1920.0, fh / 1080.0
+        roi = frame[int(y * ky):int((y + h) * ky), int(x * kx):int((x + w) * kx)]
+        if roi.size == 0:
+            return None
+        return float(roi.mean()) < 130.0
+
+    def _dialog_watch_loop(self) -> None:
+        """底部对话采集（旁路线程）。
+
+        规则：画面静止 400ms + 主循环空闲 200ms 才 OCR 一次；
+        和上一条已收集的句子相比，字符相似度 < 0.30（差异 ≥70%）才记录，
+        同时记录距上一条的秒数 dt 和距本阶段开始的 dt_stage。
+        """
+        day_dir = paths.dialog_dir() / time.strftime("%Y-%m-%d")
+        last_small = None
+        last_change = 0.0
+        last_done = None
+        stage = ""
+        stage_t = time.time()
+        while not self._dlg_stop.is_set():
+            try:
+                time.sleep(0.2)
+                if not self._alive.is_set():
+                    break
+                if not self._dlg_enabled:
+                    continue
+                frame = self.capture.fresh_frame(max_age=2.0)
+                if frame is None:
+                    continue
+                if self.state != stage:
+                    stage, stage_t = self.state, time.time()
+                fh, fw = frame.shape[:2]
+                kx, ky = fw / 1920.0, fh / 1080.0
+                x, y, w, h = ROI["dialog_band"]
+                x0, y0 = int(x * kx), int(y * ky)
+                band = frame[y0:int((y + h) * ky), x0:int((x + w) * kx)]
+                if band.size == 0:
+                    continue
+                small = band[::8, ::8].astype(np.int16)
+                if last_small is None or small.shape != last_small.shape:
+                    last_small, last_change = small, time.time()
+                    continue
+                if float(np.abs(small - last_small).mean()) > 3.0:
+                    last_small, last_change = small, time.time()
+                    continue
+                if time.time() - last_change < 0.4:
+                    continue
+                if last_done is not None and last_done.shape == small.shape \
+                        and float(np.abs(small - last_done).mean()) < 2.0:
+                    continue
+                if time.time() - self._last_activity < 0.2:
+                    continue
+
+                kind, box = dialog_frame(band)
+                last_done = small.copy()
+                text = ""
+                if kind:
+                    bx, by, bw, bh = box
+                    hh = bh // 2
+                    rx0, ry0 = ROI["dialog_band"][0], ROI["dialog_band"][1]
+                    lines = []
+                    for (ry, rh) in ((by + 10, max(24, hh - 12)),
+                                     (by + hh, max(24, bh - hh - 8))):
+                        # 换算回 1920×1080 坐标系（OcrReader 内部按参考分辨率缩放）
+                        rect = (rx0 + (bx + 16) / kx, ry0 + ry / ky,
+                                max(40, bw - 32) / kx, rh / ky)
+                        info = self.ocr.probe(frame, rect, (), invert=False)
+                        txt = str(info.get("raw") or "").strip()
+                        if len(txt) < 2:
+                            alt = self.ocr.probe(frame, rect, (), invert=True)
+                            alt_txt = str(alt.get("raw") or "").strip()
+                            if len(alt_txt) > len(txt):
+                                txt = alt_txt
+                        if txt:
+                            lines.append(txt)
+                    text = "\n".join(lines)
+                norm = _dlg_norm(text)
+                if not norm:
+                    self._dialog_mark_end(stage_t)
+                    continue
+                sim = (SequenceMatcher(None, self._dlg_last_norm, norm).ratio()
+                       if self._dlg_last_norm else 0.0)
+                if sim >= 0.30:
+                    continue
+                self._dlg_last_norm = norm
+                self._dialog_record(text, str(kind), band, round(sim, 2), stage_t)
+            except Exception:  # noqa: BLE001
+                time.sleep(0.5)
+
+    def set_dialog_capture(self, on: bool) -> None:
+        """打开/关闭底部对话采集（截图 + JSONL）。关闭时不写任何文件、不 OCR。"""
+        self._dlg_enabled = bool(on)
+        if not on:
+            self.latest_dialog = {}
+
+    def _dialog_dir(self):
+        return paths.dialog_dir() / time.strftime("%Y-%m-%d")
+
+    def _dialog_append(self, row: dict[str, Any]) -> None:
+        try:
+            d = self._dialog_dir()
+            d.mkdir(parents=True, exist_ok=True)
+            with open(d / "dialog.jsonl", "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+
+    def _dialog_record(self, text: str, style: str, band, sim: float, stage_t: float) -> None:
+        """真正收一条：存图（文件名带识别文字）+ 写 JSONL + 更新界面显示。"""
+        now = time.time()
+        dt = (now - self._dlg_last_t) if self._dlg_last_t else 0.0
+        self._dlg_last_t = now
+        self._dlg_seq += 1
+        prof = self.profile or {}
+        # 文件名里的文字最多取 40 字（原来 14 字会把长句截断；JSONL 里始终是全文）
+        safe = re.sub(r"[^0-9A-Za-z\u4e00-\u9fa5]+", "", text.replace("\n", ""))[:40]
+        img = ""
+        try:
+            import cv2
+            d = self._dialog_dir()
+            d.mkdir(parents=True, exist_ok=True)
+            base = f"{time.strftime('%H%M%S')}_{self.trips + 1}_{self._dlg_seq:03d}"
+            img = f"{base}_{safe}.jpg" if safe else f"{base}.jpg"
+            ok, buf = cv2.imencode(".jpg", band, [int(cv2.IMWRITE_JPEG_QUALITY), 78])
+            if ok:
+                (d / img).write_bytes(buf.tobytes())
+            else:
+                img = ""
+        except Exception:  # noqa: BLE001
+            img = ""
+        self._dialog_append({
+            "t": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "dt": round(dt, 1),
+            "dt_stage": round(now - stage_t, 1),
+            "kind": "dialog",
+            "trip": self.trips + 1,
+            "species": prof.get("species"),
+            "seed": prof.get("seed") or "",
+            "stage": self.state,
+            "style": style,
+            "text": text,
+            "img": img,
+            "sim": sim,
+        })
+        self.latest_dialog = {"text": text, "style": style, "t": time.strftime("%H:%M:%S"),
+                              "dt": round(dt, 1), "stage": self.state, "kind": "dialog"}
+
+    def _dialog_mark_end(self, stage_t: float) -> None:
+        """上一条有字、现在没有对话框了：补一条结束标记（不存图），方便切事件区间。"""
+        if not self._dlg_last_norm:
+            return
+        self._dlg_last_norm = ""
+        now = time.time()
+        dt = (now - self._dlg_last_t) if self._dlg_last_t else 0.0
+        self._dlg_last_t = now
+        prof = self.profile or {}
+        self._dialog_append({
+            "t": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "dt": round(dt, 1),
+            "dt_stage": round(now - stage_t, 1),
+            "kind": "end",
+            "trip": self.trips + 1,
+            "species": prof.get("species"),
+            "seed": prof.get("seed") or "",
+            "stage": self.state,
+            "style": "",
+            "text": "",
+            "img": "",
+            "sim": 1.0,
+        })
+
+    def _ensure_host(self) -> None:
+        """让 app 层检查/拉起开房程序；失败只记日志，不影响主流程。"""
+        if not self.on_host:
+            return
+        try:
+            self.on_host()
+        except Exception as exc:  # noqa: BLE001
+            self.log("warn", f"检查开房程序失败：{exc}")
+
+    def _stage_enter_lair(self) -> bool:
+        """从「研究员面前 / 上一趟结算画面」一路按到匹配界面。
+
+        这一段没有固定键序：研究员对话长短、目标列表里有几只已登记的神兽、
+        这一趟要不要存档，都随账号变化，写死 A*N 必断。所以只认两个关键画面：
+
+          · 目标列表：右侧出现宝可梦名字，最后一项是「不指定」
+            → 立刻停手，按 ↑ 绕到最下面再 A。**多按一次 A 就会选中最上面那只神兽**，
+              开错房、匹配不上，所以识别必须先于按键。
+          · 存档询问：「要保存目前为止的冒险记录吗？」+ 是/否（光标默认「是」）
+            → 按 A 保存。**不保存进不去游戏**，所以这里必须按，不能跳过。
+
+        其余时间一律按 A 推进对话。看到匹配界面立刻返回，一个键都不多按。
+        """
+        flow = settings_mod.load().get("flow", {}) or {}
+        timeout = float(flow.get("lair_timeout") or 180)
+        if self._dry_run:
+            # 演练一个键都不发，对话框不会动，等满 180 秒纯属浪费
+            timeout = min(timeout, 10.0)
+            self.log("warn", "演练不发按键：进洞段只能验证识别，10 秒后放弃。"
+                             "真机要过这一段请关掉演练（可以留着每步暂停）")
+        self.state = "进洞"
+        self.phase = "洞口准备"
+        self.step = 0
+        self.log("info", "【⓪ 进洞】A 推进对话 → 目标列表选「不指定」→ 存档 → 匹配界面")
+        self.say("进洞：一路按 A 推进对话中…")
+
+        deadline = time.time() + timeout
+        presses = 0
+        picks = 0
+        blind_menu = 0
+        said_save = False
+        tick = 0
+        while time.time() < deadline:
+            self._check()
+            # 游戏其实已经在战斗里（上一趟被中断、没退回洞口）：
+            # 进洞模式绝不能在这里按 A（会开指令菜单/选宝可梦），直接停。
+            if self._hit(("战斗",))[0] or self._ocr_here("battle_escape", ("逃走",)):
+                self.last_error = ("游戏当前在战斗中：请用「继续刷」选大概进度接上；"
+                                   "「开始刷」只从洞口开始，不会在战斗里盲按 A")
+                self.log("error", self.last_error)
+                self._dump_frame("enter_in_battle")
+                raise StopRequested
+            if self.capture.stale() > 3.0:
+                # 没有新帧就别按键：画面停住时这里会一直空按 A
+                self._sleep(300)
+                continue
+            box_white = self._lair_box_white()
+            tick += 1
+            # 右下白块（匹配按钮）是几毫秒的像素判断：白块在就一定做识别，
+            # 白块不在也每 4 轮兜一次，绝不会在匹配界面上漏认后乱按 A。
+            panel = self._match_panel_white()
+            if panel or tick % 4 == 1:
+                screen = self._match_screen_state(waiting=False)
+                if screen:
+                    self.log("info", f"→ 已到「极巨大冒险」匹配界面（{screen}）")
+                    self.say("到匹配界面了 → 准备选「大家一起挑战」")
+                    return True
+
+            # 白面板一出现，先认「现在就出发」。
+            # 它和目标列表互斥地画在同一块面板上，而且 OCR 只要 ~0.6 秒；
+            # 原来先认 target_menu（带反色，实测 1.8 秒）再认 door_menu，
+            # 等于在洞口每轮白烧 2 秒多——这就是「菜单都出来了还顿好几秒」。
+            box = box_white
+            door_here = ""
+            if box:
+                # 洞口菜单位置固定，先用模板匹配：实测 ~10ms，而 OCR 要 0.6 秒。
+                # 参考图验证：「现在就出发」在菜单帧 96 分，其它帧 9~34 分，区分度足够。
+                door_here = self._hit(("现在就出发",))[0]
+                if not door_here:
+                    door_here = self._ocr_here("door_menu",
+                                               ("现在就出发", "现在就要出发", "出发挑战"))
+            if box and door_here:
+                sel = self._door_menu_sel()
+                if sel and sel > 1:
+                    self.log("see", f"洞口菜单高亮在第 {sel} 项 → 上移 {sel - 1} 次再按 A")
+                    for _ in range(sel - 1):
+                        self.press("UP", note="光标上移", wait_ms=300)
+                else:
+                    self.log("see", "洞口菜单出现 → 按 A 选「现在就要出发」")
+                self.press("A", note="现在就出发", wait_ms=1300)
+                continue
+
+            # 目标列表：认「不指定」。它是列表里独有的一项，认到就是列表。
+            # auto_invert：选中时是黑底白字，没选中是白底黑字，两种都要认。
+            in_list = False
+            if box and not door_here:
+                in_list = bool(self._ocr_here("target_menu", ("不指定",), auto_invert=True))
+                if not in_list:
+                    # 第二路信号：「请问您要去找哪个宝可梦呢？」+ 右侧白面板。
+                    in_list = bool(self._ocr_here("lair_ask", ("哪个宝可梦", "要去找")))
+            if in_list:
+                picks += 1
+                if picks > 3:
+                    self.last_error = "目标列表反复出现（选了 3 次还没进去），已停下"
+                    self.log("error", self.last_error)
+                    return False
+                self.log("see", f"目标列表出现（第 {picks} 次）→ ↑ 绕到最下面的「不指定」再 A")
+                self.say("找到目标列表 → 按 ↑ 选「不指定」中…")
+                # 光标默认在最上面那只，列表循环：按一次 ↑ 就到最后的「不指定」。
+                # 按完一定要"确认一下"，确认到了就停手，绝不再连按（连按会绕过头）。
+                for attempt in range(3):
+                    self.press("UP", note="绕到不指定" if attempt == 0 else "再按一次 ↑",
+                               wait_ms=350)
+                    state = self._confirm_target_selected()
+                    if state is True:
+                        break
+                    if state is None:
+                        self.log("warn", "拿不到画面，没法确认「不指定」是否选中，按 A 试一次")
+                        break
+                    self.log("warn", f"按了 ↑ 但这行还没变黑（第 {attempt + 1} 次），再确认一次")
+                else:
+                    self.log("warn", "连按 3 次 ↑ 仍没确认到「不指定」，按 A 试一次")
+                if self._target_row_selected() is False:
+                    self.log("warn", "「不指定」那行还是白底（光标没落上去），仍按 A 试一次")
+                self.press("A", note="选不指定", wait_ms=1800)
+                self.say("已按「不指定」，等它确认中…")
+                continue
+
+            # 白面板但不是目标列表：判断是不是联机菜单（右下三颗白按钮）。
+            # 联机菜单上按 A = 选中当前项（光标在「退出」上就直接退出），所以绝不盲按。
+            if box and self._match_panel_white():
+                screen = self._match_screen_state(waiting=True)
+                if screen:
+                    self.log("info", f"→ 右下出现匹配按钮，已到联机界面（{screen}）")
+                    self.say("到联机界面了 → 准备选「大家一起挑战」")
+                    return True
+                # 白块在但字没读出来：不能再按 A（可能是洞口菜单/目标列表，按错就退出或选错神兽）。
+                # 连续 15 帧都读不出就停下并写清原因，比无限空等或乱按都好。
+                blind_menu += 1
+                if blind_menu >= 15:
+                    self.last_error = "右下菜单认不出文字（可能是匹配界面/洞口菜单/目标列表），已停下，请手动确认后再开始"
+                    self.log("error", self.last_error)
+                    return False
+                if blind_menu % 5 == 1:
+                    self.log("warn", f"右下菜单暂时读不出文字（第 {blind_menu} 次），先等，不乱按")
+                self._sleep(400)
+                continue
+            blind_menu = 0
+
+            # 存档询问：光标默认在「是」，直接按 A 就是保存；
+            # OCR 只用来写日志，所以不用每轮都做（每 5 轮查一次）
+            if tick % 5 == 1 and self._ocr_here("save_ask", ("要保存", "冒险记录")):
+                if not said_save:
+                    said_save = True
+                    self.log("see", "存档询问 → 光标默认「是」，按 A 保存")
+                    self.say("保存进度中（按 A 选「是」）…")
+                self.press("A", note="保存记录", wait_ms=1200)
+                continue
+
+            # 兜底巡检：每 20 次 A 看一眼是不是误进了战斗/租借页，误进就别再乱按
+            presses += 1
+            if presses % 20 == 0:
+                if self._ocr_here("rental_title", ("按顺序选择",)):
+                    self.last_error = "已经在选租借页，说明这一趟早就进房了；请从研究员面前或匹配界面开始"
+                    self.log("error", self.last_error)
+                    return False
+                if self._ocr_here("battle_escape", ("逃走",)):
+                    self.last_error = "进洞途中发现自己在战斗里，已停下，请手动回到研究员面前"
+                    self.log("error", self.last_error)
+                    return False
+            # 按一次，然后「对话换句」或「白面板出现」任一命中就立刻回循环去识别。
+            # 原先这里无条件等满 2 秒——菜单早就弹出来了，程序还在傻等。
+            self._press_step_probe("A", "推进对话", timeout=2.0,
+                                   probe=self._lair_box_white)
+
+        self.log("warn", f"{timeout:.0f} 秒内没走到匹配界面")
+        return False
+
+    # ---------- ① 匹配界面 → 进房 ----------
+    def _stage_open_room(self) -> bool:
+        """起点就是「极巨大冒险」的匹配界面，跑到房间里按下「准备就绪」。
+
+        为什么从这儿开始：大厅里和 NPC 对话那段没有任何稳定可认的元素，
+        硬要识别只能盲按，一旦按错就会走到单人模式或指定错目标。
+        匹配界面左上角有「极巨大冒险」标题，右下角三个选项，位置固定、文字清楚。
+
+        关键是这三个状态**共用右下同一个位置**（y≈748），所以一个 ROI 加不同
+        关键词就能分辨，不需要三套模板：
+            匹配界面（2-1）→ 「大家一起挑战！」
+            匹配中  （2-2）→ 没有按钮，只有「正在等待连接」
+            房间内  （2-3）→ 「准备就绪！」
+        """
+        self.state = "匹配界面"
+        self.phase = "匹配中"
+        self.step = 0
+        self._ensure_host()
+        self.log("info", "【① 开房】等「极巨大冒险」标题 → 选大家一起挑战 → 按准备就绪")
+        self.say("开房：等「极巨大冒险」标题…")
+
+        # 说明：左上角「极巨大冒险」是大字号艺术字，OCR 实测 750~900ms 还认不出（只读到「冒险」），
+        # 所以位置确认改用右下角那三个选项——它们只在匹配界面/房间里出现，17~31ms，一认一个准。
+
+        # 状态循环：三种状态都可能出现，无论从哪一步进来都能接住
+        # 游戏本身的匹配倒计时约 2 分钟，这里等 180 秒，别在匹配中途放弃
+        deadline = time.time() + 180
+        t0 = time.time()
+        tried_join = 0        # 按过多少次「大家一起挑战」
+        stale = 0             # 按了但画面没走的次数
+        unknown = 0
+        while time.time() < deadline:
+            self._check()
+            screen = self._match_screen_state()
+            # 开房进程如果已经退出（典型：COM5 被重复的手柄服务/残留进程占用），
+            # 匹配界面只会一直“正在等待连接”。别干等 180 秒，直接停并说明原因。
+            if screen == "waiting" and time.time() - t0 > 15 and self.host_status:
+                try:
+                    hs = self.host_status() or {}
+                    if not hs.get("running") and not hs.get("ok"):
+                        err = str(hs.get("error") or "")
+                        self.last_error = ("开房进程已退出，房间不会出现（匹配界面会一直等待连接）。"
+                                           + ("原因：" + err if err else "多半是 COM5 被占用：关掉重复的手柄服务/开房进程后重试"))
+                        self.log("error", self.last_error)
+                        raise StopRequested
+                except StopRequested:
+                    raise
+                except Exception:  # noqa: BLE001
+                    pass
+            if screen == "room":
+                unknown = 0
+                self.log("info", "→ 已在房间内，按 A 准备")
+                self.say("进房了 → 按「准备就绪」中…")
+                self.press("A", note="准备就绪", wait_ms=600)
+                # 「准备就绪！」在还有人「正在搜寻」时是灰的，按了没反应。
+                # 所以不能按一下就当成功——要等到真的进了选租借页再交棒。
+                # 这里要等的是「按完准备就绪 → 主机交棒 → 租借页出现」，
+                # 真机实测交棒本身就要 5 秒左右（07:28:27 按键 → 07:28:32 handover），
+                # 收到 3 秒会在转场完成前就超时；虽然后续循环还能补救，
+                # 但没必要冒这个险，恢复 10 秒。提速放在「按键前」的轮询上，
+                # 而不是压缩游戏自己的加载时间。
+                if self._wait_ocr("rental_title", ("按顺序选择",), 10.0, quiet=True):
+                    self.log("info", "→ 已进入选租借页")
+                    return True
+                self.log("see", "按了准备就绪但还没进选租借（按钮可能还是灰的），继续等")
+                continue
+            if screen == "menu":
+                unknown = 0
+                # 按过一次后画面还停在这儿，说明那一下没生效（按键丢包 / 还在转场），
+                # 隔几轮补按一次，不能一直空等
+                if tried_join and stale < 4:
+                    stale += 1
+                    self._sleep(800)
+                    continue
+                stale = 0
+                tried_join += 1
+                sel = self._match_menu_sel()
+                if sel and sel > 1:
+                    self.log("info", f"→ 菜单高亮在第 {sel} 项 → 上移 {sel - 1} 次回「大家一起挑战」（第 {tried_join} 次）")
+                    for _ in range(sel - 1):
+                        self.press("UP", note="光标上移", wait_ms=300)
+                elif sel == 1:
+                    self.log("info", f"→ 高亮已在第 1 项「大家一起挑战」→ 直接 A（第 {tried_join} 次）")
+                else:
+                    self.log("warn", f"看不出菜单高亮项，按默认第 1 项处理（第 {tried_join} 次）")
+                self.say("选「大家一起挑战」中…")
+                self.press("A", note="大家一起挑战", wait_ms=1500)
+                # 防呆：正常会先出现「正在等待连接」或进房；如果没出现这些、
+                # 却直接进了选租借，说明被选成了「发起单人挑战」——立刻停下，
+                # 不然就白打一整趟单人。
+                ok_room = False
+                end = time.time() + 5
+                while time.time() < end:
+                    self._check()
+                    if self._match_screen_state() in ("room", "waiting"):
+                        ok_room = True
+                        break
+                    self._sleep(300)
+                if not ok_room and self._wait_ocr("rental_title", ("按顺序选择",), 0.3, quiet=True):
+                    self.last_error = ("按「大家一起挑战」后直接进了选租借：被选成了单人挑战。"
+                                       "已停下，没有开打；请确认联机菜单高亮后再开始")
+                    self.log("error", self.last_error)
+                    return False
+                continue
+            if screen == "waiting":
+                unknown = 0
+                if not tried_join:
+                    self.log("see", "对话框「正在等待连接」→ 已经在匹配中，不再重复按")
+                    self.say("匹配中，等队友…")
+                # 400ms 一轮：匹配画面是静止的，OCR 走缓存几乎不耗时；
+                # 原来的 1200ms 会让「准备就绪！」亮起后还要再等一两秒才被发现。
+                self._sleep(400)
+                continue
+
+            # 认不出任何已知状态。这里**绝不盲按 B**：战斗页按 B 会逃跑、
+            # 对话里按 B 会取消，乱按比停下更糟。只等待并提示，超时交给上层停。
+            # 兜底：万一进洞阶段提前交棒，这里也能把洞口这几页推过去
+            if self._ocr_here("door_menu", ("现在就出发", "现在就要出发", "出发挑战")):
+                sel = self._door_menu_sel()
+                if sel and sel > 1:
+                    self.log("see", f"洞口确认高亮在第 {sel} 项 → 上移 {sel - 1} 次再按 A")
+                    for _ in range(sel - 1):
+                        self.press("UP", note="光标上移", wait_ms=300)
+                else:
+                    self.log("see", "洞口出发确认 → 按 A 选「现在就要出发」")
+                self.say("出发确认中…")
+                self.press("A", note="现在就要出发", wait_ms=1300)
+                unknown = 0
+                continue
+            if self._ocr_here("save_ask", ("要保存", "冒险记录")):
+                self.log("see", "存档询问 → 按 A 保存")
+                self.press("A", note="保存记录", wait_ms=1300)
+                unknown = 0
+                continue
+            if self._ocr_here("target_menu", ("不指定",), auto_invert=True) or \
+                    self._ocr_here("lair_ask", ("哪个宝可梦", "要去找")):
+                self.log("see", "目标列表 → ↑ 绕到「不指定」并确认变黑再 A")
+                self.say("选「不指定」中…")
+                ok_row = False
+                for _ in range(3):
+                    self.press("UP", note="绕到不指定", wait_ms=380)
+                    if self._confirm_target_selected() is True:
+                        ok_row = True
+                        break
+                if not ok_row:
+                    self.last_error = "目标列表里没确认到「不指定」变黑，已停下（避免选错神兽）"
+                    self.log("error", self.last_error)
+                    return False
+                self.press("A", note="选不指定", wait_ms=1600)
+                unknown = 0
+                continue
+
+            unknown += 1
+            if unknown and unknown % 10 == 1:
+                self.log("warn", f"当前界面既不是匹配界面也不是房间（第 {unknown} 次），继续等（不会乱按键）")
+            self._sleep(700)
+
+        self.log("error", "180 秒内没认出任何匹配界面/房间的选项。"
+                          "请把游戏停在「极巨大冒险」的匹配界面（右下角有「大家一起挑战！」）再开始。")
+        return False
+
+    def _pick_rental(self, profile: dict[str, Any]) -> None:
+        """选租借宝可梦。
+
+        4 人房间 = 1 个板子（pokeldn 固件建的虚拟角色，负责开房，固定第一个选，
+        但不归本程序操作）+ 1 个本程序操作的真人号（settings.ocr.my_name）+ 2 个 NPC。
+
+        所以流程是：板子先选 → 轮到本程序（判「<昵称>选择中」）→ 两个 NPC 选。
+        本程序选完必须完全静默，等这一页整体消失，否则会顶掉别人的选择。
+        旧实现在页面刚出来就盲按 A，那时候还没轮到，按键会被丢掉。
+        """
+        self.state = "选租借"
+        self.phase = "选租借"
+        self.step = 0
+        rental = max(1, min(3, int(profile.get("rental") or 1)))
+        self.log("info", f"【② 选租借】等「按顺序选择」→ 等横幅「{self.my_name or '我的昵称'}选择中」→ 选第 {rental} 只")
+        self.say(f"选租借宝可梦：准备选第 {rental} 只…")
+
+        if not self.ocr.available:
+            self.log("error", f"OCR 不可用，无法判断选租借界面：{self.ocr.error}")
+            return
+
+        # 1) 等选租借页出现。这一步一个键都不按
+        if not self._wait_ocr("rental_title", ("按顺序选择",), RENTAL_PAGE_TIMEOUT):
+            self.log("warn", f"{RENTAL_PAGE_TIMEOUT:.0f} 秒内没看到「按顺序选择」，跳过选租借")
+            return
+        self.log("info", "已在选租借页，等轮到自己")
+
+        # 2) 等轮到自己：右上角横幅「<昵称>选择中」
+        mine = False
+        t0 = time.time()
+        banner = ""
+        while time.time() - t0 < RENTAL_TURN_TIMEOUT:
+            self._check()
+            banner = self._ocr_text("rental_banner")
+            picking = bool(banner) and self.ocr.match(banner, "选择中")
+            if picking and self.my_name and self.my_name in banner:
+                mine = True
+                self.log("info", f"→ 轮到自己（横幅「{banner}」），准备选第 {rental} 只")
+                break
+            if not picking and time.time() - t0 > RENTAL_TURN_GUESS:
+                mine = True
+                self.log("warn", f"横幅读不到轮次（当前「{banner or '空白'}」），按房主顺序直接选")
+                break
+            time.sleep(0.25)
+        if not mine:
+            self.log("warn", "一直没等到自己的轮次，仍按设置尝试选择")
+
+        # 3) 选第 n 只：光标初始在第 1 只，往下移 rental-1 次
+        self._sleep(300)
+        if rental > 1:
+            self.tap_move("DOWN", rental - 1, note=f"移到第 {rental} 只")
+        self.press("A", note=f"选第 {rental} 只租借", wait_ms=900)
+        self.say(f"选第 {rental} 只租借中…")
+
+        # 4) 确认选中：横幅不再显示自己，说明已经交给下一个人
+        self._sleep(800)
+        done = False
+        banner = ""
+        for _ in range(4):
+            self._check()
+            banner = self._ocr_text("rental_banner")
+            if not banner or (self.my_name and self.my_name not in banner):
+                done = True
+                break
+            time.sleep(0.5)
+        if done:
+            self.log("info", "选租借完成，交给下一位")
+        else:
+            self.log("warn", f"选完横幅仍是「{banner}」，补按一次 A")
+            self.press("A", note="补确认", wait_ms=900)
+
+        # 5) 等真人 + 两个 NPC 选完，整页消失。这段全程静默，一个键都不能碰
+        self.state = "等队友选宝可梦"
+        t0 = time.time()
+        miss = 0
+        while time.time() - t0 < RENTAL_DONE_TIMEOUT:
+            self._check()
+            if self._ocr_here("rental_title", ("按顺序选择",)):
+                miss = 0
+            else:
+                miss += 1
+                if miss >= 2:  # 连续两次读不到才算走完，防单帧误判
+                    self.log("info", f"四人都选完（等了 {time.time() - t0:.0f} 秒），进入冒险")
+                    return
+            time.sleep(1.0)
+        self.log("warn", f"等队友超过 {RENTAL_DONE_TIMEOUT:.0f} 秒，选租借页仍未消失")
+
+    # ---------- ③ ~ ⑥ 一批的完整流程 ----------
+    def _at_entrance(self) -> bool:
+        """是不是正停在洞口/存档/目标列表（这种画面直接按正常流程进洞即可）。"""
+        try:
+            if self._hit(("现在就出发",))[0]:
+                return True
+            if self._ocr_here("door_menu", ("现在就出发", "现在就要出发", "出发挑战")):
+                return True
+            if self._ocr_here("save_ask", ("要保存", "冒险记录")):
+                return True
+            if self._ocr_here("target_menu", ("不指定",), auto_invert=True):
+                return True
+            if self._ocr_here("lair_ask", ("哪个宝可梦", "要去找")):
+                return True
+        except StopRequested:
+            raise
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+    def _scene_now(self) -> str:
+        """认当前画面属于哪一段：settle / route / capture / battle / ""。"""
+        try:
+            if self._settle_list_here() or self._ocr_here(
+                    "settle_title", ("捉到宝可梦", "选1只", "带回去的宝可梦")):
+                return "settle"
+            if self._ocr_here("swap_opt", ("替换同行", "维持现状", "继续前进")):
+                return "swap"
+            if self._ocr_here("route_prompt", ("要走哪条路", "哪条路")):
+                return "route"
+            if self._hit(("是否捕捉", "捕捉"))[0]:
+                return "capture"
+            if self._hit(("战斗",))[0] or self._ocr_here("battle_escape", ("逃走",)):
+                return "battle"
+        except StopRequested:
+            raise
+        except Exception:  # noqa: BLE001
+            pass
+        return ""
+
+    def _resume_wave(self, profile: dict[str, Any], wave: str = "") -> bool:
+        """继续模式：用户选波次（1/2/3/final），程序识别当前画面后接着跑。"""
+        wave = str(wave or "").strip().lower()
+        final = wave in ("final", "4", "boss", "最终战")
+        idx = 4 if final else (int(wave) if wave.isdigit() and 1 <= int(wave) <= 3 else 1)
+        nodes = profile.get("nodes") or []
+        node = dict(nodes[idx - 1]) if (0 < idx <= len(nodes)) else {}
+        node["index"] = idx
+        self.state = "继续·等画面"
+        self.say(f"继续模式：第 {idx} 波，等待认出当前画面…")
+        self.log("info", f"【继续】从第 {idx} 波接上：先识别当前画面（选路/战斗/捕捉/结算）")
+        scene = ""
+        end = time.time() + 90
+        while time.time() < end:
+            self._check()
+            scene = self._scene_now()
+            if scene:
+                break
+            self._sleep(350)
+        if not scene:
+            self.last_error = ("继续模式：90 秒内没认出当前画面（选路/战斗/捕捉/结算），已停下。"
+                               "请把游戏停在这些页面之一，再选对应波次")
+            self.log("error", self.last_error)
+            return False
+        self.log("info", f"【继续】当前画面={scene}")
+        # 替换界面：按 B = 不换（安全），按完再重新识别一次
+        for _ in range(2):
+            if scene != "swap":
+                break
+            self.log("warn", "继续：当前在替换界面 → 按 B 选「不换」，再重新识别")
+            self.press("B", note="不换（继续模式）", wait_ms=1000)
+            self._sleep(700)
+            scene = ""
+            end = time.time() + 20
+            while time.time() < end:
+                self._check()
+                scene = self._scene_now()
+                if scene and scene != "swap":
+                    break
+                self._sleep(300)
+        if scene == "swap":
+            self.last_error = ("继续模式：一直停在替换界面，按 B 也没过去；"
+                               "为免误换/误带走，已停下，请手动选「不换」后再继续")
+            self.log("error", self.last_error)
+            return False
+        if scene == "settle":
+            if not self._stage_settle(profile):
+                return False
+            self._stage_restart(40)
+            return True
+        # 接上之后**完全走正常阶段**，不再有“继续模式”的特殊流程
+        if final:
+            if scene == "route":
+                self.last_error = "继续模式：选的是「最终战」，但画面在选路页 → 请改选当前波次"
+                self.log("error", self.last_error)
+                return False
+            if scene == "battle":
+                return self._stage_final(profile)          # 正常：最终战 → 捕捉 → 结算
+            self._stage_capture(node, True)                # 已在捕捉页
+            return self._stage_settle(profile)
+
+        if scene == "route":
+            if not self._stage_node(node):                 # 正常：选路 → 事件 → 战斗 → 捕捉
+                return False
+        elif scene == "battle":
+            if not self._stage_battle(node, idx, False):
+                return False
+            self._stage_capture(node, False)
+        elif scene == "capture":
+            self._stage_capture(node, False)
+        # 之后就是正常的一趟：剩下的波次 + 最终战 + 结算
+        for nxt in nodes[idx:]:
+            if not self._stage_node(nxt):
+                return False
+        return self._stage_final(profile)
+
+    def _stage_node(self, node: dict[str, Any]) -> bool:
+        index = int(node.get("index") or 1)
+        self._move_sig = None        # 新路线：第一场战斗需要重新导航到目标招式
+        self.state = f"第 {index} 批"
+        if not self._stage_route(node):
+            return False
+        # 选完路走在路上才可能遇到 NPC/树果，所以事件在「选路之后、战斗之前」
+        res = str(node.get("npc_researcher") or "none")
+        bag = str((node.get("npc_bag") or {}).get("mode") or "none")
+        fast = res == "none" and bag == "none"
+        if fast:
+            self.log("info", "【⑥ 事件】这批没配研究员/背包客 → 选完路直接准备战斗")
+            self.say("选路完成，准备战斗…")
+        self._stage_event(node, 8 if fast else 25)
+        if not self._stage_battle(node, index, False):
+            return False
+        self._stage_capture(node, False)
+        return True
+
+    def _stage_route(self, node: dict[str, Any]) -> bool:
+        """③ 选路：等「要走哪条路线」，按方案投票。
+
+        这里**不能**乱按键：选路页上 A 就是"投票"，B 是返回。
+        只有确认是「请继续加油啊！」这种对话时才按 A 推进。
+        """
+        self.state = f"第 {int(node.get('index') or 1)} 批·选路"
+        self.phase = "分岔选路"
+        self.step = int(node.get("index") or 1)
+        route = int(node.get("route") or 1)
+        self.log("info", f"【③ 选路】等「要走哪条路」，目标第 {route} 条，最长 90s")
+        self.say(f"选路：目标第 {route} 条")
+        hit = ""
+        deadline = time.time() + 90
+        wide_at = time.time() + 8
+        while time.time() < deadline:
+            self._check()
+            hit = self._ocr_here("route_prompt", ("要走哪条路", "哪条路"))
+            if hit:
+                break
+            # 路线上可能先冒出 NPC 事件（研究员/背包客/树果），就地处理完再等选路
+            ev = self._ocr_here("event_panel", ("遇到了研究员", "遇到了背包客",
+                                                "有树果掉在地上", "交换成", "你希望交换"))
+            if ev:
+                self.log("see", f"选路前先遇到事件「{ev}」→ 先处理")
+                if ev in ("遇到了研究员", "交换成", "你希望交换"):
+                    self._event_researcher(node)
+                elif ev == "遇到了背包客":
+                    self._event_bag(node)
+                else:
+                    self._event_berry()
+                continue
+            # 对话推进：只认"加油/再接再厉"这类文字，别的一律不动
+            if self._ocr_here("event_panel", ("继续加油", "再接再厉", "加油")):
+                self.press("A", note="推进对话", wait_ms=900)
+                continue
+            if time.time() >= wide_at:
+                wide_at = time.time() + 6
+                if self._ocr_here("route_prompt_wide", ("要走哪条路", "哪条路")):
+                    hit = "wide"
+                    break
+            self._sleep(200)
+        if not hit:
+            self.last_error = "没认出「要走哪条路线」，为了不选错路，这一趟先停下"
+            self.log("error", self.last_error)
+            self.log("warn", "排查：①画面是否被挡住/黑屏；②工具里「存一张图」看看选路页；"
+                             "③停在这里后手动选路，或点「开始刷」重试")
+            return False
+        self.log("see", f"命中「要走哪条路」→ 投票第 {route} 条")
+        self._sleep(500)
+        if route > 1:
+            self.tap_move("RIGHT", route - 1, note=f"选第 {route} 条路")
+        else:
+            self.log("info", "光标默认在第 1 条，不按方向键")
+        self.press("A", note=f"投票第 {route} 条路", wait_ms=1500)
+        self.detail = "已投票，准备战斗…"
+        # 投票后：先等确认句（「和大家一起商量后…决定要走这条路」），
+        # 没有确认句就等提示消失；都最多等 6 秒
+        end = time.time() + 6
+        while time.time() < end:
+            txt = self._dialog_text()
+            if "决定要走" in txt or "商量" in txt:
+                self.log("see", f"投票确认句：{txt[:24]}")
+                break
+            if not self._ocr_here("route_prompt", ("要走哪条路", "哪条路")):
+                break
+            self._sleep(250)
+        return True
+
+    def _stage_final(self, profile: dict[str, Any]) -> bool:
+        self.state = "最终战"
+        self.phase = "战斗中"
+        self.step = 4
+        self._move_sig = None
+        node = dict(profile.get("final") or {})
+        node["index"] = 4
+        node["capture"] = node.get("capture", "ball")
+        self.log("info", "进入最终战")
+        if not self._stage_battle(node, 4, True):
+            return False
+        self._stage_capture(node, True)
+        return self._stage_settle(profile)
+
+    # ---------- ⑥ 战斗后事件 ----------
+    def _stage_event(self, node: dict[str, Any], timeout: float = 25.0) -> None:
+        """这批打完后路上的事件。树果不用管，研究员/背包客按本批设置处理。
+
+        事件是"可能遇到、也可能什么都没遇到"，所以一边等事件词一边盯选路提示：
+        出现选路就说明这段没有事件，直接交回主循环。
+        """
+        self.state = "选路后事件"
+        self.phase = "事件"
+        self.step = int(node.get("index") or 1)
+        b = node.get("npc_bag") or {}
+        self.log("info",
+                 f"【⑥ 事件】研究员={node.get('npc_researcher') or 'keep'}"
+                 f" / 背包客={b.get('mode') or 'skip'}"
+                 f" / 树果=系统自动，最长等 {timeout:.0f}s（看到战斗画面就开打）")
+        deadline = time.time() + timeout
+        hit = ""
+        # 事件、提问、选路都出现在同一块对话框正文里，一次识别就能分辨，
+        # 不必每轮分别查三块 ROI（那样一轮要 3 次 OCR，事件检测会明显滞后）
+        panel_kw = ("遇到了研究员", "遇到了背包客", "有树果掉在地上",
+                    "交换成", "你希望交换", "要走哪条路")
+        while time.time() < deadline:
+            self._check()
+            if self._ocr_here("route_prompt", ("要走哪条路", "哪条路")):
+                self.log("see", "还在路线图上（提示未消失）→ 退回选路阶段，不按键")
+                return
+            hit = self._ocr_here("event_panel", panel_kw)
+            if hit in ("遇到了研究员", "交换成", "你希望交换"):
+                self.log("see", f"对话区命中「{hit}」→ 判为研究员事件")
+                hit = "研究员"
+                break
+            if hit == "遇到了背包客":
+                self.log("see", f"对话区命中「{hit}」→ 判为背包客事件")
+                hit = "背包客"
+                break
+            if hit == "有树果掉在地上":
+                self.log("see", f"对话区命中「{hit}」→ 判为树果事件")
+                hit = "树果"
+                break
+            if hit == "要走哪条路":
+                self.log("see", "对话区命中「要走哪条路」→ 这段没遇到事件，直接到选路")
+                return
+            # 已经进战斗页了：这段路上没有事件，交给战斗阶段
+            if not hit and self._hit(("战斗", "捕捉", "助威"))[0]:
+                self.log("see", "已经出现战斗指令栏 → 这段没有事件，直接开打")
+                return
+            # 背包客页的标题在左上角，不在对话区
+            if self._ocr_here("bag_title", ("携带一个道具", "你可以让宝可梦")):
+                self.log("see", "左上标题命中「携带一个道具」→ 判为背包客事件")
+                hit = "背包客"
+                break
+            # 对话框没读出字时不要再瞎按 A：选路页上 A 就是"投票"，
+            # 在这块 ROI 偏掉的时候一直按 A 会把路线投成第 1 条。
+            empty = (self._last_see.get("event_panel") or {}).get("text") or ""
+            if empty.strip():
+                self.press("A", note="前进", wait_ms=600)
+            else:
+                self._sleep(400)
+        if not hit:
+            self.log("warn", "这段时间没看到事件，直接进战斗")
+            return
+
+        self.log("info", f"→ 按第 {node.get('index') or 1} 批的设置处理「{hit}」")
+        if "研究员" in hit:
+            self._event_researcher(node)
+        elif "背包客" in hit:
+            self._event_bag(node)
+        else:
+            self._event_berry()
+
+    def _event_researcher(self, node: dict[str, Any]) -> None:
+        """研究员：问要不要把同行宝可梦换成别的租用宝可梦。
+
+        **光标默认停在「是」**，所以"不换"必须显式按 ↓ 再 A。
+        按完要确认这一页真的过去了：按键被吞（蓝牙/串口抖一下）时，
+        界面会停在「是」上，必须重试，否则下一步就会在错误画面上乱走。
+        """
+        want = str(node.get("npc_researcher") or "keep") == "swap"
+        self.log("info", f"研究员：{'换' if want else '不换'}")
+        # 等提示出现；这页光标默认在「是」，等的时候绝对不能按 A
+        if not self._wait_text("researcher_ask", ("交换成", "你希望交换"), 15):
+            self.log("warn", "没等到研究员的选择提示，不动按键")
+            return
+        self._sleep(2000)         # NPC 对话框弹出后多等 2 秒：动画没结束时的按键会被吃掉
+
+        # 用户实测：研究员这里「不换」按 B 直接取消，不需要 ↓/摇杆。
+        for attempt in range(2):
+            if want:
+                self.press("A", note="选是（换）", wait_ms=1200)
+                self.say("换宝可梦：选「是」中…")
+            else:
+                self.press("B", note="选否（不换，B 取消）", wait_ms=1200)
+                self.say("研究员：不换，继续…")
+            gone = False
+            end = time.time() + 3.0
+            while time.time() < end:
+                if not self._ocr_here("researcher_ask", ("交换成", "你希望交换")):
+                    gone = True
+                    break
+                self._sleep(250)
+            if gone:
+                break
+            self.log("warn", f"研究员选择页还在（第 {attempt + 1} 次没生效）→ 再按一次相同的键")
+            self._sleep(400)
+        else:
+            self.last_error = "研究员交换页没过去，已停下"
+            self.log("error", self.last_error)
+            raise StopRequested
+
+        # 答完等这一页过去，避免同一句被反复识别
+        end = time.time() + 5
+        while time.time() < end:
+            if not self._ocr_here("researcher_ask", ("交换成", "你希望交换")):
+                break
+            self._sleep(300)
+
+    def _event_bag(self, node: dict[str, Any]) -> None:
+        """背包客：5 个携带道具挑 1 个，清单里一个都没有就 B 退出。"""
+        bag = node.get("npc_bag") or {}
+        mode = str(bag.get("mode") or "skip")
+        if not self._wait_text("bag_title", ("携带一个道具", "你可以让宝可梦"), 20, press="A", gap=1.0):
+            self.log("warn", "没等到背包客的道具列表")
+            return
+        if mode != "pick":
+            self.log("info", "背包客：空手走")
+            self.press("B", note="B 退出", wait_ms=1500)
+            if not self._ocr_gone("bag_title", ("携带一个道具", "你可以让宝可梦"), 3.0):
+                self.log("warn", "背包客界面还在，再按一次 B")
+                self.press("B", note="B 退出", wait_ms=1500)
+                if not self._ocr_gone("bag_title", ("携带一个道具", "你可以让宝可梦"), 3.0):
+                    self.last_error = "背包客界面没退出，已停下"
+                    self.log("error", self.last_error)
+                    raise StopRequested
+            return
+
+        frame = self._frame()
+        names = [self.ocr.match_item(self.ocr.text(frame, rect)) for rect in ITEM_SLOTS] if frame is not None else []
+        shown = " / ".join(f"{i}.{n or '读不出'}" for i, n in enumerate(names, 1))
+        self.log("see", f"背包客 5 个格子：{shown}")
+        priority = [str(x) for x in (bag.get("priority") or [])]
+        ban = {str(x) for x in (bag.get("ban") or [])}
+        pick, pick_name = -1, ""
+        for want in priority:
+            if want in ban:
+                continue
+            if want in names:
+                pick, pick_name = names.index(want), want
+                break
+        if pick < 0:
+            self.log("see", f"优先清单 {len(priority)} 项在这 5 个里都没出现 → B 空手走")
+            self.log("info", "清单里的一个都没有，B 退出")
+            self.press("B", note="B 退出", wait_ms=1500)
+            return
+        self.log("info", f"选第 {pick + 1} 个：{pick_name}")
+        if pick > 0:
+            self.tap_move("DOWN", pick, note="移到目标道具")
+        self.press("A", note=f"拿 {pick_name}", wait_ms=1800)
+        if not self._ocr_gone("bag_title", ("携带一个道具", "你可以让宝可梦"), 3.0):
+            self.log("warn", "拿了道具但界面还在，再按一次 A")
+            self.press("A", note="确认拿取", wait_ms=1500)
+            if not self._ocr_gone("bag_title", ("携带一个道具", "你可以让宝可梦"), 3.0):
+                self.last_error = "背包客拿取没生效，已停下"
+                self.log("error", self.last_error)
+                raise StopRequested
+
+    def _event_berry(self) -> None:
+        """树果由游戏自己判断吃不吃，玩家无法干预，这里只把对话按过去。"""
+        self.log("info", "树果：系统自己处理，只按 A 推进")
+        for _ in range(6):
+            self._check()
+            self.press("A", note="推进树果对话", wait_ms=1000)
+            if not self._ocr_here("event_line", ("树果", "体力得到了回复")):
+                break
+
+    def _stage_battle(self, node: dict[str, Any], index: int, final: bool) -> bool:
+        """④ 对战。只打到「是否捕捉」出现为止，捕捉与换人交给 ⑤。"""
+        label = "最终战" if final else f"第 {index} 批"
+        self.state = f"{label}·对战"
+        self.phase = "战斗中"
+        self.step = 4 if final else index
+        self.log("info", f"【④ 对战】{label}：认指令栏「战斗/助威/是否捕捉/冒险失败」")
+        self._dynamaxed = False      # 每场只能极巨一次
+        # 每场战斗开始时游戏都会把招式光标重置到第 1 招（掉线重连后也会重置），
+        # 所以"已经选过第 N 招"的标记必须每场清空，第一回合重新导航一次。
+        self._move_sig = None
+        deadline = time.time() + 300
+        miss = 0                 # 模板连续不命中的次数，够了才动 OCR（OCR 一次几百毫秒）
+        ocr_backoff = 0.0        # OCR 兜底冷却，避免每轮都跑
+        last_key, same = "", 0   # 同一画面连续出现多少次（卡死检测）
+        blind = 0                # 连续多少次没认到任何战斗界面
+        watch = 0                # 结算列表兜底巡检计数
+        dialog_at = 0.0          # 下一次允许按 A 推进对话的时间
+        while time.time() < deadline:
+            self._check()
+            # 战斗还没结束就直接出现「捉到宝可梦了」结算列表：
+            # 说明这趟已经异常结束（没经过捕捉），按战斗失败立刻返回，
+            # 不再空等 300 秒（用户实测会白等 5 分钟）。
+            watch += 1
+            if self._hit(("捉到",))[0] or (
+                    watch % 8 == 0 and self._ocr_here(
+                        "settle_title", ("捉到宝可梦", "选1只", "带回去的宝可梦"))):
+                self.last_error = (f"{label}战斗失败：出现「捉到宝可梦了」结算列表（未经过捕捉）"
+                                   "→ 按战斗失败结算，继续处理")
+                self.log("warn", self.last_error)
+                self._early_settle = True
+                self._dump_frame(f"{label}_settle_unexpected")
+                return False
+            # 阶段白名单：战斗里只认这 6 个，别的阶段命中也当没看见
+            key, score = self._hit(("战斗", "捕捉", "是否捕捉", "助威", "冒险失败", "失去了踪影"))
+            if not key:
+                self.detail = "等待指令栏（战斗 / 助威 / 是否捕捉）…"
+                miss += 1
+                # 模板失配时的兜底：指令栏右下角稳定有「逃走」，用它确认「我在战斗页」。
+                # 没有这层，模板一旦在真机上分数不够，整场会卡到 180 秒超时。
+                if miss >= 2 and time.time() >= ocr_backoff:
+                    ocr_backoff = time.time() + 0.8
+                    if self._ocr_here("battle_escape", ("逃走",)):
+                        key = "战斗"
+                        self.log("see", f"{label}：模板没命中，但 OCR 认出「逃走」→ 按战斗页处理")
+                    elif self._ocr_here("battle_cheer", ("助威", "应援", "加油")):
+                        key = "助威"
+                        self.log("see", f"{label}：模板没命中，但 OCR 认出「助威」→ 己方倒下，按 A 助威")
+                    elif self._ocr_here("event_panel", ("换上哪只", "替换哪只", "要替换",
+                                                       "选择宝可梦", "哪只宝可梦")):
+                        # 战斗页里冒出“选择宝可梦”说明误触了换人菜单；
+                        # 此刻一个 A 就会把第一只选上场，必须立刻停。
+                        self.last_error = ("战斗里出现了「选择宝可梦」页 → 可能误触换人菜单；"
+                                           "为免把宝可梦换上场/带走，已停下，请手动处理")
+                        self.log("error", self.last_error)
+                        self._dump_frame("battle_party")
+                        raise StopRequested
+            else:
+                miss = 0
+                blind = 0
+            # 卡死检测：同一个界面反复命中同一个词，说明按 A 没推动，别再空按
+            if key:
+                same = same + 1 if key == last_key else 1
+                last_key = key
+            else:
+                same, last_key = 0, ""
+            if same >= 15:
+                self.last_error = f"{label}卡住了：连续 {same} 次停在「{key}」，已停下"
+                self.log("error", self.last_error)
+                self.log("warn", "排查：①刚插拔过 NS 底座 → 工具 ⚙ → 重启板子（软）；"
+                                 "②板子固件可能不是带 USB 补丁的版本；③板子没通电/不在蓝牙范围")
+                return False
+
+            if key in ("捕捉", "是否捕捉"):
+                self.log("see", f"{label}：命中「{key}」（{score:.0f} 分）→ 进入捕捉阶段")
+                return True
+            if key in ("冒险失败", "失去了踪影"):
+                self.log("warn", f"{label}失败：命中「{key}」（{score:.0f} 分），按失败处理")
+                self._sleep(2500)
+                return False
+            if key == "助威":
+                self.log("see", f"{label}：命中「助威」（{score:.0f} 分）→ 己方倒下，按 A 助威")
+                self.press("A", note="助威", wait_ms=1800)
+                self.say("宝可梦濒死，助威中…")
+                same, last_key = 0, ""      # 这是正常回合，不是卡死
+                continue
+            if key == "战斗":
+                self.log("see", f"{label}：命中「战斗」（{score:.0f} 分）→ 指令栏可见，开招式菜单")
+                self._turn(node, index, final)
+                same, last_key = 0, ""      # 同上：多个回合都会命中「战斗」，不能当卡死
+                continue
+            # 没认出指令栏：只有「对话框里确实有字」才按一次 A 推进，
+            # 其余时间只等不按——绝不盲按。
+            blind += 1
+            if time.time() >= dialog_at:
+                dialog_at = time.time() + 1.5
+                self._ocr_here("event_panel", ("。", "！", "…"))
+                txt = (self._last_see.get("event_panel") or {}).get("text") or ""
+                if len(txt.strip()) >= 4:
+                    self.log("see", f"{label}：对话框有字「{txt.strip()[:14]}」→ 按 A 推进")
+                    self.press("A", note="推进对话", wait_ms=800)
+                    continue
+            if blind % 30 == 0:
+                best = max(self.last_scores.values(), default=0.0)
+                self.log("warn", f"{label}：还没认出指令栏（最高分 {best:.0f}），只等不按键")
+            self._sleep(350)
+        self.log("warn", f"{label}超时：300 秒内既没进捕捉也没判失败")
+        return False
+
+    def _turn(self, node: dict[str, Any], index: int, final: bool = False) -> None:
+        """④ 出招。三批普通战和 BOSS 都能极巨化，区别只在参数。"""
+        self.state = f"{'最终战' if final else f'第 {index} 批'}·选招"
+        # 打开招式菜单必须**确认真的打开了**：
+        # 指令栏上 A 选中的是当前高亮项，光标若停在「宝可梦」上就会打开队伍页，
+        # 再按一下 A 就等于“选一只宝可梦继续战斗”。确认方式是看到招式光标或极巨按钮；
+        # 认不出时按 B 退回指令栏重试，绝不在这页按方向键。
+        self.say("战斗开始：打开招式菜单…")
+        opened = False
+        for attempt in range(3):
+            # 用户确认：指令栏上按「逃走/宝可梦」没有实际影响，不用担心；
+            # 只要在按 A 之前尽量把光标移回「战斗」。看不出高亮也照常按 A。
+            sel = self._cmd_sel()
+            if sel is not None and sel != 1:
+                for _ in range(3):
+                    self.press("UP", note="指令栏光标移回「战斗」", wait_ms=260)
+                    if self._cmd_sel() == 1:
+                        break
+            self.press("A", note="打开招式菜单", wait_ms=700)
+            end = time.time() + 1.8
+            while time.time() < end:
+                self._check()
+                if self._move_cursor_slot() or self._hit(("极巨准备",))[0]:
+                    opened = True
+                    break
+                self._sleep(120)
+            if opened:
+                break
+            if not self._ocr_here("battle_escape", ("逃走",)):
+                self.log("warn", "指令栏不在了，但招式光标认不出（可能是宝可梦/队伍页）→ 按 B 退回")
+                self.press("B", note="退回指令栏", wait_ms=700)
+                continue
+            # 指令栏还在：不连按 A（可能选中逃走），重新确认光标后再试
+            self.log("warn", f"指令栏还在（第 {attempt + 1} 次没打开招式菜单）→ 重新对光标后再试")
+        if not opened:
+            self.last_error = ("没能确认招式菜单已打开（可能停在指令栏/宝可梦/队伍页）。"
+                               "为避免按方向键选到宝可梦，已停下")
+            self.log("error", self.last_error)
+            self._dump_frame("move_menu_fail")
+            raise StopRequested
+
+        # 极巨化按钮在招式列表左侧。2026-12-05 改：**每回合都检查**。
+        # 原来第一回合没充满能量时记一次「这场不极巨」，后面回合就再也不试了；
+        # 正确行为是这回合没能量就正常出招，下回合充满时再按 LEFT+A。
+        if node.get("dynamax") and not self._dynamaxed:
+            dm_key, dm_score = self._hit(("极巨准备",))
+            if dm_key:
+                self._dynamaxed = True
+                self.log("see", f"命中「极巨准备」（{dm_score:.0f} 分）→ 按 LEFT 切极巨再 A 确认")
+                self.press("LEFT", note="切到极巨化", wait_ms=400)
+                self.press("A", note="确认极巨化", wait_ms=1400)
+                if not self._hit_gone(("极巨准备",), 2.5):
+                    self.log("warn", "极巨化按钮还在，补一次 LEFT+A")
+                    self.press("LEFT", note="切到极巨化", wait_ms=400)
+                    self.press("A", note="确认极巨化", wait_ms=1400)
+                self.log("see", "极巨化已确认，继续选招")
+                # 极巨化会重排招式面板，之前的招式记忆全部作废
+                self._move_sig = None
+                self._sleep(300)
+            else:
+                self.log("see", f"本回合没看到「极巨准备」（最高 {dm_score:.0f} 分）→ "
+                                "正常出招，下回合再试")
+
+        slot = int(node.get("move") or 1)
+        if str(node.get("move_mode") or "fixed") == "effective":
+            slot = self._best_move_slot()
+        else:
+            self.log("info", f"按方案固定出第 {slot} 招")
+        # 2026-12-05：改成**看画面上光标实际停在第几招**再决定按几次 ↓。
+        # 游戏会记住上次选的招，极巨化后还会重排面板，"记住上次"早就不准了。
+        cur_slot = self._move_cursor_slot()
+        if cur_slot:
+            diff = (slot - cur_slot) % 4
+            if diff:
+                # 只往下绕（游戏招式面板 ↓ 循环），最多 3 次；不按↑避免误触极巨
+                self.tap_move("DOWN", diff, note=f"光标 {cur_slot}→{slot}", gap_ms=160)
+                self.log("see", f"招式光标 {cur_slot} → 按 ↓×{diff} 到第 {slot} 招")
+            else:
+                self.log("see", f"招式光标已在第 {slot} 招，直接按 A")
+            self._move_sig = (int(node.get("index") or 0), slot)
+        elif slot > 1 and self._move_sig == (int(node.get("index") or 0), slot):
+            self.log("see", f"看不出光标位置，但上次已选第 {slot} 招 → 直接按 A")
+        elif slot > 1:
+            # 认不出光标又没历史：从第一招按下，最多 3 次
+            self.log("warn", "看不出招式光标位置 → 从第 1 招按下到目标")
+            self.tap_move("DOWN", slot - 1, note=f"选第 {slot} 招", gap_ms=160)
+            self._move_sig = (int(node.get("index") or 0), slot)
+        self.press("A", note=f"使出第 {slot} 招", wait_ms=600)
+        self.say(f"战斗中：使出第 {slot} 招…")
+        # 出招后若弹出「选择目标」，顶部 BOSS 名字和中间已选目标名字会同时出现。
+        # 两者一致 = 光标在敌方，按一次 A 确认；不一致绝不按方向键（怕打到队友），直接停。
+        self._confirm_target()
+        self.log("info", f"第 {slot} 招已出（目标确认完成），等回合结束")
+
+    def _read_roi_text(self, roi_key: str) -> str:
+        frame = self._frame()
+        if frame is None:
+            return ""
+        info = self.ocr.probe(frame, ROI[roi_key], ())
+        return _dlg_norm(str(info.get("raw") or ""))
+
+    def _target_state(self) -> str:
+        """目标选择页状态：match=顶部与已选目标同名；mismatch=不同名；none=没读出。"""
+        top = self._read_roi_text("battle_top_name")
+        tgt = self._read_roi_text("battle_target_name")
+        if len(top) < 2 or len(tgt) < 2:
+            return "none"
+        if top == tgt or top in tgt or tgt in top:
+            return "match"
+        return "mismatch"
+
+    def _target_page_here(self) -> bool:
+        """是不是「选择宝可梦」目标页：目标框里一定有「有效果 / 效果不好」。"""
+        return bool(self._ocr_here("battle_target_info", ("效果",)))
+
+    def _confirm_target(self) -> None:
+        """出招后的目标页：认出这一页 → 按一下 A 把技能放出去。
+
+        识别不看名字是否相同，而是看目标框里的「有效果/效果不好」
+        （这一页独有；战斗指令栏/轮播页都没有）。
+        """
+        end = time.time() + 3.0
+        seen = False
+        while time.time() < end:
+            self._check()
+            if self._target_page_here():
+                seen = True
+                break
+            if self._target_state() == "match":
+                seen = True
+                break
+            self._sleep(150)
+        if seen:
+            top = self._read_roi_text("battle_top_name")
+            tgt = self._read_roi_text("battle_target_name")
+            self.log("see", f"目标页已出现（顶部={top!r} 目标={tgt!r}）→ 按 A 放技能")
+            self.press("A", note="确认目标", wait_ms=600)
+            if self._ocr_gone("battle_target_info", ("效果",), 1.6):
+                self.log("see", "技能已放出（目标页消失）")
+                return
+            self.log("warn", "目标页还在（按键可能被吞）→ 再按一次 A，不按方向键")
+            self.press("A", note="确认目标", wait_ms=600)
+            if self._ocr_gone("battle_target_info", ("效果",), 1.6):
+                self.log("see", "技能已放出（目标页消失）")
+            else:
+                self.log("warn", "目标页仍在，交给回合结束判断")
+            return
+
+        self.log("info", "没看到目标选择页 → 按「自动锁定」处理，不补按 A")
+        end = time.time() + 4.0
+        while time.time() < end:
+            self._check()
+            if self._ocr_here("battle_cmd", ("战斗", "助威", "是否捕捉", "冒险失败")):
+                self.log("see", "已经回到指令栏 → 这招是自动锁定的，不补按")
+                return
+            if self._target_page_here():
+                self.log("see", "延迟出现目标页 → 按 A 放技能")
+                self.press("A", note="确认目标", wait_ms=600)
+                return
+            self._sleep(200)
+        self.log("warn", "既没有目标页也没有指令栏 → 补按一次 A（防 OCR 漏读卡死）")
+        self.press("A", note="兜底确认", wait_ms=600)
+
+    # 招式行左端「白色圆弧箭头」：选中的那一行才有（5-2 参考图实测
+    # 选中行白像素 0.06，其余 0.000）。1920 空间 x=1290..1345，Y 取 4 行中心。
+    _MOVE_CURSOR_X = (1290, 1345)
+
+    _CMD_BANDS = ((735, 825), (840, 930), (960, 1050))
+
+    def _cmd_sel(self) -> int | None:
+        """指令栏高亮第几项：1=战斗 2=宝可梦 3=逃走（认不出返回 None）。
+
+        两种判据：
+          ① 选中项是黑底（_menu_selected 的亮度判断）
+          ② 选中项左侧有白色「>」箭头（黑底判断失灵时兜底）
+        """
+        sel = self._menu_selected(self._CMD_BANDS, x0=1560, x1=1845)
+        if sel is not None:
+            return sel
+        frame = self._frame()
+        if frame is None:
+            return None
+        fh, fw = frame.shape[:2]
+        kx, ky = fw / 1920.0, fh / 1080.0
+        best, best_i = 0.0, None
+        for i, (y0, y1) in enumerate(self._CMD_BANDS, 1):
+            roi = frame[int(y0 * ky):int(y1 * ky), int(1495 * kx):int(1555 * kx)]
+            if roi.size == 0:
+                continue
+            white = float((roi.min(axis=2) > 210).mean())
+            if white > best:
+                best, best_i = white, i
+        return best_i if best >= 0.06 else None
+
+    def _ensure_cmd_on_battle(self) -> bool:
+        """把指令栏光标移回「战斗」；认不出高亮时返回 False（不按方向键）。"""
+        for _ in range(3):
+            sel = self._cmd_sel()
+            if sel == 1:
+                return True
+            if sel is None:
+                return False
+            self.press("UP" if sel > 1 else "DOWN",
+                       note="指令栏光标移回「战斗」", wait_ms=280)
+            self._sleep(150)
+        return self._cmd_sel() == 1
+
+    def _move_cursor_slot(self) -> int:
+        """当前招式光标停在第几招（1..4）；认不出返回 0。
+
+        极巨化后招式面板会重排、游戏也会记住上次选的招，所以不能靠
+        「上次选过第 N 招」推断——必须每次都看画面上那个白色箭头。
+        """
+        frame = self._frame()
+        if frame is None:
+            return 0
+        fh, fw = frame.shape[:2]
+        kx, ky = fw / 1920.0, fh / 1080.0
+        x0, x1 = self._MOVE_CURSOR_X
+        xs = slice(int(x0 * kx), int(x1 * kx))
+        best, best_slot = 0.0, 0
+        for slot, (rx, ry, rw, rh) in enumerate(MOVE_ATTR_SLOTS, 1):
+            yc = (ry + rh / 2.0) * ky
+            roi = frame[max(0, int(yc - 18 * ky)):int(yc + 18 * ky), xs]
+            if roi.size == 0:
+                continue
+            white = float((roi.min(axis=2) > 225).mean())
+            if white > best:
+                best, best_slot = white, slot
+        return best_slot if best >= 0.02 else 0
+
+    def _best_move_slot(self) -> int:
+        """按招名下方的属性词挑：效果绝佳 > 有效果 > 无属性词（中性）。
+
+        属性词是文字，OCR 单行 20~50ms，比原来 8 个图标模板稳，也不会因为
+        图标重采而对不上。第 4 招常是变化招，没有属性词，按中性处理。
+        """
+        frame = self._frame()
+        if frame is None:
+            return 1
+        best_slot, best_rank = 1, 0
+        ranks = []
+        for slot, rect in enumerate(MOVE_ATTR_SLOTS, 1):
+            txt = self.ocr.text(frame, rect)
+            if "绝佳" in txt:
+                rank = 3
+            elif "不好" in txt:
+                rank = 0
+            elif "有效果" in txt:
+                rank = 2
+            else:
+                rank = 0
+            ranks.append(("绝佳" if rank == 3 else "有效果" if rank == 2 else "无词") if txt else "空")
+            if rank > best_rank:
+                best_rank, best_slot = rank, slot
+        detail = " / ".join(f"{i}:{t}" for i, t in enumerate(ranks, 1))
+        if best_rank:
+            self.log("see", f"自动选招：读到属性词 [{detail}] → 取第 {best_slot} 招")
+        else:
+            self.log("see", f"自动选招：读到属性词 [{detail}]，没有克制加成 → 用第 1 招")
+        return best_slot
+
+    def _read_ball_name(self) -> str:
+        """读选球列表里当前高亮那颗球的名字；读不到返回空串。"""
+        hit = self._ocr_here("ball_name", BALL_NAMES)
+        if hit in BALL_NAMES:
+            return hit
+        raw = str((self._last_see.get("ball_name") or {}).get("text") or "").strip()
+        compact = "".join(raw.split())
+        if not compact:
+            return ""
+        # 1) 直接包含（OCR 常见：多读了价格/数量等后缀）
+        for name in BALL_NAMES:
+            if name in compact:
+                return name
+        # 2) 近似匹配（OCR 偶尔把「月亮球」读成「月壳球」/「月光球」）
+        try:
+            import difflib
+            best, ratio = "", 0.0
+            for name in BALL_NAMES:
+                r = difflib.SequenceMatcher(None, name, compact).ratio()
+                if r > ratio:
+                    best, ratio = name, r
+            if ratio >= 0.66:
+                return best
+        except Exception:  # noqa: BLE001
+            pass
+        return ""
+
+    def _pick_ball(self, target: str) -> bool:
+        """按右键逐颗读球名：找到目标就停；没找到就绕回「精灵球」再停。
+
+        规则（用户要求）：
+          · 只用**实际识别到**的球名判断，绝不凭位置/次数猜；
+          · 找不到目标时，一直按右直到重新读到「精灵球」；
+          · 读不出名字时绝不按 A，交给上层停下，避免投错球。
+        """
+        target = str(target or "精灵球").strip() or "精灵球"
+        seen: list[str] = []
+        for i in range(28):
+            name = self._read_ball_name()
+            if name:
+                if name == target:
+                    self.log("see", f"选球：识别到「{target}」")
+                    return True
+                if name not in seen:
+                    seen.append(name)
+                # 已经绕回精灵球：目标不在这一圈里 → 用精灵球（用户要求）
+                if name == "精灵球" and i > 0 and target not in seen:
+                    self.log("warn", f"球列表已绕回「精灵球」，没找到「{target}」→ 用精灵球")
+                    return True
+            self.press("RIGHT", note="下一颗球", wait_ms=350)
+            self._sleep(200)
+        # 转了两圈多还没确认：只认当前确实是精灵球，否则失败，绝不投
+        if self._read_ball_name() == "精灵球":
+            self.log("warn", f"没找到「{target}」，但当前确认是「精灵球」→ 用精灵球")
+            return True
+        self.log("error", f"选球失败：没确认到「{target}」或「精灵球」，已停止（绝不投错球）")
+        return False
+
+    def _stage_capture(self, node: dict[str, Any], final: bool) -> None:
+        """⑤ 捕捉与替换。按球名在球列表里逐个识别，默认精灵球（列表第一颗）。"""
+        # 阶段名要带批次：否则界面进度条会把“捕捉”误判成 BOSS
+        idx = int(node.get("index") or 0)
+        self.state = "最终战·捕捉" if final else (f"第 {idx} 批·捕捉" if idx else "捕捉")
+        self.phase = "处理宝可梦"
+        self.step = 4 if final else idx
+        self.detail = "等待「是否捕捉」…"
+        mode = str(node.get("capture") or ("ball" if final else "skip"))
+        self.log("info", f"【⑤ 捕捉】方案={mode}")
+        if mode != "ball":
+            # 用户实测：这一页只能 ↓ 到「不捕捉」再 A，B 取消不了。
+            # 但 ↓ 会被动画吃掉 —— 没移动就按 A 会变成“捕捉”。所以按完 ↓ 先确认高亮动了。
+            self.log("info", "不捕捉：按 ↓ 移到「不捕捉」再 A")
+            self.say("打完了：不抓，退出中…")
+            moved = False
+            sel = self._cap_sel()
+            if sel == 2:
+                moved = True
+            else:
+                before = self._cap_pixels()
+                for attempt in range(3):
+                    self.press("DOWN", note="选不捕捉", wait_ms=400)
+                    sel = self._cap_sel()
+                    after = self._cap_pixels()
+                    if sel == 2:
+                        moved = True
+                        break
+                    if before is not None and after is not None and after.shape == before.shape:
+                        if float(np.abs(after - before).mean()) > 1.5:
+                            moved = True
+                            break
+                    self.log("warn", f"按 ↓ 后没看到高亮移到「不捕捉」（第 {attempt + 1} 次）→ 再按一次 ↓")
+                    before = after
+            if not moved:
+                self.last_error = ("按 ↓ 没能把光标移到「不捕捉」，此刻按 A 会变成捕捉；"
+                                   "已停下，请手动选择")
+                self.log("error", self.last_error)
+                self._dump_frame("capture_fail")
+                raise StopRequested
+            done = False
+            for attempt in range(2):
+                self.press("A", note="确认不捕捉", wait_ms=800)
+                if self._wait_dialog_text(("决定不捕捉", "继续前进"), 1.5):
+                    self.log("see", "对话确认：已决定不捕捉 → 继续前进")
+                    done = True
+                    break
+                if self._hit_gone(("是否捕捉", "捕捉"), 3.0):
+                    done = True
+                    break
+                self.log("warn", f"捕捉提示没消失（第 {attempt + 1} 次），再按一次 A")
+                self._sleep(400)
+            if not done:
+                self.last_error = "捕捉页没过去，已停下（避免乱按丢球）"
+                self.log("error", self.last_error)
+                raise StopRequested
+            return
+
+        right = int(node.get("ball_right") or 0)
+        target = str(node.get("ball_name") or "精灵球").strip() or "精灵球"
+        # 保险：结算列表已经出现时，A 会打开宝可梦菜单而不是球列表
+        if self._hit(("捉到",))[0]:
+            self.last_error = "捕捉阶段异常：画面已是「捉到宝可梦了」结算列表（没有「是否捕捉」）→ 已停下"
+            self.log("error", self.last_error)
+            self._dump_frame("capture_settle_unexpected")
+            raise StopRequested
+        self.log("info", f"捕捉：进列表，按名字找「{target}」")
+        if right > 0:
+            self.log("info", f"（旧设置里的右键 {right} 次已忽略，改按球名识别）")
+        self.detail = "球列表中：按名字找球…"
+        self.press("A", note="进入球列表", wait_ms=1000)
+        if not self._hit_gone(("是否捕捉", "捕捉"), 1.5):
+            self.log("warn", "按 A 没进到球列表，再按一次")
+            self.press("A", note="进入球列表", wait_ms=1000)
+            if not self._hit_gone(("是否捕捉", "捕捉"), 1.5):
+                self.last_error = "球列表没打开（捕捉提示还在），已停下（按右键会选错球）"
+                self.log("error", self.last_error)
+                raise StopRequested
+        if target != "精灵球":
+            if not self._pick_ball(target):
+                self.last_error = (f"选球失败：没确认到「{target}」或「精灵球」，"
+                                   "为避免投错球，已停下（请检查球列表/OCR）")
+                self.log("error", self.last_error)
+                self._dump_frame("ball_pick_fail")
+                raise StopRequested
+        else:
+            # 默认精灵球也要确认一次当前确实是精灵球，不能盲信“第一颗”
+            if self._read_ball_name() != "精灵球":
+                if not self._pick_ball("精灵球"):
+                    self.last_error = "选球失败：没确认到「精灵球」，已停下（绝不投错球）"
+                    self.log("error", self.last_error)
+                    self._dump_frame("ball_pick_fail")
+                    raise StopRequested
+            self.log("info", "选球：已确认「精灵球」")
+        # 识别到目标球后就别再按右键了：多按一次都会投错球
+        done = False
+        for attempt in range(2):
+            self.press("A", note="投球", wait_ms=1800)
+            if self._hit_gone(("是否捕捉", "捕捉"), 4.0):
+                done = True
+                break
+            self.log("warn", f"投球后提示还在（第 {attempt + 1} 次），重试一次")
+            self._sleep(400)
+        if not done:
+            self.last_error = "投球没生效（捕捉提示一直在），已停下"
+            self.log("error", self.last_error)
+            raise StopRequested
+        self.say("投球捕捉中…")
+        self._trip_catches.append({"boss": bool(final), "index": int(node.get("index") or 0)})
+
+        if final:
+            return
+        # 等替换界面：这里**绝不能盲按 A**——替换界面后面就是选路页，A 会直接投票。
+        # 节奏：读到对话就按句推进；读不到就 1.8 秒慢推；每轮都先确认是不是已经到选路页。
+        end = time.time() + 30
+        found = ""
+        press_at = time.time() + 1.2
+        while time.time() < end:
+            self._check()
+            if self._ocr_here("route_prompt", ("要走哪条路", "哪条路")):
+                self.log("see", "捕获后已经到选路页 → 结束捕捉阶段（不再按 A）")
+                return
+            found = self._ocr_here("swap_opt", ("替换同行", "继续前进", "维持现状"))
+            if found:
+                break
+            now = time.time()
+            if now < press_at:
+                self._sleep(150)
+                continue
+            txt = self._dialog_text()
+            if not txt:
+                # 没认出当前对话就不按（硬性规则：先识别，再按键）
+                self._sleep(220)
+                continue
+            # ===== 硬性规则：**先识别，再按键** =====
+            # 对话里出现「替换/交换」时绝不按 A（默认高亮=替换同行，一发 A 就换人）
+            if any(w in txt for w in ("替换", "交换", "继续前进", "维持现状")):
+                self.log("see", f"捕获对话命中「{txt[:12]}」→ 不再按 A，交给替换处理")
+                found = "dialog"
+                break
+            # 按 A 推进，然后检查“页面有没有走到下一步”；没走到就再按
+            prev_seq = self._dlg_seq
+            self.press("A", note="推进捕获对话", wait_ms=450)
+            changed = False
+            wait_end = time.time() + 1.2
+            while time.time() < wait_end:
+                self._check()
+                if self._dlg_seq != prev_seq:      # 对话换句了 = 推进成功
+                    changed = True
+                    break
+                self._sleep(120)
+            if not changed:
+                # 对话没换句：可能是最后一句/新页面。只认明确的下一页
+                if self._ocr_here("swap_opt", ("替换同行", "继续前进", "维持现状")):
+                    found = True
+                    changed = True
+                elif self._ocr_here("route_prompt", ("要走哪条路", "哪条路")):
+                    self.log("see", "捕获后已经到选路页 → 结束捕捉阶段（不再按 A）")
+                    return
+                elif self._ocr_here("event_panel", ("替换哪只", "换上哪只", "要替换",
+                                                    "哪只宝可梦", "选择宝可梦")):
+                    self.last_error = ("捕获对话里误确认了「替换同行」→ 已进入队伍选择页；"
+                                       "为免换掉/带走宝可梦，已停下，请手动处理")
+                    self.log("error", self.last_error)
+                    self._dump_frame("swap_fail")
+                    raise StopRequested
+                if changed:
+                    break
+                self.log("warn", "按 A 后页面没变化 → 再按一次 A")
+                press_at = time.time() + 0.3
+            else:
+                press_at = time.time() + 0.6
+        if not found:
+            # 没认到替换页：可能已经跳过去了（捕获后直接进战斗/选路），
+            # 但绝不能带着可能的队伍页继续。确认一次，发现队伍页就停。
+            if self._ocr_here("event_panel", ("替换哪只", "换上哪只", "要替换",
+                                             "哪只宝可梦", "选择宝可梦")):
+                self.last_error = "没认出替换页，但画面是队伍选择页 → 已停下，请手动处理"
+                self.log("error", self.last_error)
+                self._dump_frame("swap_fail")
+                raise StopRequested
+            self.log("warn", "30 秒内没等到替换界面（也不再盲按），交给下一阶段判断")
+            return
+
+        swap = bool(node.get("swap_after"))
+        self.log("info", "捕到后" + ("换上场" if swap else "不换"))
+        # 用户实测：这一页「不交换」= 按 B 直接取消；「交换」= 按 A。
+        # 两处都不需要方向键/摇杆，按 B 也不会误选「替换同行」。
+        if swap:
+            # 看着按：确认高亮在「替换同行」才 A；不在就移回来
+            for _ in range(3):
+                if self._swap_sel() == 1:
+                    break
+                self.press("UP", note="光标移回「替换同行」", wait_ms=300)
+            if self._swap_sel() == 1:
+                self.press("A", note="换上场（A 确认）", wait_ms=1200)
+            else:
+                self.log("warn", "看不出替换高亮 → 按 B 取消（这一趟不换）")
+                self.press("B", note="不确定，B 取消", wait_ms=1000)
+        else:
+            # 用户实测：这一页「不交换」= 按 B 直接取消，不需要方向键。
+            # B 同时也不会选中「替换同行」，最安全。
+            self.press("B", note="不换（B 取消）", wait_ms=1200)
+        # 之后只看结果：选项消失=过去了；出现“替换哪只”=选错了，立刻停
+        end = time.time() + 15
+        while time.time() < end:
+            self._check()
+            if not self._ocr_here("swap_opt", ("替换同行", "继续前进", "维持现状")):
+                self.log("see", "替换界面已过去")
+                break
+            if not swap and self._ocr_here("event_panel", ("要替换", "替换哪只", "换上哪只", "哪只宝可梦")):
+                self.last_error = "替换界面里出现了「替换哪只宝可梦」→ 已选错，马上停下，请手动处理"
+                self.log("error", self.last_error)
+                raise StopRequested
+            self._sleep(400)
+        else:
+            self.last_error = ("按 B（不换）后替换界面一直没消失；继续下去下一步 A 会确认「替换同行」，"
+                               "已停下，请手动处理")
+            self.log("error", self.last_error)
+            self._dump_frame("swap_fail")
+            raise StopRequested
+        # 再确认一次：如果已经进了“替换哪只”的队伍页，立刻停（绝不按 A 选人）
+        if self._ocr_here("event_panel", ("替换哪只", "换上哪只", "要替换", "哪只宝可梦", "选择宝可梦")):
+            self.last_error = "替换流程后出现了队伍选择页 → 可能已误确认，已停下，请手动处理"
+            self.log("error", self.last_error)
+            self._dump_frame("swap_fail")
+            raise StopRequested
+        if not swap:
+            # 结果对话框：正常是「决定和现在的宝可梦们一起继续前进了！」
+            # 如果读到「替换」字样，说明还是选错了 —— 立刻停，让人处理
+            end = time.time() + 3.0
+            while time.time() < end:
+                self._check()
+                if self._ocr_here("event_panel", ("替换了", "替换成", "换成了", "已经替换")):
+                    self.last_error = "替换结果对话框显示「替换」→ 选错了，已停下，请手动处理"
+                    self.log("error", self.last_error)
+                    self._dump_frame("swap_fail")
+                    raise StopRequested
+                if self._ocr_here("event_panel", ("继续前进", "一起继续前进")):
+                    self.log("see", "结果对话框确认：维持现状继续前进")
+                    break
+                self._sleep(250)
+        return
+    @staticmethod
+    def _recover_allowed(err: str) -> bool:
+        """只有“卡住/认不出”这类错误才允许自动重启游戏恢复。
+
+        白名单判定：没说清原因的停下、以及闪光/关底/替换/带走失败，
+        一律不恢复（关游戏是不可逆操作，宁可不做）。
+        """
+        txt = str(err or "").strip()
+        if not txt:
+            return False                      # 没写原因 = 不猜，不重启
+        bad = ("闪光", "铁律", "关底", "替换", "带走", "误按", "手动", "等你处理")
+        if any(w in txt for w in bad):
+            return False
+        good = ("认不出", "没认出", "没能确认", "没过去", "没等到", "卡住", "卡死",
+                "没能打开", "没能把", "没能移", "没打开", "没出现")
+        return any(w in txt for w in good)
+
+    def set_boss_exit(self, on: bool) -> None:
+        """运行中随时开关「关底闪 → 退出程序」。"""
+        self._boss_exit = bool(on)
+        self.log("info", "关底闪光退出程序：" + ("开" if on else "关（只停止，不退出）"))
+
+    def set_auto_recover(self, on: bool) -> None:
+        """运行中随时开关「出错自动重开」。"""
+        self._auto_recover = bool(on)
+        self.log("info", "出错自动重开游戏：" + ("开" if on else "关"))
+
+    def _recover_game(self, force: bool = False) -> bool:
+        """出错卡死时：HOME → X → A 关闭游戏 → A 打开 → A 选用户 → 进游戏。
+
+        用户实测的键序；每步之间留 5 秒让 Switch 反应。
+        恢复成功的标志：认出「要保存 / 现在就出发 / 不指定」。
+        """
+        if not (force or self._auto_recover):
+            return False
+        self.state = "恢复·重启游戏"
+        self.log("warn", "【恢复】卡住了 → HOME 回主界面，关闭游戏后重新打开")
+        self.press("HOME", note="恢复：回主界面", wait_ms=5000)
+        running = self._ocr_here("home_hint", ("关闭软件", "关闭"))
+        if not running:
+            self.log("error", "【恢复】按 HOME 后没看到主界面（按键没生效 / 游戏已关闭）→ 停下，不再按 A")
+            return False
+        if running:
+            self.press("X", note="恢复：打开关闭菜单", wait_ms=4000)
+            if self._ocr_here("home_close_tip", ("将关闭", "关闭正在运行")):
+                self.press("A", note="恢复：选择「关闭」", wait_ms=3000)
+                end = time.time() + 30
+                while time.time() < end:
+                    self._check()
+                    if not self._ocr_here("home_closing", ("正在关闭", "关闭")):
+                        break
+                    self._sleep(500)
+                self.log("see", "【恢复】游戏已关闭")
+            else:
+                self.log("warn", "【恢复】没看到关闭确认框 → 按 B 返回主界面")
+                self.press("B", note="恢复：取消", wait_ms=1500)
+        else:
+            self.log("warn", "【恢复】主界面没看到「关闭软件」→ 游戏可能已关闭，跳过关闭")
+        self.press("A", note="恢复：打开上次的游戏", wait_ms=5000)
+        if self._ocr_here("user_pick", ("由谁来玩", "游玩软件")):
+            self.press("A", note="恢复：确认用户", wait_ms=4000)
+        else:
+            self.log("warn", "【恢复】没看到选用户页（可能已直接进入）→ 继续等加载")
+        end = time.time() + 240
+        last_press = 0.0
+        while time.time() < end:
+            self._check()
+            if self._ocr_here("save_ask", ("要保存", "冒险记录")) or \
+                    self._ocr_here("door_menu", ("现在就出发", "现在就要出发", "出发挑战")) or \
+                    self._ocr_here("lair_ask", ("哪个宝可梦", "要去找")):
+                self.log("see", "【恢复】完成：已回到洞里，继续跑")
+                self.state = "等待下一轮"
+                return True
+            if time.time() - last_press >= 3.0:
+                last_press = time.time()
+                self.press("A", note="恢复：等进入游戏", wait_ms=2600)
+            self._sleep(200)
+        self.log("error", "【恢复】失败：4 分钟内没进到游戏，已停下")
+        return False
+
+    def _stage_restart(self, timeout: float = 25.0) -> bool:
+        """⑧ 收尾：把结算后的画面一路推进到洞口「现在就出发」。
+
+        timeout=0：不做反应模式，只等玩家自己按到洞口（一个键都不按）。
+        timeout>0：自动推进——报酬页按「下一步」、洞口记录/「辛苦了」按 A，
+        直到看见「现在就出发」为止；中途认不出就停下存图，绝不在未知页面乱按。
+
+        2026-12-05e：以前这里只“等”不按，25 秒等不到就交给下一轮，
+        于是新一趟在报酬页/记录页上盲按 A，看起来就是“结尾收不干净”。
+        """
+        self.state = "收尾·回洞口"
+        self.phase = "收尾"
+        self.step = 4
+        driving = bool(timeout)
+        self.log("info", "【⑧ 收尾】" + ("约 1 秒按一次 A，直到「要保存 / 不指定 / 现在就出发」"
+                                        if driving else "等你操作到洞口（不按键）"))
+        presses = 0
+        leave_tries = 0
+        rot = 0
+        unknown = 0
+        last_tok = -1
+        while True:
+            self._check()
+            # ① 洞口 / 目标列表 / 存档询问：这三个是“下一轮”的锚点，必须最先查
+            if self._ocr_here("door_menu", ("现在就出发", "现在就要出发", "出发挑战")):
+                self.log("see", "看到「现在就出发」→ 收尾完成，交给进洞阶段")
+                self.state = "等待下一轮"
+                return True
+            if self._ocr_here("target_menu", ("不指定",), auto_invert=True) or \
+                    self._ocr_here("lair_ask", ("哪个宝可梦", "要去找")):
+                self.log("see", "已经到目标列表 → 交给进洞阶段")
+                self.state = "等待下一轮"
+                return True
+            if self._ocr_here("save_ask", ("要保存", "冒险记录")):
+                self.log("see", "存档询问 → 按 A 保存")
+                self.press("A", note="保存记录", wait_ms=1000)
+                continue
+
+            # 收尾时如果发现还在战斗/替换页：绝不盲按 A（会开招式菜单 / 选人）
+            if self._hit(("战斗",))[0] or self._ocr_here("battle_escape", ("逃走",)):
+                self.last_error = "收尾时发现还在战斗中，已停下（避免乱按；请用「继续刷」接上）"
+                self.log("error", self.last_error)
+                self._dump_frame("restart_in_battle")
+                return False
+            if self._ocr_here("swap_opt", ("替换同行", "继续前进", "维持现状")):
+                self.last_error = "收尾时发现还在替换界面，已停下（避免误换/误带走）"
+                self.log("error", self.last_error)
+                self._dump_frame("restart_in_swap")
+                return False
+
+            if not driving:
+                if self._ocr_here("event_panel", ("辛苦了", "请务必再来", "再来协助")):
+                    self.log("see", "识别到「辛苦了」→ 等你按 A 回洞口")
+                self._sleep(400)
+                continue
+
+            # ② 过场气泡 / 报酬页：用户确认这两屏可以直接按 A，每轮都查、命中就按
+            if self._ocr_here("dialog_l1", self._LEAVE_BUBBLE_L1) or \
+                    self._ocr_here("dialog_l2", self._LEAVE_BUBBLE_L2):
+                self.log("see", "结算过场气泡 → 按 A 推进")
+                self.press("A", note="推进过场气泡", wait_ms=1000)
+                if self._settle_menu_open():
+                    self.log("warn", "按 A 打开了宝可梦菜单 → B 取消")
+                    self.press("B", note="取消菜单", wait_ms=500)
+                continue
+            if self._ocr_here("reward_title", ("获得了报酬", "极矿石")) or \
+                    self._ocr_here("reward_next", ("下一步",)):
+                self.log("see", "报酬页 → 按 A（下一步）")
+                self.press("A", note="报酬页下一步", wait_ms=1000)
+                continue
+            # 其余画面（洞口记录 / 对话）每轮轮换查一个
+            kind = ("dialog", "dialog2")[rot % 2]
+            rot += 1
+            if kind == "dialog":
+                if self._ocr_here("door_record", ("写下了记录", "完好地写下")):
+                    self.log("see", "收尾推进（record）→ 按 A")
+                    self.press("A", note="收尾推进", wait_ms=1000)
+                    continue
+                txt = self._dialog_text()
+                if txt:
+                    self.log("see", f"收尾推进（dialog）→ 按 A")
+                    self.press("A", note="收尾推进", wait_ms=1000)
+                    continue
+
+            # ③ 认出「要带回去的宝可梦是…没错吧？」（是/否）：按 B 选「否」，再走退出
+            if self._ocr_here("event_panel", ("没错吧", "要带回去的宝可梦")):
+                self.log("warn", "结算页停在「要带回去…没错吧」→ 按 B 选「否」，然后不带回退出")
+                self.press("B", note="选「否」（不带回）", wait_ms=800)
+                self.press("B", note="退出结算", wait_ms=700)
+                if self._await(self._leave_ask_here, 2.0):
+                    self.press("A", note="确认不带回", wait_ms=900)
+                continue
+
+            # ④ 没认出锚点：列表还挂着就先「不带走」退出，再继续收尾
+            #    （战斗失败后游戏会停在“捉到宝可梦了”列表，以前这里只等不按 → 永远卡住）
+            if self._settle_list_here():
+                if leave_tries >= 3:
+                    self.last_error = "收尾时一直退不出结算列表，已停下"
+                    self.log("error", self.last_error)
+                    self._dump_frame("restart_fail")
+                    return False
+                leave_tries += 1
+                self.log("warn", f"收尾时还停在结算列表 → 战斗失败，不检查闪光，直接「不带走」退出（第 {leave_tries} 次）")
+                try:
+                    left = self._leave_settle()
+                except StopRequested:
+                    raise
+                except Exception:  # noqa: BLE001
+                    left = False
+                if left:
+                    self.log("see", "结算列表已退出，继续收尾")
+                    leave_tries = 0
+                continue
+            if self._frame_tok == last_tok:
+                unknown += 1
+            else:
+                unknown = 0
+                last_tok = self._frame_tok
+            if unknown >= 10:
+                self.log("warn", "收尾：连续按 A 画面都不动（10 次）→ 停下存图")
+                self._dump_frame("restart_fail")
+                return False
+            self.log("see", "收尾推进（未识别画面）→ 按 A")
+            self.press("A", note="收尾推进", wait_ms=900)
+            continue
+
+    def _ocr_text(self, roi_key: str) -> str:
+        frame = self._frame()
+        if frame is None:
+            return ""
+        info = self.ocr.probe(frame, ROI[roi_key], ())
+        return str(info.get("raw") or "")
+
+    def _detail_name(self) -> str:
+        return _dlg_norm(self._ocr_text("detail_name"))
+
+    def _detail_shiny(self) -> bool:
+        return bool(self._hit(("闪光",))[0])
+
+    def _settle_menu_sel(self) -> int | None:
+        """结算菜单里当前高亮第几项：1=选择 2=查看能力 3=取消（认不出返回 None）。"""
+        return self._menu_selected(((444, 495), (513, 562), (578, 627)),
+                                   x0=1400, x1=1760)
+
+    def _settle_list_sel(self) -> int | None:
+        """看「选1只」列表里当前高亮第几行：高亮行是黑色，按亮度找。
+
+        列表按只数居中排列（实测 4 只时行心 y≈412/517/622/727，间距 105）。
+        """
+        frame = self._frame()
+        if frame is None:
+            return None
+        fh, fw = frame.shape[:2]
+        kx, ky = fw / 1920.0, fh / 1080.0
+        n = len(self._trip_catches) or 4
+        first = 412 + (4 - n) * 52
+        centers = [first + i * 105 for i in range(n)]
+        means = []
+        for cy in centers:
+            roi = frame[int((cy - 42) * ky):int((cy + 42) * ky), int(1150 * kx):int(1400 * kx)]
+            if roi.size == 0:
+                means.append(255.0)
+                continue
+            means.append(float(roi.mean()))
+        order = sorted(range(len(means)), key=lambda i: means[i])
+        if len(means) >= 2:
+            if means[order[0]] < 120 and (means[order[1]] - means[order[0]]) > 25:
+                return order[0] + 1
+        elif means and means[0] < 120:
+            return 1
+        return None
+
+    # 「不带宝可梦回去了，你确定吗？」确认框：黑底横条，横跨列表中下部。
+    # 2026-12-05 实跑修正：原来的 (200,750,1000,130) 整块在确认框**上方**，
+    # 实测真帧暗比例只有 0.125 → 永远认不出，程序连按 3 次 B 都不敢按 A。
+    # 真帧 leave_fail_074515.jpg 量出：黑对话框在 x=480..1440, y=865..1005，
+    # 暗比例 0.94；列表页这块是粉色/白色，区分度足够。
+    _LEAVE_ASK_BOX = (480, 865, 960, 140)
+
+    def _leave_ask_here(self) -> bool:
+        """「不带宝可梦回去了，你确定吗？」确认框在不在。
+
+        三步判据（快→慢）：
+          ① 像素快筛（几毫秒）：底部对话框那条带必须变黑（真帧 0.94）。
+          ② 结算标题还得在：离开结算后的黑屏同样是大片黑，但那时标题已经没了。
+          ③ OCR 确认文字：彻底排除「粉色背景 + 别的黑块」误判（0.6s，但只在
+             前两步命中后才走，一轮里绝大多数时候在第①步就返回了）。
+        """
+        frame = self._frame()
+        if frame is None:
+            return False
+        fh, fw = frame.shape[:2]
+        kx, ky = fw / 1920.0, fh / 1080.0
+        x, y, w, h = self._LEAVE_ASK_BOX
+        roi = frame[int(y * ky):int((y + h) * ky), int(x * kx):int((x + w) * kx)]
+        if roi.size == 0:
+            return False
+        try:
+            gray = roi.mean(axis=2)
+        except Exception:  # noqa: BLE001
+            return False
+        if float((gray < 100).mean()) <= 0.45:
+            return False
+        if not self._settle_list_here():
+            return False
+        return bool(self._ocr_here("event_panel",
+                                   ("不带宝可梦回去了", "你确定吗", "确定吗")))
+
+    # 2026-12-05 二次修正：A 确认「不带回」之后，游戏依次经过三屏（参考图 17-10/11/13）：
+    #   ① 气泡「之前租用的宝可梦都交给了研究员！」压在结算列表上（标题还在，动画未完）
+    #   ② 「获得了报酬！」页 + 黑底「下一步」按钮（列表已消失）
+    #   ③ 洞口研究员「玩家昵称 / 完好地写下了记录。」
+    # 旧代码只认①、且只等 2.5 秒，超时就在仍挂着列表的过场页又按一次 B ——
+    # 那一下会滚列表甚至打开菜单，于是「停在老页面」。现在三屏任一命中即收手。
+    _LEAVE_BUBBLE_L1 = ("之前租用的宝可梦", "把没选上的宝可梦", "租用的宝可梦")
+    _LEAVE_BUBBLE_L2 = ("交给了研究员", "都交给了研究员", "研究员")
+    _REWARD_WORDS = ("获得了报酬", "极矿石")
+    _RECORD_WORDS = ("写下了记录", "完好地写下")
+
+    def _settle_leave_done(self) -> bool:
+        """A 确认「不带回」后是否已进入离开流程——三屏里认出任意一屏即成功。
+
+        全部只读画面，一个键都不按。①最快（气泡常压在列表上），
+        ②报酬页说明列表已经真的走了，③洞口记录说明已经回到下一轮入口。
+        """
+        # ① 过场气泡：此时标题/列表可能还在，绝不能按 B
+        if self._ocr_here("dialog_l1", self._LEAVE_BUBBLE_L1) or \
+                self._ocr_here("dialog_l2", self._LEAVE_BUBBLE_L2):
+            return True
+        # ② 报酬页（顶部「获得了报酬！」/「下一步」按钮）
+        if self._ocr_here("reward_title", self._REWARD_WORDS) or \
+                self._ocr_here("reward_next", ("下一步",)):
+            return True
+        # ③ 洞口研究员已经写完记录
+        if self._ocr_here("door_record", self._RECORD_WORDS):
+            return True
+        # ④ 兜底：标题和列表同时不在了（换分辨率/字体也能收手）
+        if not self._settle_list_here() and not self._settle_menu_open():
+            return True
+        return False
+
+    def _leave_settle(self) -> bool:
+        """不带走，退出结算。游戏里的键序就是 **B → 弹「是/否」→ A 选「是」**。
+
+        2026-12-05 重写：
+          · 闪光检查已改成**按 ↑ 遍历**，最后停在普通宝可梦上 → 不需要再用 UP
+            把光标从关底移开（那个多余的 UP 是之前误带走的风险源）。
+          · A 只在确认框真的出现后才按。B 要是没弹出确认框，A 会打开宝可梦菜单，
+            菜单里再按 A 就是「选择带走」——这是误带走的主因，必须守住。
+          · 确认框判据见 _leave_ask_here（ROI 已修正 + OCR 兜底）。
+
+        2026-12-05 二次修正（v20261205d）：A 之后只等画面最长 12 秒，
+        用 OCR 认「过场气泡 / 报酬页 / 洞口记录」三屏，任一命中就返回成功；
+        不再因为 2.5 秒没认出来就按 B（那会把过场页的列表滚乱，甚至打开菜单）。
+        """
+        # 上一阶段可能把确认框留在了屏幕上：先 B 取消回列表，从头走一遍
+        for _ in range(2):
+            if not self._leave_ask_here():
+                break
+            self.log("see", "已有「不带宝可梦」确认框 → 先按 B 取消")
+            self.press("B", note="取消确认框", wait_ms=600)
+        for attempt in range(2):
+            self.press("B", note="不带走（退出）", wait_ms=700)
+            if self._settle_menu_open():
+                self.log("error", "B 打开的是宝可梦菜单 → B 取消，绝不按 A")
+                self.press("B", note="取消菜单", wait_ms=500)
+                return False
+            if not self._await(self._leave_ask_here, 2.0):
+                self.log("warn", f"没等到「确定吗」确认框（第 {attempt + 1} 次）→ 不按 A")
+                continue
+            self.log("see", "确认框已出现 → 按 A 选「是」，不带回")
+            self.press("A", note="确认「是」（不带回）", wait_ms=900)
+            # A 之后只等、只认画面，绝不按 B。动画 + 采集延迟可能到 5~8 秒，
+            # 给足 12 秒；每 150ms 试一次三屏判据，认到立刻收手（v20261205d）。
+            if self._await(self._settle_leave_done, 12.0):
+                self.log("info", "已认出退出后的画面（过场气泡/报酬页/洞口记录）→ 退出成功，不再按键")
+                return True
+            # 只有确认框**重新出现**才说明 A 没生效，才允许 B 取消后重试一次
+            if self._leave_ask_here():
+                self.log("warn", f"A 之后「确定吗」还在（第 {attempt + 1} 次）→ B 取消后重试")
+                self.press("B", note="取消确认框", wait_ms=600)
+                continue
+            # 列表还挂着、三屏都没认出来：停下存图，一个键都不补
+            self._dump_frame("leave_fail")
+            self.log("error", "A 之后既没认出过场/报酬页/洞口记录，也没看到确认框 → 为安全停下，不按键")
+            return False
+        self._dump_frame("leave_fail")
+        return False
+
+    def _cap_sel(self) -> int | None:
+        """捕捉页高亮：1=捕捉 2=不捕捉（认不出返回 None）。"""
+        return self._menu_selected(((895, 980), (985, 1045)),
+                                   x0=1520, x1=1890)
+
+    def _cap_pixels(self):
+        """「捕捉 / 不捕捉」选项区域的缩略像素（确认 ↓ 真的把高亮移到了「不捕捉」）。"""
+        frame = self._frame()
+        if frame is None:
+            return None
+        fh, fw = frame.shape[:2]
+        kx, ky = fw / 1920.0, fh / 1080.0
+        roi = frame[int(875 * ky):int(1045 * ky), int(1490 * kx):int(1905 * kx)]
+        if roi.size == 0:
+            return None
+        return roi[::4, ::4].astype(np.int16)
+
+    def _swap_sel(self) -> int | None:
+        """替换页高亮：1=我想替换同行 2=维持现状继续前进（认不出返回 None）。"""
+        return self._menu_selected(((835, 905), (912, 988)),
+                                   x0=1060, x1=1730)
+
+    def _swap_pixels(self):
+        """替换界面选项区域的缩略像素（用来确认按 ↓ 之后高亮真的移动了）。"""
+        frame = self._frame()
+        if frame is None:
+            return None
+        fh, fw = frame.shape[:2]
+        kx, ky = fw / 1920.0, fh / 1080.0
+        roi = frame[int(790 * ky):int(1010 * ky), int(1040 * kx):int(1740 * kx)]
+        if roi.size == 0:
+            return None
+        return roi[::4, ::4].astype(np.int16)
+
+    def _swap_selected(self) -> str:
+        """替换界面当前高亮哪一项：replace=我想替换同行 / keep=维持现状继续前进 / ""=看不出。
+
+        高亮行是黑色胶囊（实测均值 ~58），另一行是白色（~224）。
+        直接扫整块区域找黑色横条，不依赖固定行位置。
+        """
+        frame = self._frame()
+        if frame is None:
+            return ""
+        fh, fw = frame.shape[:2]
+        kx, ky = fw / 1920.0, fh / 1080.0
+        x0, x1 = int(1120 * kx), int(1700 * kx)
+        y0, y1 = int(770 * ky), int(1010 * ky)
+        roi = frame[y0:y1, x0:x1]
+        if roi.size == 0:
+            return ""
+        try:
+            import cv2
+            gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+        except Exception:  # noqa: BLE001
+            gray = roi.mean(axis=2)
+        means = gray.mean(axis=1)
+        dark = means < 135.0
+        runs = []
+        start = None
+        for i, d in enumerate(dark):
+            if d and start is None:
+                start = i
+            elif not d and start is not None:
+                runs.append((start, i))
+                start = None
+        if start is not None:
+            runs.append((start, len(dark)))
+        best = None
+        min_h, max_h = int(30 * ky), int(120 * ky)
+        for a, b in runs:
+            h = b - a
+            if h < min_h or h > max_h:
+                continue
+            score = float(means[a:b].mean())
+            if best is None or score < best[0]:
+                best = (score, a, b)
+        if not best:
+            return ""
+        score, a, b = best
+        if score > 135.0:
+            return ""
+        center_y = 770 + (a + b) / 2.0 / ky
+        return "replace" if center_y < 905 else "keep"
+
+    def _settle_menu_open(self) -> bool:
+        return bool(self._ocr_here("settle_menu", ("查看能力", "选择", "取消")))
+
+    def _settle_list_here(self) -> bool:
+        """「选1只」列表在不在。
+
+        模板先判：整帧匹配只要 ~5ms，结算列表帧实测 94 分、其它帧 ≤28。
+        不命中再走 OCR 兜底（~0.6s），保证换了分辨率/亮度也不至于漏判。
+        """
+        if self._hit(("捉到",))[0]:
+            return True
+        return bool(self._ocr_here("settle_title",
+                                   ("选1只", "捉到宝可梦", "带回去的宝可梦")))
+
+    def _save_shiny_shot(self, idx: int, name: str = "") -> str:
+        """识别到闪光时存一张图，按宝可梦分文件夹：data/captures/<名字>/shiny_*.jpg。"""
+        frame = self._frame()
+        if frame is None:
+            return ""
+        try:
+            import cv2
+            import re as _re
+            # 按“正在刷的神兽”分类（用户要求）：一次刷闪的所有截图都进同一只神兽的文件夹。
+            # 遇到的具体宝可梦名字放进文件名，方便区分是哪一只闪。
+            who = _re.sub(r'[\\/:*?"<>|]', "_", str((self.profile or {}).get("name") or "")).strip()[:20]
+            if not who:
+                who = _re.sub(r'[\\/:*?"<>|]', "_", str(name or "")).strip()[:20]
+            out_dir = paths.captures_dir() / (who or "其他")
+            out_dir.mkdir(parents=True, exist_ok=True)
+            tag = _re.sub(r"\s*(LV|Lv|lv)\.?$", "", str(name or "")).strip()
+            tag = _re.sub(r'[\\/:*?"<>|]', "_", tag)[:12]
+            name = f"shiny_{time.strftime('%Y%m%d_%H%M%S')}_{tag + '_' if tag else ''}i{idx}.jpg"
+            ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+            if not ok:
+                return ""
+            path = out_dir / name
+            path.write_bytes(buf.tobytes())
+            self.log("warn", f"★ 闪光截图已保存：data/captures/{name}")
+            return str(path)
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _dump_frame(self, tag: str) -> None:
+        """把当前帧存到 logs，识别失败时用来回看。"""
+        try:
+            frame = self._frame()
+            if frame is None:
+                return
+            import cv2
+            path = paths.logs_dir() / f"{tag}_{time.strftime('%H%M%S')}.jpg"
+            ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+            if ok:
+                path.write_bytes(buf.tobytes())
+                self.log("info", f"已存排查图：{path.name}")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _menu_pixels(self):
+        frame = self._frame()
+        if frame is None:
+            return None
+        fh, fw = frame.shape[:2]
+        kx, ky = fw / 1920.0, fh / 1080.0
+        x0, y0, w, h = 1350, 330, 470, 560
+        roi = frame[int(y0 * ky):int((y0 + h) * ky), int(x0 * kx):int((x0 + w) * kx)]
+        if roi.size == 0:
+            return None
+        return roi[::4, ::4].astype(np.int16)
+
+    def _open_detail(self) -> bool:
+        """A 打开菜单 → ↓（用像素变化确认真的移了）→ A 进入详情。
+
+        铁律：↓ 没有生效时绝不按 A —— 那一下会“选择”当前项，可能把宝可梦带走。
+        """
+        # 如果等待期间按 A 已经把菜单打开了，先 B 取消，避免再按 A 选中「选择」
+        if self._settle_menu_open():
+            self.log("see", "发现有残留的宝可梦菜单 → 先按 B 取消")
+            self.press("B", note="取消菜单", wait_ms=500)
+        # 残留的「不带宝可梦…确定吗」也要先取消：这东西上面按 A 就等于同意离开
+        for _ in range(2):
+            if not self._leave_ask_here():
+                break
+            self.log("see", "残留「不带宝可梦」确认框 → 按 B 取消（绝不按 A）")
+            self.press("B", note="取消确认框", wait_ms=600)
+        self.press("A", note="打开宝可梦菜单", wait_ms=600)
+        # A 有时会直接落到「查看能力」（菜单记住了上次位置），那同样是详情页
+        if self._ocr_here("summary_panel", ("名字", "初训家", "ID")):
+            self.log("see", "A 直接打开了详情页（菜单记住了上次位置）")
+            return True
+        # 菜单有淡入动画 + 采集有延迟，等久一点（最多 10 秒，不重复按 A）
+        if not self._wait_text("settle_menu", ("查看能力", "选择", "取消"), 10.0):
+            self.log("warn", "按 A 没打开宝可梦菜单（存一张画面到 logs 便于排查）")
+            self._dump_frame("menu_fail")
+            return False
+        before = self._menu_pixels()
+        if before is None:
+            self.log("warn", "拿不到画面，按 B 取消菜单")
+            self.press("B", note="取消菜单", wait_ms=500)
+            return False
+        moved = False
+        for _ in range(2):
+            self.press("DOWN", note="移到「查看能力」", wait_ms=350)
+            after = self._menu_pixels()
+            if after is not None and after.shape == before.shape:
+                if float(np.abs(after - before).mean()) > 2.0:
+                    moved = True
+                    break
+            before = after
+        if not moved:
+            self.log("warn", "按 ↓ 菜单没有变化 → 按 B 取消，绝不冒险按 A")
+            self.press("B", note="取消菜单", wait_ms=500)
+            return False
+        self.press("A", note="进入查看能力", wait_ms=800)
+        if not self._wait_text("summary_panel", ("名字", "初训家", "ID"), 3.0):
+            self.log("warn", "A 后没进详情页（可能落在了「取消」）→ 按 B 回列表")
+            self._dump_frame("detail_fail")
+            self.press("B", note="回列表", wait_ms=500)
+            return False
+        return True
+
+    def _detail_shift(self, key: str) -> bool:
+        prev = self._detail_name()
+        self.press(key, note="切换查看的宝可梦", wait_ms=700)
+        end = time.time() + 2.0
+        while time.time() < end:
+            self._check()
+            now = self._detail_name()
+            if now and now != prev:
+                return True
+            self._sleep(150)
+        return False
+
+    def _detail_goto(self, cur: int, target: int) -> bool:
+        """详情之间移动。列表详情的 ↑/↓ 是**循环**的：
+        ↓ 是 1→2→…→n→1，↑ 是 1→n→n-1→…→1。
+        所以从 cur 到 target 不能只看「大小」，要按循环算最短路径，
+        否则从 #1 去 #4（n=4）会按 3 次 ↓ 而不是 1 次 ↑。
+        """
+        if target == cur:
+            return True
+        n = len(self._trip_catches) or max(cur, target)
+        if n <= 1:
+            return False
+        up = (cur - target) % n or n       # ↑：序号减 1，1 绕回 n
+        down = (target - cur) % n or n     # ↓：序号加 1，n 绕回 1
+        key, steps = ("UP", up) if up <= down else ("DOWN", down)
+        for _ in range(steps):
+            if not self._detail_shift(key):
+                return False
+        return True
+
+    def _back_to_list(self) -> bool:
+        """回到「选1只」列表。
+
+        已经在列表上就**不要再按 B**：B 会弹出「不带宝可梦…确定吗」确认框，
+        而标题「选1只」仍留在画面上，只看标题会误判成"已经回到列表"，
+        后面的按键就全落到确认框上了。
+        """
+        on_list = self._settle_list_here() and \
+            not self._ocr_here("summary_panel", ("名字", "初训家", "ID"))
+        if on_list:
+            for _ in range(2):
+                if not self._leave_ask_here():
+                    break
+                self.log("see", "列表上残留确认框 → B 取消")
+                self.press("B", note="取消确认框", wait_ms=600)
+            return True
+        self.press("B", note="返回选择列表", wait_ms=700)
+        if not self._wait_text("settle_title", ("选1只", "捉到宝可梦"), 2.5):
+            return False
+        for _ in range(2):
+            if not self._leave_ask_here():
+                break
+            self.log("see", "返回时弹出确认框 → B 取消")
+            self.press("B", note="取消确认框", wait_ms=600)
+        return True
+
+    def _take_from_list(self, want_idx: int = 0, boss_idx: int = 0) -> bool:
+        """在「选1只」列表上：A 开菜单 → 确认高亮在「选择」→ A 带走。
+
+        关底硬闸：目标等于关底、或比关底还靠后，直接拒绝，一个键都不按。
+        """
+        if boss_idx and want_idx == boss_idx:
+            self.log("error", f"目标 #{want_idx} 就是关底 BOSS → 铁律：绝不带走")
+            return False
+        if boss_idx and want_idx > boss_idx:
+            self.log("error", f"目标 #{want_idx} 超出关底 #{boss_idx} → 索引异常，绝不带走")
+            return False
+        # 第二道兜底：就算 boss 标记丢了（投球失败/索引错位），列表最后一只也是关底位，
+        # 一律不碰。宁可这趟不带，也不能把关底带走。
+        if want_idx and len(self._trip_catches) and want_idx >= len(self._trip_catches):
+            self.log("error", f"目标 #{want_idx} 落在列表最后一只（关底位）→ 绝不带走")
+            return False
+        # ① 打开菜单：必须真的看到「选择 / 查看能力」才算开
+        if not self.press_when("A", self._settle_list_here,
+                               ("settle_menu", ("选择", "查看能力")),
+                               note="打开宝可梦菜单", wait_ms=700,
+                               timeout=2.5, dump_tag="take_menu"):
+            return False
+        # ② 不移动光标：菜单打开时高亮固定在「选择」，A 就是带走。
+        #    以前这里要读「高亮在第几项」，但菜单整体会跟着光标行上下浮动，
+        #    写死坐标迟早失效；改成「A 后验证是不是详情页」，不用位置判断。
+        self.press("A", note="选择带走", wait_ms=900)
+        if self._ocr_here("summary_panel", ("名字", "初训家", "ID")):
+            self.log("warn", "A 打开的是详情页（高亮不在「选择」）→ B 返回，不带走")
+            self.press("B", note="返回列表", wait_ms=500)
+            return False
+        # ④ 选完「选择」之后，游戏还要按 A 过「确定 / 下一步 / 继续」几屏。
+        #    这里固定再按 A（每次 1.1 秒），直到列表消失；不再依赖“有没有对话文字”。
+        for _ in range(4):
+            if self._await_gone(self._settle_list_here, 1.6):
+                return True
+            self.press("A", note="确认带走", wait_ms=1100)
+        left = not self._settle_list_here()
+        if not left:
+            self.log("warn", "带走没确认成功：列表还在")
+            self._dump_frame("take_fail")
+        return left
+
+    def _take_current(self, want_idx: int = 0, boss_idx: int = 0) -> bool:
+        """从详情页返回列表（光标停在最后看的那只）→ 再按带走流程。"""
+        if not self._back_to_list():
+            self.log("warn", "B 没能回到选择列表")
+            return False
+        return self._take_from_list(want_idx, boss_idx)
+
+    def _settle_with_shiny(self, take: str) -> str:
+        """结算前逐只查闪光。
+
+        返回：stop=已停在闪光页（要停引擎）；taken=已带走；fallback=回列表按常规流程。
+        """
+        n = len(self._trip_catches)
+        if n <= 0:
+            return "fallback"
+        boss_captured = bool((self._trip_catches[-1] or {}).get("boss"))
+        self.log("info", f"【⑧ 闪光检查】本趟捕获 {n} 只 → 打开查看能力逐只检查"
+                         + ("（关底已捕获）" if boss_captured else ""))
+        if not self._open_detail():
+            self.log("warn", "没能打开「查看能力」页")
+            self._notify("incomplete", "", 0.0, boss_captured, "没能打开查看能力页")
+            self._back_to_list()
+            # 关底在列表里却确认不了 → 绝不自动带走
+            return "unsafe" if (take == "shiny" and boss_captured) else "fallback"
+        records = []
+        shot_done: set[int] = set()
+        # 关底序号：最后一个捕获且标记 boss。必须在遍历前算好，
+        # 这样“扫到关底那一刻”就能立刻停手，而不是扫完再回头判断。
+        boss_idx = n if (self._trip_catches[-1] or {}).get("boss") else 0
+        # 2026-12-05：改成**按 ↑ 遍历**。列表详情里 ↓ 走到最后一只（关底），
+        # ↑ 走到第一只；详情的上下是循环的，所以从第一只按 ↑ 会绕到最后一只（关底），
+        # 再按 ↑ 依次是倒数第二…第二只。这样：
+        #   ① 第一下 ↑ 就看到关底（早确认、早停手）
+        #   ② 遍历完光标停在**普通宝可梦**上，退出时不用再按 UP 移离关底
+        # 顺序：1 → n → n-1 → … → 2   （n 只都查到，最后停在 #2）
+        order = [1] + list(range(n, 1, -1))
+        cur = 1
+        for seq, i in enumerate(order):
+            if seq > 0:
+                if not self._detail_shift("UP"):
+                    self.log("warn", f"第 {i} 只详情没切过去，停止检查")
+                    break
+                cur = i
+            name = self._detail_name()
+            key, score = self._hit(("闪光",))
+            shiny = bool(key)
+            # 关底闪优先判断：**在按任何键之前**（截图键也不能按）
+            boss_hit = bool(boss_idx and i == boss_idx and (shiny or float(score) >= 70.0))
+            if shiny and not boss_hit and i not in shot_done:
+                shot_done.add(i)
+                # 第一次查到时按一次 Switch 的截图键（相册里留证），同一只不再重复
+                try:
+                    self.press("CAPTURE", note="截图（相册）", wait_ms=400)
+                except Exception:  # noqa: BLE001
+                    pass
+                shot = ""
+                try:
+                    shot = self._save_shiny_shot(i, name)
+                except Exception:  # noqa: BLE001
+                    pass
+                self._notify("normal", name, float(score), False,
+                             f"第 {i} 只 · 本趟捕获 {len(self._trip_catches)} 只", shot)
+            records.append({"i": i, "name": name, "shiny": shiny, "score": float(score)})
+            self.log("see", f"结算检查 {i}/{n}：{name or '未读出'} → "
+                            f"{'★闪光' if shiny else '普通'}（{score:.0f} 分）")
+            # ========================================================
+            # 【铁律】关底闪：**在这一瞬间就停手**
+            #   · 只把当前帧写成电脑里的 JPG（不按 CAPTURE、不按任何键）
+            #   · 不再翻其他宝可梦（用户明确：关底闪了，其他闪一概不要）
+            #   · 标记安全停下 → 结束本轮；开关打开时由回调退出程序
+            # 灰区（≥70 分但没到模板阈值）也按闪光处理，安全优先。
+            # ========================================================
+            if boss_hit:
+                if not shiny:
+                    self.log("warn", f"关底闪光分数 {score:.0f} 在灰色区间 → 按闪光处理（安全优先）")
+                shot = ""
+                try:
+                    shot = self._save_shiny_shot(i, name)     # 只写文件，不发按键
+                except Exception:  # noqa: BLE001
+                    pass
+                self.mark_shiny(boss=True)
+                self._safety_stop = True
+                self._boss_shiny_hit = True
+                self._notify("boss", name, float(score), True,
+                             f"本趟捕获 {len(self._trip_catches)} 只 · 截图作为附件发送", shot)
+                self.state = "闪光·已停（关底）"
+                self.say("关底 BOSS 闪光 → 立即停手，程序即将完全退出")
+                self.log("warn", "【铁律】关底 BOSS 闪光 → 立即停止：不按任何键，不再检查其他宝可梦")
+                if self._boss_exit:
+                    self.log("warn", "【铁律】关底 BOSS 闪光 → 程序将完全退出，之后不会再启动")
+                    if self.on_boss_shiny:
+                        try:
+                            self.on_boss_shiny()
+                        except Exception:  # noqa: BLE001
+                            pass
+                else:
+                    self.log("warn", "【铁律】关底 BOSS 闪光 → 已停止（开关关闭：不退出程序）")
+                return "stop"
+        if len(records) != n:
+            self._back_to_list()
+            self.log("warn", "闪光检查没跑完整，无法确认关底是否闪光")
+            self._notify("incomplete", "", 0.0, boss_captured,
+                         f"只检查了 {len(records)}/{n} 只")
+            return "unsafe" if (take == "shiny" and boss_captured) else "fallback"
+        # 遍历顺序是 1→n→n-1…→2，records 的 append 顺序≠序号顺序，
+        # 后面按序号取（records[boss_idx-1]、records[k-1]）之前必须先排好。
+        records.sort(key=lambda r: r["i"])
+
+        boss_idx = n if (self._trip_catches[-1] or {}).get("boss") else 0
+        # 关底安全优先：分数落在 70~94 的灰色区间也按闪光处理（宁可停下，绝不带走）
+        if boss_idx:
+            bs = float(records[boss_idx - 1].get("score") or 0.0)
+            if bs >= 70.0 and not records[boss_idx - 1]["shiny"]:
+                self.log("warn", f"关底闪光分数 {bs:.0f} 在灰色区间 → 按闪光处理（安全优先）")
+                records[boss_idx - 1]["shiny"] = True
+        if boss_idx and records[boss_idx - 1].get("name"):
+            want = _dlg_norm(str((self.profile or {}).get("name") or ""))
+            got = records[boss_idx - 1]["name"]
+            if want and want not in got and got not in want:
+                self.log("warn", f"关底名字对不上：设置「{want}」/ 详情「{got}」→ 以程序设置为准")
+        shinies = [r["i"] for r in records if r["shiny"]]
+        self.log("info", f"闪光检查结果：{shinies or '无'}"
+                         + (f"（关底 #{boss_idx}）" if boss_idx else ""))
+
+        for r in records:
+            if r["shiny"] and r["i"] != boss_idx:
+                self.mark_shiny()
+        if boss_idx and boss_idx in shinies:
+            self.mark_shiny(boss=True)
+
+        # ============================================================
+        # 【最高优先级铁律】关底 BOSS 闪光 → 不做任何操作，直接退出程序
+        #
+        # 目的：防止后续任何“重试 / 自动恢复 / 自动重启”逻辑误操作，
+        #       把已经闪了的关底 BOSS 带走、或把游戏关掉，导致这只闪光永久丢失。
+        #
+        # 规则（改这段前必须保证以下几条不被破坏）：
+        #   1. 识别到关底闪光后只允许「停止」，不允许再发送任何按键；
+        #   2. 开关 boss_shiny_exit 打开时（默认）：整个程序立即退出，之后不自动启动；
+        #   3. 开关关闭时：只停止并停在详情页 —— 绝不自动重启游戏、
+        #      绝不自动重启程序、绝不带走任何宝可梦；
+        #   4. 其它模块（auto_recover / 自动重启 / 恢复流程）必须检查
+        #      _safety_stop 和 _boss_shiny_hit，不得覆盖这里的决定。
+        # ============================================================
+        if boss_idx and boss_idx in shinies:
+            if cur != boss_idx and not self._detail_goto(cur, boss_idx):
+                self.log("warn", "没能移回关底详情页，就停在当前页")
+            self.state = "闪光·已停（关底）"
+            self.say("关底 BOSS 闪光 → 停在这里，程序即将完全退出")
+            self._safety_stop = True
+            self._boss_shiny_hit = True
+            if self._boss_exit:
+                self.log("warn", "【铁律】关底 BOSS 闪光 → 程序将完全退出，之后不会再启动")
+                if self.on_boss_shiny:
+                    try:
+                        self.on_boss_shiny()
+                    except Exception:  # noqa: BLE001
+                        pass
+            else:
+                self.log("warn", "【铁律】关底 BOSS 闪光 → 已停止（开关关闭：不退出程序）")
+                self.log("warn", "【铁律】绝不会自动重启游戏 / 自动重启程序 / 带走任何宝可梦")
+            return "stop"
+
+        others = [i for i in shinies if i != boss_idx]
+        if others and take == "none":
+            k = others[0]
+            if cur != k and not self._detail_goto(cur, k):
+                self.log("warn", "没能移到闪光详情页，就停在当前页")
+            self.state = "闪光·已停"
+            self.say("闪光，已停在详情页（不做反应）")
+            return "stop"
+
+        if others and take == "shiny":
+            k = random.choice(others) if len(others) > 1 else others[0]
+            self.log("info", f"带走闪光 #{k}（本趟共 {len(others)} 只闪）")
+            if cur != k and not self._detail_goto(cur, k):
+                self.log("warn", "没移到目标闪光页，退回普通结算")
+                self._back_to_list()
+                return "fallback"
+            # 铁律：只带走「确认过是普通闪」的那一只，关底一律不碰。
+            # 名字读不出来**不能当成安全**——之前就是这里的空值让校验整段跳过，
+            # 结果在索引错位时把关底当普通闪带走了。现在读不出名字 = 放弃带走。
+            landed = self._detail_name()
+            if not landed:
+                self.log("warn", "切过去后没读出名字 → 再确认一次（最多 1.5 秒）")
+                end = time.time() + 1.5
+                while time.time() < end and not landed:
+                    self._sleep(200)
+                    landed = self._detail_name()
+            boss_name = records[boss_idx - 1]["name"] if boss_idx else ""
+            want_name = records[k - 1].get("name") or ""
+            if not landed:
+                self.log("error", "名字始终读不出来 → 无法确认不是关底，放弃带走，改为直接离开")
+                self._back_to_list()
+                return "leave"
+            if boss_name and (landed == boss_name or boss_name in landed or landed in boss_name):
+                self.log("warn", "切换后停在关底页面 → 铁律：绝不带走，直接离开")
+                self._back_to_list()
+                return "leave"
+            if want_name and want_name not in landed and landed not in want_name:
+                self.log("warn", f"切到的页面「{landed}」不是目标「{want_name}」→ 不带走")
+                self._back_to_list()
+                return "leave"
+            if not self._detail_shiny():
+                self.log("warn", "二次确认没看到闪光标记，仍按设置尝试带走")
+            if self._take_current(k, boss_idx):
+                return "taken"
+            # 找到闪却没能带走：绝不改成“不带走离开”，停下等人处理
+            # 用户要求：普通闪不值得耽搁时间 → 当作“卡住”处理，退出游戏重进后继续刷
+            self._take_fail = True
+            self.last_error = "普通闪带走失败：按卡住处理（退出游戏 → 重新进入 → 继续刷）"
+            self.log("warn", self.last_error)
+            return "unsafe"
+
+        # 没有任何普通闪光：绝不带走关底（带走了普通形态就再也刷不了闪）→ 直接离开
+        if take == "shiny":
+            self.log("info", "本趟没有普通宝可梦闪光 → 按铁律不带走任何宝可梦（关底也绝不带走），直接离开")
+        self._back_to_list()
+        return "leave"
+
+    def _stage_settle(self, profile: dict[str, Any]) -> bool:
+        """⑧ 结算。
+
+        铁律：
+          · 任何时候都不主动带走关底 BOSS（闪的、不闪的都不带）
+          · 只带走「确认过是普通闪」的那一只；否则直接离开（B）继续下一轮
+          · 不做反应：不带走，查到闪光就停在闪光页（关底闪优先）
+        """
+        self.state = "结算·等提示"
+        self.phase = "结算"
+        self.step = 4
+        take = str((profile.get("settle") or {}).get("take") or "shiny")
+        take = {"take": "shiny", "leave": "none"}.get(take, take)
+        if take not in ("shiny", "none"):
+            take = "shiny"
+        flow = settings_mod.load().get("flow") or {}
+        check_shiny = bool(flow.get("shiny_check", True))
+        self.log("info", f"【⑧ 结算】策略={take} · 闪光检查={'开' if check_shiny else '关'}")
+        self.log("warn", "【铁律】关底闪=停下等你处理；关底未闪=绝不带走关底；只带确认过的普通闪")
+        # 结算页上**一个键都不按**（A 会弹菜单，再按就可能把宝可梦带走）。
+        # 认不出结算页就停下，绝不盲按。
+        end_wait = time.time() + 40
+        seen_title = False
+        nudges = 0
+        while time.time() < end_wait:
+            self._check()
+            # 模板先判（~5ms）：结算列表帧实测 94 分，其它帧 ≤28 分。
+            # 命中就不必再等 0.6~1 秒的 OCR —— 结算页能早好几秒被发现。
+            if self._hit(("捉到",))[0] or \
+                    self._ocr_here("settle_title", ("捉到宝可梦", "带回去的宝可梦", "选1只")):
+                seen_title = True
+                break
+            # 列表其实已经到了、只是标题没认出来：出现菜单/确认框就立刻收手
+            if self._leave_ask_here():
+                self.log("see", "已出现「不带宝可梦」确认框 → 先 B 取消，按结算页处理")
+                self.press("B", note="取消确认框", wait_ms=600)
+                seen_title = True
+                break
+            if self._settle_menu_open():
+                self.log("see", "已出现宝可梦菜单 → 停止推进，按结算页处理")
+                seen_title = True
+                break
+            # 只在「底部确实有一句新对话」时才按 A 推进；没对话就纯等，绝不盲按。
+            # 旧对话残留（>1.5 秒）不算，避免在列表页上把 A 打成「打开菜单」。
+            fresh = bool(self._dialog_text()) and (time.time() - self._dlg_last_t) < 1.5
+            if fresh and nudges < 8:
+                nudges += 1
+                self._press_step("A", "推进结算动画", timeout=1.0)
+                # 按完必须回头看：A 有没有把菜单打出来（这会连带下一手 A 变成「带走」）
+                if self._await(self._settle_menu_open, 0.9):
+                    # 菜单已经打开 = 结算列表其实早就到了（A 落在列表上）。
+                    # 这里按 B 取消后，_open_detail 还会再检查一次残留，
+                    # 造成「A→菜单→B→又检测→B」的多余往返。
+                    # 直接交棒：_open_detail 开头会统一清掉残留菜单/确认框。
+                    self.log("see", "推进时打开了宝可梦菜单 → 停在结算页交棒（清理交给下一步）")
+                    seen_title = True
+                    break
+            else:
+                self._sleep(250)
+        if seen_title:
+            self._sleep(600)   # 等列表动画停稳再开菜单
+        if not seen_title:
+            # 结算页没认出来 = 列表里可能有关底闪光，绝不能自动关游戏恢复
+            self._safety_stop = True
+            self._notify("incomplete", "", 0.0, True, "没认出结算页（一个键都没按）")
+            self.last_error = "没认出结算页，为避免误带走关底，一个键都没按，已停下"
+            self.log("error", self.last_error)
+            raise StopRequested
+        self.state = "结算"
+
+        if check_shiny and self._trip_catches and not self._dry_run:
+            outcome = self._settle_with_shiny(take)
+            if outcome == "stop":
+                self.state = "闪光·已停"
+                self._safety_stop = True
+                self.last_error = "闪光：已停在详情页等你处理（不会自动继续，也不会重启游戏）"
+                self.log("warn", "已停在闪光宝可梦页面，等你处理")
+                raise StopRequested
+            if outcome == "taken":
+                self.log("info", "普通闪光已带走（关底没动）")
+                if not self._stage_restart(25):
+                    self.last_error = "收尾没推进到洞口，已停下（避免下一轮在错误画面盲按）"
+                    self.log("error", self.last_error)
+                    raise StopRequested
+                return True
+            if outcome == "unsafe":
+                # 没确认完闪光 = 可能漏看关底闪 → 绝不自动关游戏/重启
+                if not getattr(self, "_take_fail", False):
+                    self._safety_stop = True
+                    self.last_error = ("没能完整确认闪光情况，为安全起见本趟不带走任何宝可梦，已停下。"
+                                       "请手动确认后再继续")
+                self.log("error", self.last_error)
+                raise StopRequested
+            # outcome == "leave"：不带走，直接离开
+        elif take == "shiny":
+            # 检查没开 / 没有捕获记录：既然不能确认，就绝不带走任何宝可梦
+            self.log("warn", "闪光检查没开启或本趟没有捕获记录 → 本趟不带走任何宝可梦")
+
+        if take == "none":
+            self.state = "结算·等你操作"
+            self.log("warn", "【⑧ 结算】不做反应：不带走，停在这一页，等你操作")
+            self.say("结算页：不做反应，等你操作…")
+            self._stage_restart(0)
+            return True
+
+        # 不带走：光标移到非关底 → B → A（只按一次，验证不过就停下）
+        self.say("结算：不带走，退出中…")
+        if not self._leave_settle():
+            # 还在结算列表 = 可能有关底闪，不允许自动关游戏恢复
+            self._safety_stop = True
+            self.last_error = self.last_error or "结算页没退出，已停下（避免误按带走）"
+            self.log("error", self.last_error)
+            raise StopRequested
+        if not self._stage_restart(25):
+            self.last_error = "收尾没推进到洞口，已停下（避免下一轮在错误画面盲按）"
+            self.log("error", self.last_error)
+            raise StopRequested
+        return True

@@ -1,0 +1,2079 @@
+﻿# -*- coding: utf-8 -*-
+"""入口：Flask 本地服务 + Edge 应用模式独立窗口。"""
+from __future__ import annotations
+
+import atexit
+import json
+import logging
+import os
+import socket
+import sys
+import subprocess
+import threading
+import time
+import webbrowser
+from pathlib import Path
+from typing import Any
+
+# 2026-12-05：工具空闲时也把 16 核吃满（OpenCV 线程池空转 + 数学库多线程）。
+# 在导入 core（会拉起 onnxruntime/OpenCV）之前就把线程数压下来。
+os.environ.setdefault("OMP_NUM_THREADS", "2")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
+os.environ.setdefault("MKL_NUM_THREADS", "2")
+os.environ.setdefault("NUMEXPR_NUM_THREADS", "2")
+
+from flask import Flask, jsonify, request, send_file, send_from_directory
+
+from core import notify as notify_mod
+from core import paths
+from core import settings as settings_mod
+from core.capture import Capture
+from core.engine import Engine, StopRequested
+from core.guard import LoadGuard
+from core.launcher import HostLauncher
+from core.observer import Observer
+from core.pad import PadClient, build_report
+from core.padservice import PadService
+from core.sprites import SpriteManager
+from core.updater import Updater
+from core.profiles import ProfileStore, species_table
+from core.templates import ALL_GROUPS, GROUPS, TemplateSet
+
+# OpenCV 默认线程池会在两次调用之间空转（每个线程 ~75%），空闲时也能吃掉 10+ 核。
+# 预览/缩放/模板匹配都是小图操作，单线程足够，且不再空转。
+import cv2 as _cv2
+_cv2.setNumThreads(1)
+
+
+ROOT = Path(__file__).resolve().parent
+UI_DIR = ROOT / "ui"
+APP_VERSION = "0.1.0"     # 启动日志和界面右上角都会显示
+PORT = int(os.environ.get("MAXLAIR_PORT", "18766"))
+
+
+def _kill_stale_worker() -> None:
+    """上次没退干净的采集子进程会占着共享内存，导致这次创建同名 shm 失败。
+
+    只在"命令行里确实带 capworker.py"时杀，不碰别的 python。
+    """
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
+             "Where-Object { $_.CommandLine -like '*capworker.py*' } | "
+             "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"],
+            capture_output=True, timeout=20,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except Exception:  # noqa: BLE001 - 清理失败就算了，采集侧还有自己的报错
+        pass
+
+
+class Api:
+    def __init__(self):
+        paths.init()
+        self.lock = threading.RLock()
+        self.sprites = SpriteManager(log=self.log)
+        self.updater = Updater(APP_VERSION, log=self.log)
+        self._started_at = time.time()
+        self._restart_planned = False
+        _kill_stale_worker()
+        self.settings = settings_mod.load()
+        cap = self.settings["capture"]
+        self.capture = Capture(index=cap["index"], width=cap["width"], height=cap["height"],
+                               fps=cap["fps"], save_dir=paths.captures_dir(),
+                               backend=cap.get("backend", "auto"),
+                               source=cap.get("source", "device"), window=cap.get("window", "OBS"),
+                               device_name=cap.get("device_name", "HCL-UC300L"))
+        self.templates = TemplateSet(paths.labels_dir())
+        self.pad = PadClient(self.settings["pad"]["host"], self.settings["pad"]["port"])
+        # 手柄服务：工具自己拉起 pokeldn.pad.service，不用再手动开 pokeldn 桌面端
+        self.pad_service = PadService(log_cb=lambda line: self.log("pad", line))
+        self.host = HostLauncher(log_cb=lambda line: self.log("host", line))
+        self._host_lock = threading.Lock()   # 防止两个线程同时拉起开房进程（COM5 冲突）
+        self.store = ProfileStore()
+        self.logs: list[dict[str, Any]] = []
+        self.log_seq = 0
+        self.engine = Engine(self.capture, self.templates, self.pad, on_log=self.log,
+                            on_stat=self._on_stat, on_host=self._ensure_host)
+        self.engine.host_status = lambda: self.host.status()
+        self.engine.on_boss_shiny = self._on_boss_shiny
+        self.engine.on_notify = self._on_notify
+        self.engine.set_dialog_capture(bool((self.settings.get("dialog") or {}).get("enabled", True)))
+        # 观察模式：复用同一个 OCR 实例，只读判页、不发按键
+        self.observer = Observer(self.engine.ocr, self.templates)
+        # 过载 / 卡死保护：过载先暂停，持续过载或长时间没动作再安全停止
+        self.guard = LoadGuard(self.engine, self.log, settings_mod.load, on_stop=self._on_guard_stop)
+        # 当前神兽的累计账本（跑的时候由 _on_stat 维护，切方案时重载）
+        self._stat_id = ""
+        self._stat_runs = 0
+        self._stat_shinies = 0
+        self._stat_boss = 0
+        self.store.ensure_species()
+        # 采集卡要在子进程里开，DSHOW 约 2 秒、MSMF 要 20 秒；放到后台，让界面先出来
+        self._cap_starting = True
+        self._last_ping = 0.0          # 页面心跳：断了就说明窗口关了
+        self._shutting_down = False
+        self._flash: dict[str, Any] = {"running": False}
+        threading.Thread(target=self._capture_boot, daemon=True, name="capture-boot").start()
+        threading.Thread(target=self._life_watch, daemon=True, name="life-watch").start()
+        self.log("info", "助手已启动，正在连接采集卡…")
+        # 手柄状态放到后台盯着：state 接口只读缓存，界面不会因为板子没连而卡住
+        threading.Thread(target=self._pad_watch, daemon=True, name="pad-watch").start()
+        # 开房板插没插也后台盯：列串口本身有几十毫秒，别放在 state() 里
+        self.board_state: dict[str, Any] = {"online": False, "device": "", "error": "还没探测"}
+        threading.Thread(target=self._board_watch, daemon=True, name="board-watch").start()
+        # 开机自动拉起手柄服务（可在设置页关掉）；失败只记日志，不影响其他功能
+        threading.Thread(target=self._pad_boot, daemon=True, name="pad-boot").start()
+        threading.Thread(target=self._cap_watch, daemon=True, name="cap-watch").start()
+        atexit.register(self.pad_service.stop)
+        atexit.register(self.capture.stop)
+        atexit.register(self.host.stop)
+
+    # ---------- 生命周期：页面关了就把后台全停掉 ----------
+    @staticmethod
+    def _app_hwnd() -> int:
+        """找本进程的主窗口句柄：按进程枚举，不依赖窗口标题（标题会跟 HTML <title> 变）。"""
+        try:
+            import ctypes
+            import os
+            from ctypes import wintypes
+            user32 = ctypes.windll.user32
+            pid = os.getpid()
+            found = []
+
+            @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+            def _cb(hwnd, _lparam):
+                p = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+                if p.value == pid:
+                    length = user32.GetWindowTextLengthW(hwnd)
+                    if length > 0 and user32.IsWindowVisible(hwnd):
+                        found.append(int(hwnd))
+                return True
+
+            user32.EnumWindows(_cb, 0)
+            return found[0] if found else 0
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def mini_window(self, on: bool, topmost: bool = True) -> dict[str, Any]:
+        """小窗挂机：切到小尺寸；topmost=True 时置顶（默认）。关掉时恢复大窗口。"""
+        try:
+            import webview
+            win = webview.windows[0] if webview.windows else None
+            if win is not None:
+                # pywebview 的 resize 在这台机器上按“物理像素”处理：
+                # 150% 缩放下传 468x660，实际 CSS 只有 317x479，小窗内容会被挤爆。
+                # 这里按窗口 DPI 放大，保证 CSS 尺寸就是 468x660。
+                scale = 1.0
+                try:
+                    import ctypes
+                    hwnd0 = ctypes.windll.user32.FindWindowW(None, "极巨大冒险助手")
+                    if hwnd0:
+                        dpi = int(ctypes.windll.user32.GetDpiForWindow(hwnd0))
+                        if dpi > 0:
+                            scale = max(1.0, dpi / 96.0)
+                except Exception:  # noqa: BLE001
+                    scale = 1.0
+                if on:
+                    win.resize(int(400 * scale), int(640 * scale))
+                else:
+                    win.resize(int(1480 * scale), int(940 * scale))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            import ctypes
+            hwnd = self._app_hwnd() or ctypes.windll.user32.FindWindowW(None, "极巨大冒险助手")
+            if hwnd:
+                HWND_TOPMOST, HWND_NOTOPMOST = -1, -2
+                want_top = bool(on) and bool(topmost)
+                # 先用 pywebview 自己的置顶属性（走它内部正确的窗口句柄）
+                try:
+                    win.on_top = want_top
+                except Exception:  # noqa: BLE001
+                    pass
+                ok_pos = False
+                try:
+                    u = ctypes.windll.user32
+                    u.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                               ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                               ctypes.c_int, ctypes.c_uint]
+                    u.SetWindowPos.restype = ctypes.c_bool
+                    ok_pos = bool(u.SetWindowPos(
+                        ctypes.c_void_p(hwnd),
+                        ctypes.c_void_p(HWND_TOPMOST if want_top else HWND_NOTOPMOST),
+                        0, 0, 0, 0, 0x0001 | 0x0002))
+                except Exception:  # noqa: BLE001
+                    ok_pos = False
+                self.log("info", f"小窗置顶={want_top}（pywebview+SetWindowPos，结果 {ok_pos}）")
+                return {"ok": True, "hwnd": int(hwnd), "top": want_top, "setpos": ok_pos}
+        except Exception:  # noqa: BLE001
+            pass
+        return {"ok": True}
+
+    def ping(self) -> dict[str, Any]:
+        self._last_ping = time.time()
+        return {"ok": True}
+
+    def quit(self) -> dict[str, Any]:
+        """界面点「退出程序」：任务在跑就先弹原生确认，再停后台、退出。"""
+        def run() -> None:
+            if self.engine.running and not self._confirm_close():
+                return
+            self._shutdown("界面点了退出")
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True}
+
+    @staticmethod
+    def _confirm_close() -> bool:
+        """窗口关了但任务还在跑：弹一个 Windows 原生确认框。True = 停止并退出。"""
+        try:
+            import ctypes
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            MB_YESNO, MB_ICONWARNING, MB_TOPMOST, MB_SETFOREGROUND = 0x4, 0x30, 0x40000, 0x10000
+            IDYES = 6
+            text = "窗口已经关闭，但任务还在运行。\n\n是否停止任务并退出？\n（30 秒不选 = 停止退出）"
+            title = "极巨大冒险助手"
+            fn = getattr(user32, "MessageBoxTimeoutW", None)
+            if fn is not None:
+                ret = fn(None, text, title, MB_YESNO | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND, 0, 30000)
+            else:
+                ret = user32.MessageBoxW(None, text, title,
+                                         MB_YESNO | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND)
+            return int(ret) == IDYES
+        except Exception:  # noqa: BLE001
+            return True
+
+    def _life_watch(self) -> None:
+        """页面每 2.5 秒 ping 一次；12 秒没有心跳 = 窗口关了。
+
+        任务在跑的时候先问一句（Windows 原生框，不是浏览器弹窗）：
+        选「否」就让它继续跑，窗口没了也不影响。
+        """
+        time.sleep(6)
+        while True:
+            time.sleep(2.0)
+            if not self._last_ping or time.time() - self._last_ping <= 12:
+                continue
+            if self.engine.running:
+                if not self._confirm_close():
+                    # 用户选了「继续运行」：把心跳当成刚恢复，别再来烦
+                    self._last_ping = time.time()
+                    continue
+            self._shutdown("窗口已关闭")
+            return
+
+    def _on_boss_shiny(self) -> None:
+        """关底 BOSS 闪光：不做任何反应，直接退出整个程序（不会再启动）。"""
+        def go() -> None:
+            time.sleep(1.5)
+            try:
+                self.log("warn", "【铁律】关底 BOSS 闪光 → 程序退出，后续不会再启动")
+            except Exception:  # noqa: BLE001
+                pass
+            self._shutdown("关底 BOSS 闪光，程序退出")
+        threading.Thread(target=go, daemon=True, name="boss-shiny-exit").start()
+
+    def _notify_detached(self, cfg: dict[str, Any], subject: str, body: str, image: str = "") -> bool:
+        """关底闪专用：把发邮件交给一个脱离的子进程，主程序立刻退出，不被 SMTP 拖住。"""
+        try:
+            code = ("import os,json,sys; from core import notify; "
+                    "d=json.loads(os.environ['DSH_NOTIFY']); "
+                    "ok,err=notify.send(d['cfg'], d['subject'], d['body'], d.get('image','')); "
+                    "sys.exit(0 if ok else 1)")
+            env = os.environ.copy()
+            env["DSH_NOTIFY"] = json.dumps({"cfg": cfg, "subject": subject, "body": body,
+                                             "image": image},
+                                           ensure_ascii=False)
+            env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+            subprocess.Popen(
+                [sys.executable, "-c", code], cwd=str(ROOT), env=env,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=0x00000008 | 0x00000200,   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+                close_fds=True,
+            )
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _on_notify(self, kind: str, name: str, score: float, boss: bool, extra: str,
+                   image: str = "") -> None:
+        """引擎发现闪光/检查未完成时回调：发 QQ 邮箱通知（关底同步发，其它后台发）。"""
+        try:
+            cfg = self.settings.get("notify") or {}
+            if not cfg.get("enabled"):
+                return
+            flag = {"boss": "on_boss_shiny", "normal": "on_normal_shiny",
+                    "incomplete": "on_incomplete"}.get(str(kind))
+            if flag and cfg.get(flag, True) is False:
+                return
+            prof = self.engine.profile or {}
+            who = str(prof.get("name") or "?")
+            sp = prof.get("species")
+            seed = str(prof.get("seed") or "")
+            when = time.strftime("%Y-%m-%d %H:%M:%S")
+            if kind == "boss":
+                subject = f"【出闪·关底】{name or who} ★ {score:.0f}分"
+                body = (f"关底 BOSS 闪光！\n\n"
+                        f"宝可梦：{name or '未读出'}\n"
+                        f"方案：{who}（#{sp}，seed {seed or '随机'}）\n"
+                        f"判定：{score:.0f} 分（关底）\n"
+                        f"时间：{when}\n"
+                        f"本趟：第 {self.engine.trips + 1} 趟\n"
+                        f"状态：已立即停手，不按任何键；程序会按设置退出或停在详情页。\n"
+                        f"请尽快手动带走并保存！\n"
+                        + ("截图见附件。\n" if image else "")
+                        + f"{extra}")
+            elif kind == "normal":
+                subject = f"【出闪·普通】{name or who} ★ {score:.0f}分"
+                body = (f"本趟发现普通闪光（关底未闪）。\n\n"
+                        f"宝可梦：{name or '未读出'}\n"
+                        f"方案：{who}（#{sp}）\n"
+                        f"判定：{score:.0f} 分\n"
+                        f"时间：{when}\n"
+                        + ("截图见附件。\n" if image else "")
+                        + f"{extra}")
+            else:
+                subject = f"【闪光检查未完成】{who}"
+                body = (f"本趟闪光检查没有跑完，可能漏看关底闪光。\n\n"
+                        f"方案：{who}（#{sp}）\n"
+                        f"时间：{when}\n"
+                        f"工具已安全停下，请人工确认。\n"
+                        f"{extra}")
+
+            if kind == "boss":
+                # 关底闪：交给脱离进程发，主程序不被 SMTP 的 4~10 秒拖住；
+                # 子进程独立存活，主程序退出后它继续把邮件发完。
+                if self._notify_detached(cfg, subject, body, image):
+                    self.log("info", "出闪通知已交给后台进程发送（不阻塞退出）")
+                else:
+                    ok, err = notify_mod.send(cfg, subject, body, image=image)
+                    self.log("info" if ok else "warn",
+                             ("通知已发送：" if ok else "通知发送失败：") + (err or subject))
+            else:
+                def run() -> None:
+                    ok, err = notify_mod.send(cfg, subject, body, image=image)
+                    self.log("info" if ok else "warn",
+                             ("通知已发送：" if ok else "通知发送失败：") + (err or subject))
+                threading.Thread(target=run, daemon=True, name="notify").start()
+        except Exception as exc:  # noqa: BLE001
+            try:
+                self.log("warn", f"通知回调出错：{exc}")
+            except Exception:  # noqa: BLE001
+                pass
+
+    def notify_test(self) -> dict[str, Any]:
+        """设置页的「发送测试邮件」。"""
+        cfg = self.settings.get("notify") or {}
+        ok, err = notify_mod.send(cfg, "【测试】极巨大冒险助手",
+                                  "这是一封测试邮件。\n如果你收到它，说明 QQ 邮箱通知配置正确。\n"
+                                  + time.strftime("%Y-%m-%d %H:%M:%S"))
+        if ok:
+            self.log("info", "测试通知已发送")
+            return {"ok": True}
+        self.log("warn", f"测试通知失败：{err}")
+        return {"ok": False, "error": err}
+
+    def update_check(self) -> dict[str, Any]:
+        return self.updater.check()
+
+    def update_install(self) -> dict[str, Any]:
+        return self.updater.install()
+
+    def update_status(self) -> dict[str, Any]:
+        return self.updater.status()
+
+    def sprite_status(self) -> dict[str, Any]:
+        return {"ok": True, **self.sprites.status()}
+
+    def sprite_download(self) -> dict[str, Any]:
+        return self.sprites.start(only_missing=True)
+
+    def sprite_clear(self) -> dict[str, Any]:
+        return self.sprites.clear()
+
+    def _on_guard_stop(self, reason: str) -> None:
+        """保护停止后，如果用户允许，就自动重启程序（不自动继续任务）。"""
+        try:
+            flow = settings_mod.load().get("flow") or {}
+            if flow.get("auto_restart"):
+                self._schedule_restart(f"保护停止（{reason}）")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _schedule_restart(self, reason: str) -> None:
+        if getattr(self, "_restart_planned", False):
+            return
+        # 关底闪 = 正常运行里的“安全停止”，不是错误；任何自动重启都不允许（铁律）
+        if getattr(self.engine, "_safety_stop", False) or getattr(self.engine, "_boss_shiny_hit", False):
+            self.log("warn", "【铁律】已遇到过关底闪光 → 不执行自动重启")
+            return
+        self._restart_planned = True
+        self.log("warn", f"自动重启：{reason} → 程序会重新打开（任务不会自动继续）")
+
+        def go() -> None:
+            time.sleep(3)
+            # 3 秒里可能刚好认出关底闪：再确认一次，绝不重启
+            if getattr(self.engine, "_safety_stop", False) or getattr(self.engine, "_boss_shiny_hit", False):
+                self.log("warn", "【铁律】这 3 秒里已遇到关底闪光 → 取消自动重启")
+                self._restart_planned = False
+                return
+            try:
+                exe = sys.executable
+                script = str(ROOT / "app.py")
+                # 延迟 8 秒再拉起新实例，等旧实例把端口/手柄服务放掉
+                cmd = f'timeout /t 8 /nobreak >nul & start "" "{exe}" "{script}"'
+                subprocess.Popen(["cmd", "/c", cmd], cwd=str(ROOT),
+                                 creationflags=0x00000008 | 0x00000200,
+                                 close_fds=True)
+            except Exception as exc:  # noqa: BLE001
+                self.log("error", f"自动重启失败：{exc}")
+            self._shutdown("自动重启")
+
+        threading.Thread(target=go, daemon=True, name="auto-restart").start()
+
+    def restart_watch(self) -> None:
+        """每 60 秒看一眼：开了自动重启、连续运行超过 N 小时、且已经空闲 2 分钟 → 重启。"""
+        while True:
+            time.sleep(60)
+            try:
+                flow = settings_mod.load().get("flow") or {}
+                if not flow.get("auto_restart"):
+                    continue
+                hours = float(flow.get("auto_restart_hours") or 4)
+                if time.time() - self._started_at < hours * 3600:
+                    continue
+                if self.engine.running:
+                    continue
+                if time.time() - getattr(self.engine, "_last_activity", 0) < 120:
+                    continue
+                self._schedule_restart(f"已连续运行 {hours:g} 小时")
+            except Exception:  # noqa: BLE001
+                pass
+
+    def start_guard(self) -> None:
+        try:
+            if (settings_mod.load().get("flow") or {}).get("load_guard", True):
+                self.guard.start()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _shutdown(self, reason: str) -> None:
+        if self._shutting_down:
+            return
+        self._shutting_down = True
+        try:
+            self.guard.stop()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.log("warn", f"正在退出：{reason}")
+        except Exception:  # noqa: BLE001
+            pass
+        def _stop_all() -> None:
+            for name, fn in (("engine", self.engine.stop), ("capture", self.capture.stop),
+                             ("host", self.host.stop), ("pad", self.pad_service.stop)):
+                try:
+                    fn()
+                except Exception as exc:  # noqa: BLE001
+                    try:
+                        self.log("warn", f"退出时停止 {name} 失败：{exc}")
+                    except Exception:  # noqa: BLE001
+                        pass
+
+        # 有超时：任何一个 stop 卡住都不能让进程赖着不走
+        worker = threading.Thread(target=_stop_all, daemon=True)
+        worker.start()
+        worker.join(timeout=6.0)
+        _kill_leftovers()
+        os._exit(0)
+
+    def _cap_watch(self) -> None:
+        """画面卡死看门狗：子进程 read 阻塞时帧会停住，自动重连采集卡。"""
+        time.sleep(8)
+        while True:
+            try:
+                if (self.capture.running and not getattr(self, "_cap_starting", False)
+                        and self.capture.stale() > 10):
+                    self.log("warn", f"画面已经 {self.capture.stale():.0f} 秒没有新帧，自动重连采集卡")
+                    self.capture_restart()
+            except Exception:  # noqa: BLE001 - 看门狗不能死
+                pass
+            time.sleep(5)
+
+    def _pad_boot(self) -> None:
+        """开机自动拉起手柄服务并连板子。服务已经有人开了就直接复用。"""
+        cfg = self.settings.get("pad") or {}
+        if not cfg.get("autostart", True):
+            self.log("info", "手柄服务未设置自动启动（设置页可以打开）")
+            return
+        ok, note = self.pad_service.start()
+        if not ok:
+            self.log("warn", f"手柄服务没起来：{note}")
+            return
+        if note:
+            self.log("info", note)
+        else:
+            self.log("info", "手柄服务已启动，等它监听 47800…")
+        self._pad_connect_soon()
+
+    def _pad_connect_soon(self) -> None:
+        for _ in range(40):
+            if self.pad.port_open():
+                break
+            time.sleep(0.25)
+        if not self.pad.port_open():
+            self.log("warn", "手柄服务 10 秒内没监听 47800，去设置页看服务日志")
+            return
+        self._pad_ensure_board()
+
+    def _pad_ensure_board(self) -> None:
+        """让服务真的去连板子。
+
+        `pad.connect()` 只是把 TCP 连到 47800，不会让服务去找板子；
+        服务是懒连接的，必须发一次 connect 指令（它会扫 BLE / 试串口）。
+        这一步可能要十几秒，所以放在后台线程里跑。
+        """
+        try:
+            self.pad.call("connect", timeout=45)
+            self.log("info", "已让手柄服务去连板子（蓝牙 / 串口），几秒后看「控制」灯")
+        except Exception as exc:  # noqa: BLE001 - 连不上板子不能打断主流程
+            self.log("warn", f"让服务连板子失败：{exc}")
+
+    def _pad_watch(self) -> None:
+        """每 4 秒探一次手柄服务，结果写进 pad.last_status 供界面读取。"""
+        while True:
+            try:
+                if self.pad.port_open():
+                    self.pad.last_status = self.pad.safe_status()
+                else:
+                    self.pad.last_status = {
+                        "ok": False, "connected": False,
+                        "error": f"手柄服务没开（{self.pad.host}:{self.pad.port}）",
+                    }
+            except Exception:  # noqa: BLE001 - 探测线程不能死
+                pass
+            time.sleep(4.0)
+
+    def _board_watch(self) -> None:
+        """每 4 秒刷新一次「环境实况」：开房板插没插、密钥在不在、用哪个 Python。
+
+        全是本地检查（枚举串口 + 几次 is_file），不打开端口、不改任何东西，
+        所以可以放心轮询；界面设置页那些只读值就是从这里来的，用户不用手填。
+        """
+        while True:
+            try:
+                st = self.host.port_present(self.settings)
+                host_cfg = self.settings.get("host") or {}
+                kp = self.host.keys_path(host_cfg)
+                st["keys_path"] = str(kp)
+                st["keys_ok"] = kp.is_file()
+                st["radio"] = self.host.radio_port(host_cfg)
+                st["use_lan"] = bool(host_cfg.get("use_lan", True))
+                st["python"] = settings_mod.python_exe(self.settings)
+                python_ok = Path(st["python"]).is_file()
+                st["python_ok"] = python_ok
+                st["repo_ok"] = (settings_mod.repo_path(self.settings) / "bin" / "swsh_host.py").is_file()
+                self.board_state = st
+            except Exception as exc:  # noqa: BLE001 - 探测线程不能死
+                self.board_state = {"online": False, "device": "", "error": str(exc)}
+            time.sleep(4.0)
+
+    # ---------- 日志 ----------
+    def log(self, level: str, message: str, **data) -> None:
+        with self.lock:
+            self.log_seq += 1
+            self.logs.append({
+                "id": self.log_seq,
+                "time": time.strftime("%H:%M:%S"),
+                "level": str(level),
+                "message": str(message),
+                "data": data,
+            })
+            if len(self.logs) > 1200:
+                del self.logs[:-800]
+        # 同时落盘：重启后还能翻旧账（排错用）
+        try:
+            path = paths.logs_dir() / "engine.log"
+            if path.exists() and path.stat().st_size > 4 * 1024 * 1024:
+                path.replace(path.with_suffix(".1.log"))
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(f"{time.strftime('%m-%d %H:%M:%S')} [{level}] {message}\n")
+        except OSError:
+            pass
+
+    def get_logs(self, count: int = 80) -> list[dict[str, Any]]:
+        with self.lock:
+            return self.logs[-max(1, min(600, int(count))):]
+
+    def clear_logs(self) -> None:
+        with self.lock:
+            self.log_seq += 1
+            self.logs.clear()
+            self.logs.append({
+                "id": self.log_seq, "time": time.strftime("%H:%M:%S"),
+                "level": "info", "message": "日志已清空", "data": {},
+            })
+
+    # ---------- 每只神兽的账本 ----------
+    def _load_stat(self, profile: dict[str, Any]) -> None:
+        self._stat_id = str(profile.get("id") or "")
+        st = profile.get("stats") or {}
+        self._stat_runs = max(0, int(st.get("runs") or 0))
+        self._stat_shinies = max(0, int(st.get("shinies") or 0))
+
+    def _on_stat(self, kind: str, profile: dict[str, Any]) -> None:
+        """引擎每跑完一趟调一次。直接落盘，程序被强杀也不丢计数。"""
+        pid = str((profile or {}).get("id") or "")
+        if not pid:
+            return
+        if pid != self._stat_id:
+            self._load_stat(profile)
+        runs = 1 if kind == "run" else 0
+        shinies = 1 if kind == "shiny" else 0
+        boss = 1 if kind == "shiny_boss" else 0
+        try:
+            row = self.store.bump_stats(pid, runs=runs, shinies=shinies, boss_shinies=boss)
+        except Exception as exc:  # noqa: BLE001
+            self.log("warn", f"计数写入失败：{exc}")
+            return
+        if row:
+            st = row.get("stats") or {}
+            self._stat_runs = int(st.get("runs") or 0)
+            self._stat_shinies = int(st.get("shinies") or 0)
+            self._stat_boss = int(st.get("boss_shinies") or 0)
+
+    def _stat_payload(self) -> dict[str, Any]:
+        session = int(self.engine.session_trips)
+        return {
+            "id": self._stat_id,
+            "runs": self._stat_runs,
+            "shinies": self._stat_shinies,
+            "boss_shinies": getattr(self, "_stat_boss", 0),
+            "session": session,
+            # 之前 = 总 - 本次；不能为负（换过方案或刚清过账本时会短暂出现）
+            "before": max(0, self._stat_runs - session),
+            "avg": round(self._stat_runs / self._stat_shinies, 1) if self._stat_shinies else 0,
+        }
+
+    def mark_shiny(self, profile_id: str = "") -> dict[str, Any]:
+        """手动记一次闪光：结算阶段程序不判闪，由人确认后点一下。"""
+        pid = str(profile_id or self._stat_id or "")
+        if not pid:
+            return {"ok": False, "error": "还没选中神兽"}
+        row = self.store.bump_stats(pid, shinies=1)
+        if row:
+            st = row.get("stats") or {}
+            self._stat_id = pid
+            self._stat_runs = int(st.get("runs") or 0)
+            self._stat_shinies = int(st.get("shinies") or 0)
+        if self.engine.profile and str(self.engine.profile.get("id")) == pid:
+            self.engine.mark_shiny()
+        name = (row or {}).get("name") or pid
+        self.log("warn", f"★ 记一次闪光：{name}（累计 {self._stat_shinies} 次）")
+        return {"ok": True, "stats": self._stat_payload()}
+
+    # ---------- 总状态 ----------
+    def state(self) -> dict[str, Any]:
+        pad = dict(self.pad.last_status or {"connected": False})
+        link = str(pad.get("link") or "")
+        pad["serial_port"] = link.split()[-1].strip() if link.startswith("serial") else ""
+        # 界面要显示「服务 127.0.0.1:47800」，这两个值不在服务回复里，从客户端补上
+        pad["host"] = self.pad.host
+        pad["port"] = self.pad.port
+        # 板子固件版本（服务回复里嵌在 status 里），界面要显示
+        pad["version"] = str((pad.get("status") or {}).get("version") or "")
+        return {
+            "version": APP_VERSION,
+            "capture": self._capture_status(),
+            "pad": pad,
+            "pad_service": self.pad_service.status(),
+            "host": self.host.status(),
+            "board": dict(self.board_state or {}),
+            "engine": self.engine.status(),
+            "ocr": {"name": self.engine.my_name,
+                    "available": bool(getattr(self.engine.ocr, "available", False)),
+                    "error": getattr(self.engine.ocr, "error", "") or ""},
+            "labels": len(self.templates.names()),
+            "stats": self._stat_payload(),
+            "flash": dict(self._flash),
+        }
+
+    def preview(self, width: int = 1100) -> dict[str, Any]:
+        return {
+            "jpeg": self.capture.jpeg(width=int(width)),
+            "signal": self.capture.has_signal(),
+            "capture": self.capture.status(),
+        }
+
+    # ---------- 观察模式（只读判页，不发按键） ----------
+    def observe(self, profile_id: str = "") -> dict[str, Any]:
+        """拿当前这一帧判断停在哪一页、下一步该按什么。
+
+        和 engine_start 的区别：这里**不发任何按键、不推进状态**，
+        你手动玩游戏，界面上实时显示工具认到的东西。识别对不上就说明要调 ROI。
+        """
+        if self.engine.running:
+            return {"page": "", "label": "状态机在跑", "why": "",
+                    "next": "先点「停止」，停止后再用观察模式", "ok": False}
+        profile = None
+        if profile_id:
+            profile = self._profile(profile_id)
+        if profile is None:
+            profile = self.engine.profile
+        t0 = time.time()
+        out = self.observer.look(self.capture.frame(), profile)
+        out["ms"] = int((time.time() - t0) * 1000)
+        out["signal"] = self.capture.has_signal()
+        out["ok"] = True
+        return out
+
+    # ---------- 采集卡 ----------
+    def _apply_capture(self) -> None:
+        """把设置页里的采集参数套到 Capture 上（重连采集时生效，不用重启程序）。"""
+        cap = self.settings.get("capture") or {}
+        mode = str(cap.get("mode") or "virtualcam").lower()
+        index = int(cap.get("index", 0))
+        backend = str(cap.get("backend", "auto"))
+        source = str(cap.get("source", "device"))
+        if mode == "virtualcam":
+            index, backend, source = 1, "dshow", "device"     # OBS 虚拟摄像头
+        elif mode == "card":
+            index, backend, source = 0, "msmf", "device"      # 直接读采集卡
+        try:
+            self.capture.configure(
+                index=index, width=int(cap.get("width") or 1920),
+                height=int(cap.get("height") or 1080), fps=float(cap.get("fps") or 12),
+                backend=backend, source=source,
+                window=cap.get("window", "OBS"),
+                device_name=cap.get("device_name", "HCL-UC300L"))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _capture_boot(self) -> None:
+        """后台打开采集卡（DSHOW 2 秒 / MSMF 20 秒），不阻塞接口。"""
+        self._apply_capture()
+        try:
+            ok = self.capture.start()
+            self.log("info" if ok else "error",
+                     "采集卡已启动" if ok else f"采集卡没起来：{self.capture.error}")
+        finally:
+            self._cap_starting = False
+
+    def _capture_status(self) -> dict[str, Any]:
+        st = self.capture.status()
+        st["starting"] = bool(getattr(self, "_cap_starting", False))
+        return st
+
+    def capture_start(self) -> dict[str, Any]:
+        if self.capture.running or getattr(self, "_cap_starting", False):
+            return self._capture_status()
+        self._cap_starting = True
+        threading.Thread(target=self._capture_boot, daemon=True, name="capture-start").start()
+        return self._capture_status()
+
+    def capture_stop(self) -> dict[str, Any]:
+        self.capture.stop()
+        self._cap_starting = False
+        self.log("info", "采集卡已停止")
+        return self._capture_status()
+
+    def capture_restart(self) -> dict[str, Any]:
+        """重连采集卡：后台重开设备（MSMF 要 20 秒左右），接口立刻返回。"""
+        if getattr(self, "_cap_starting", False):
+            return self._capture_status()
+        self._cap_starting = True
+
+        def run() -> None:
+            try:
+                self._apply_capture()
+                self.capture.stop()
+                time.sleep(0.6)
+                ok = self.capture.start()
+                self.log("info" if ok else "error",
+                         "采集卡已重连" if ok else f"重连失败：{self.capture.error}")
+            finally:
+                self._cap_starting = False
+
+        threading.Thread(target=run, daemon=True, name="capture-restart").start()
+        self.log("info", "正在重连采集卡（DSHOW 约 2 秒，MSMF 约 20 秒）…")
+        return self._capture_status()
+
+    def capture_save(self) -> dict[str, Any]:
+        path = self.capture.save("manual")
+        return {"path": path}
+
+    def list_windows(self) -> dict[str, Any]:
+        """给设置页的「窗口」下拉用：列出现在能抓的窗口。"""
+        try:
+            from core.wincap import list_windows as _lw
+            return {"items": _lw()}
+        except Exception as exc:  # noqa: BLE001
+            return {"items": [], "error": str(exc)}
+
+    def capture_autodetect(self) -> dict[str, Any]:
+        """挨个试设备，挑第一个真有画面的（OBS 虚拟摄像头会作为另一个序号出现）。
+
+        先试 DSHOW（虚拟摄像头只认 DSHOW），再试 MSMF（采集卡通常只有 MSMF 有画面）。
+        """
+        import cv2 as _cv2
+
+        self.capture.stop()
+        time.sleep(0.8)
+
+        def probe(index: int, api, seconds: float) -> float:
+            cap = None
+            try:
+                cap = _cv2.VideoCapture(index, api)
+                if not cap.isOpened():
+                    return 0.0
+                best, t0 = 0.0, time.time()
+                while time.time() - t0 < seconds:
+                    ok, frame = cap.read()
+                    if ok and frame is not None:
+                        m, s = float(frame.mean()), float(frame.std())
+                        score = max(m, s * 2)      # 暗场景靠起伏识别，纯黑靠亮度
+                        best = max(best, score)
+                return best
+            except Exception:  # noqa: BLE001
+                return 0.0
+            finally:
+                if cap is not None:
+                    cap.release()
+
+        self.log("info", "自动找设备：先试 DSHOW 0-5…")
+        hits = [(probe(i, _cv2.CAP_DSHOW, 1.2), i, "dshow") for i in range(6)]
+        hits = [h for h in hits if h[0] >= 8]
+        if not hits:
+            self.log("info", "DSHOW 没有画面，再试 MSMF（采集卡通常要 20 秒打开）…")
+            hits = [(probe(i, _cv2.CAP_MSMF, 2.0), i, "msmf") for i in range(2)]
+            hits = [h for h in hits if h[0] >= 8]
+        hits.sort(reverse=True)
+        if not hits:
+            self.log("warn", "没找到能出画面的设备（摄像头都被占用，或者没有画面）")
+            self.capture_restart()
+            return {"ok": False, "rows": []}
+        mean, index, backend = hits[0]
+        self.log("info", f"找到设备 {index}（{backend.upper()}，亮度 {mean:.0f}），已切过去")
+        self.settings = settings_mod.save({"capture": {"index": index, "backend": backend, "mode": "custom"}})
+        self.capture_restart()
+        return {"ok": True, "index": index, "backend": backend.upper(), "mean": round(mean, 1)}
+
+    def capture_probe(self) -> dict[str, Any]:
+        """把 0-3 号设备挨个开一遍，看哪个真的能出画面。
+
+        采集卡被 OBS 占着时这里会显示「打开成功但没有画面」，
+        开了 OBS 虚拟摄像头的话它会作为另一个序号出现在结果里。
+        """
+        import cv2 as _cv2
+
+        self.capture.stop()
+        time.sleep(0.8)
+        rows: list[dict[str, Any]] = []
+        for index in range(4):
+            for name, api in (("DSHOW", _cv2.CAP_DSHOW), ("MSMF", _cv2.CAP_MSMF)):
+                cap = None
+                try:
+                    cap = _cv2.VideoCapture(index, api)
+                    if not cap.isOpened():
+                        rows.append({"index": index, "backend": name, "state": "打不开"})
+                        continue
+                    w = int(cap.get(_cv2.CAP_PROP_FRAME_WIDTH) or 0)
+                    h = int(cap.get(_cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+                    ok, mean, std = False, 0.0, 0.0
+                    for _ in range(12):
+                        got, frame = cap.read()
+                        if got and frame is not None:
+                            ok = True
+                            mean, std = float(frame.mean()), float(frame.std())
+                            break
+                        time.sleep(0.15)
+                    # 能读帧 ≠ 有画面：纯黑且没有起伏才算没信号（暗场景不算）
+                    state = ("有画面" if (mean >= 4.0 or std >= 8.0) else "黑帧（没信号）") if ok else "打开成功但无画面"
+                    rows.append({
+                        "index": index, "backend": name, "state": state,
+                        "size": f"{w}x{h}",
+                        "mean": round(mean, 1) if ok else None,
+                    })
+                except Exception as exc:  # noqa: BLE001
+                    rows.append({"index": index, "backend": name, "state": f"异常 {exc}"})
+                finally:
+                    if cap is not None:
+                        try:
+                            cap.release()
+                        except Exception:  # noqa: BLE001
+                            pass
+        good = [r for r in rows if r["state"] == "有画面"]
+        if good:
+            desc = "、".join("%s/%s(%s)" % (r["index"], r["backend"], r.get("size", "")) for r in good)
+            self.log("info", "设备探测：可用 " + desc)
+        else:
+            desc = ""
+            self.log("warn", "设备探测：0-3 号都没有画面，检查是否被 OBS 占用或 NS 未输出")
+        return {"rows": rows, "good": good}
+
+    # ---------- 手柄 ----------
+    def _pad_online(self) -> bool:
+        return bool((self.pad.last_status or {}).get("connected"))
+
+    def _pad_serial(self) -> str:
+        """手柄服务占着哪个串口（= 手柄板）。服务没报就退回设置里手填的值。
+
+        两块板全靠这个认领：开房板绝不能和它撞同一个 COM。
+        """
+        link = str((self.pad.last_status or {}).get("link") or "")
+        if link.startswith("serial"):
+            return link.split()[-1].strip()
+        return str((self.settings.get("pad") or {}).get("serial_port") or "").strip()
+
+    def pad_status(self) -> dict[str, Any]:
+        result = self.pad.safe_status()
+        link = str(result.get("link") or "")
+        # serial COM5 / bluetooth —— 前端据此显示手柄插在哪块板上
+        result["serial_port"] = link.split()[-1].strip() if link.startswith("serial") else ""
+        result["link"] = link
+        return result
+
+    def pad_connect(self) -> dict[str, Any]:
+        """重新连接：先确认服务在，再让服务去找板子（后台执行，不卡界面）。"""
+        if not self.pad.port_open():
+            self.log("error", "手柄服务没开，先点「启动服务」")
+            return {"ok": False, "error": "手柄服务没开（127.0.0.1:47800）"}
+        threading.Thread(target=self._pad_ensure_board, daemon=True, name="pad-connect").start()
+        self.pad_status()
+        return {"ok": True, "note": "正在连板子，几秒后看「控制」灯"}
+
+    def pad_service_start(self) -> dict[str, Any]:
+        """手动拉起手柄服务（pokeldn.pad.service），然后自动去连板子。"""
+        ok, note = self.pad_service.start()
+        if not ok:
+            self.log("error", f"手柄服务启动失败：{note}")
+            return {"ok": False, "error": note, **self.pad_service.status()}
+        self.log("info", note or "手柄服务已启动")
+        threading.Thread(target=self._pad_connect_soon, daemon=True).start()
+        return {"ok": True, "note": note, **self.pad_service.status()}
+
+    def pad_service_stop(self) -> dict[str, Any]:
+        self.pad.close()
+        self.pad_service.stop()
+        self.log("info", "手柄服务已停止")
+        return self.pad_service.status()
+
+    def debug_recover(self) -> dict[str, Any]:
+        """调试：立即执行一遍「退出游戏 → 重开 → 按 A 直到存档提示」。"""
+        if self.engine.running:
+            return {"ok": False, "error": "任务在跑，先停止再试"}
+        if getattr(self, "_debug_recovering", False):
+            return {"ok": False, "error": "上一次调试还在执行，等它结束"}
+        self._debug_recovering = True
+        def run() -> None:
+            was_alive = self.engine._alive.is_set()
+            dry, step = self.engine._dry_run, self.engine._single_step
+            try:
+                # 调试是真实操作：强制关掉演练/单步，否则只打日志不按键
+                if dry or step:
+                    self.log("warn", "调试恢复：已临时关闭演练/单步，执行真实按键")
+                self.engine._dry_run = False
+                self.engine._single_step = False
+                self.engine._alive.set()
+                ok = self.engine._recover_game(force=True)
+                self.log("info" if ok else "warn",
+                         "调试恢复：" + ("完成，已回到洞里" if ok else "没走完（看上面的日志）"))
+            except Exception as exc:  # noqa: BLE001
+                self.log("error", f"调试恢复中断：{exc}")
+            finally:
+                self.engine._dry_run, self.engine._single_step = dry, step
+                if not was_alive:
+                    self.engine._alive.clear()
+                self.engine.state = "空闲"
+                self._debug_recovering = False
+        threading.Thread(target=run, daemon=True, name="debug-recover").start()
+        return {"ok": True, "note": "开始执行：HOME → 关闭游戏 → 重开 → 每 3 秒 A 直到存档提示"}
+
+    def pad_diagnose(self) -> dict[str, Any]:
+        """手柄自检：告诉用户"可能发生了什么、该点哪里"。"""
+        svc = self.pad_service.status()
+        try:
+            st = self.pad.call("status", timeout=15)
+        except Exception as exc:  # noqa: BLE001
+            st = {"ok": False, "error": str(exc)}
+        board = st.get("status") or {}
+        connected = bool(st.get("connected"))
+        link = str(st.get("link") or "")
+        version = str(board.get("version") or "")
+        mounted = bool(board.get("mounted"))
+        hints: list[str] = []
+        if not svc.get("port_open") and not svc.get("running"):
+            hints.append("手柄服务没在监听 47800：点 ⚙ → 重启手柄服务")
+        if not connected:
+            hints.append("板子没连上：确认板子通电、在电脑蓝牙范围内；点 ⚙ → 重启板子（软），"
+                         "还不行就拔插板子")
+        else:
+            if not mounted:
+                hints.append("板子已连上，但没被主机认成手柄：检查 USB 线是否插在 NS 底座、"
+                             "板子是否由稳定的 5V 供电")
+            if version:
+                hints.append(f"板子固件 {version}：如果没刷过本工具的 USB 补丁，"
+                             "插拔底座后按键可能失效（USB 变聋）；"
+                             "先点 ⚙ → 重启板子（软），仍无效就拔插板子或刷补丁固件"
+                             "（tools\\固件补丁-USB看门狗.md）")
+        if not hints:
+            hints.append("手柄链路正常；插拔 NS 底座后若按键失效，点 ⚙ → 重启板子（软）")
+        for h in hints:
+            self.log("warn" if (not connected or not mounted) else "info", f"手柄自检：{h}")
+        return {"ok": True, "connected": connected, "link": link, "version": version,
+                "mounted": mounted, "writes": board.get("writes"), "hints": hints}
+
+    def pad_axis(self, side: str, x: float, y: float) -> dict[str, Any]:
+        """推摇杆：side=left/right，x/y 取 -1~1（上/右为正）；松手传 0,0 回中。"""
+        sx = max(-1.0, min(1.0, float(x)))
+        sy = max(-1.0, min(1.0, float(y)))
+        left = (sx, sy) if side != "right" else (0.0, 0.0)
+        right = (sx, sy) if side == "right" else (0.0, 0.0)
+        if not self.pad.connected:
+            return {"ok": False, "error": "手柄服务没连上"}
+        try:
+            self.pad.call("send", report=build_report("", left=left, right=right), timeout=3)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "left": list(left), "right": list(right)}
+
+    def seed_pool(self, seed: str) -> dict[str, Any]:
+        """seed → 本趟 3 只租借 + 路上可能遇到的宝可梦（调 pokeldn 的 lair 解析）。"""
+        import re
+        import sys as _sys
+        from core import settings as _settings
+        raw = str(seed or "").strip().lower()
+        if raw.startswith("0x"):
+            raw = raw[2:]
+        if not re.fullmatch(r"[0-9a-f]{1,16}", raw):
+            return {"ok": False, "error": "seed 需要 1~16 位十六进制"}
+        value = int(raw, 16)
+        try:
+            repo = str(_settings.repo_path(self.settings))
+            if repo not in _sys.path:
+                _sys.path.insert(0, repo)
+            from pokeldn.swsh import lair
+            offer, encounters = lair.adventure(value)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"解析失败：{exc}"}
+        return {"ok": True, "seed": f"{value:016X}",
+                "rentals": [int(r[0]) for r in offer[:3]],
+                "encounters": [int(r[0]) for r in encounters]}
+
+    def board_ports(self) -> dict[str, Any]:
+        """列串口 + 默认镜像，给「烧录固件」用。"""
+        from core import flasher
+        default = paths.vendor_dir() / "gui" / "firmware-backup" / "pokeldn-pad-s3.bin"
+        return {"ports": flasher.list_ports_info(), "esp": flasher.esp_ports(),
+                "default_image": str(default), "image_exists": default.is_file()}
+
+    def board_flash(self, image: str = "", port: str = "") -> dict[str, Any]:
+        """后台烧录控制器固件。烧之前先停手柄服务（串口会被独占），烧完再拉起来。"""
+        if self._flash.get("running"):
+            return {"ok": False, "error": "已经在烧录了", **self._flash}
+        from core import flasher
+        default = paths.vendor_dir() / "gui" / "firmware-backup" / "pokeldn-pad-s3.bin"
+        img = Path(str(image).strip()) if str(image or "").strip() else default
+        ports = flasher.esp_ports()
+        target = str(port or "").strip() or (ports[0] if ports else "")
+        if not target:
+            return {"ok": False, "error": "没找到 ESP32 串口：确认板子用 USB 线连到电脑"}
+        if not img.is_file():
+            return {"ok": False, "error": f"镜像不存在：{img}"}
+        self._flash = {"running": True, "port": target, "image": str(img),
+                       "progress": "准备中…", "ok": None, "error": "", "done": False}
+
+        def run() -> None:
+            try:
+                self.log("warn", f"开始烧录：{img.name} → {target}（中途会停手柄服务）")
+                try:
+                    self.pad.call("download", timeout=8)
+                    self.log("info", "已让板子进入下载模式")
+                except Exception as exc:  # noqa: BLE001
+                    self.log("warn", f"没能在蓝牙上让板子进下载模式（{exc}），直接试 esptool；"
+                                     "连不上就按住 BOOT 再点 RST")
+                time.sleep(2.0)
+                self.pad_service.stop()
+                time.sleep(0.8)
+
+                def line(text: str) -> None:
+                    self._flash["progress"] = text[:160]
+                    self.log("host", f"[flash] {text}")
+
+                info = flasher.chip_info(target, line)
+                chip = info.get("chip") or "未知"
+                self.log("info", f"检测到芯片：{chip}")
+                if chip and "ESP32-S3" not in chip.upper() and "ESP32S3" not in chip.upper():
+                    self.log("warn", f"注意：镜像是给 ESP32-S3 的，当前芯片是 {chip}")
+                r = flasher.flash_image(target, img, line)
+                self._flash.update({"done": True, "ok": r["ok"], "error": r.get("error") or "",
+                                    "progress": "完成" if r["ok"] else "失败"})
+                if r["ok"]:
+                    self.log("info", "固件烧录完成；等板子重启后点「重启手柄服务」")
+                else:
+                    self.log("error", f"烧录失败：{r.get('error') or '看下面的输出'}")
+            except Exception as exc:  # noqa: BLE001
+                self._flash.update({"done": True, "ok": False, "error": str(exc), "progress": "失败"})
+                self.log("error", f"烧录异常：{exc}")
+            finally:
+                self._flash["running"] = False
+                try:
+                    self.pad_service.start()
+                except Exception:  # noqa: BLE001
+                    pass
+
+        threading.Thread(target=run, daemon=True, name="board-flash").start()
+        return {"ok": True, "port": target, "image": str(img)}
+
+    def board_soft_reset(self) -> dict[str, Any]:
+        """真·重启板子：让固件进下载模式（download 命令）→ esptool 硬复位回固件。
+
+        固件里 `pad_enter_loader()` 会把 PHY 还给 USB Serial/JTAG 并复位进 ROM loader，
+        这时 esptool 能连上；再用一次 chip-id + hard_reset 就回到正常固件。
+        USB"变聋"时这一步能救回来，而且不依赖新固件。
+        """
+        from core import flasher
+        ports = flasher.esp_ports()
+        port = ports[0] if ports else "COM5"
+        entered = False
+        try:
+            self.pad.call("download", timeout=8)
+            entered = True
+            self.log("info", "已让板子进入下载模式，准备硬复位回固件…")
+        except Exception as exc:  # noqa: BLE001
+            self.log("warn", f"没能在蓝牙上让板子进下载模式：{exc}；直接试 esptool 硬复位")
+        time.sleep(2.0)
+        try:
+            self.pad_service.stop()
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(0.8)
+        info = flasher.chip_info(port)
+        if info.get("ok"):
+            self.log("info", f"板子已复位：{info.get('chip')}（固件会重新启动）")
+            result = {"ok": True, "chip": info.get("chip"), "port": port, "entered_loader": entered}
+        else:
+            self.log("error", "esptool 也连不上板子：按住 BOOT 再点一下 RST（或重插 USB）后重试")
+            result = {"ok": False, "error": "esptool 连不上，可能要在板子上按 BOOT+RST", "port": port}
+        try:
+            self.pad_service.start()
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(1.0)
+        return result
+
+    @staticmethod
+    def _ps(script: str, timeout: int = 30) -> str:
+        import subprocess
+        try:
+            out = subprocess.run(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                 "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; " + script],
+                capture_output=True, text=True, timeout=timeout,
+                encoding="utf-8", errors="replace",
+            )
+            return (out.stdout or "").strip()
+        except Exception as exc:  # noqa: BLE001
+            return "ERR:" + str(exc)
+
+    def bluetooth_info(self) -> dict[str, Any]:
+        """当前蓝牙适配器 + 已连接的蓝牙外设（给「重启蓝牙」前提示用）。"""
+        script = (
+            "$out=@();"
+            "Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | "
+            "Where-Object { $_.Status -eq 'OK' } | ForEach-Object { "
+            "$out += [pscustomobject]@{name=$_.FriendlyName; id=$_.InstanceId} };"
+            "$out | ConvertTo-Json -Compress"
+        )
+        raw = self._ps(script, 25)
+        items = []
+        try:
+            import json as _json
+            data = _json.loads(raw) if raw.startswith("[") else ([_json.loads(raw)] if raw.startswith("{") else [])
+            items = data if isinstance(data, list) else [data]
+        except Exception:  # noqa: BLE001
+            items = []
+        radios, devices = [], []
+        for it in items:
+            name = str(it.get("name") or "")
+            iid = str(it.get("id") or "")
+            if not name:
+                continue
+            low = name.lower()
+            sys_words = ("enumerator", "profile", "service", "transport", "rfcomm", "gatt",
+                         "枚举", "服务", "配置文件", "设备信息", "通用", "适配器")
+            if any(w in low or w in name for w in sys_words):
+                continue
+            if "adapter" in low or "radio" in low or "适配器" in name or "蓝牙" in name:
+                radios.append({"name": name, "id": iid})
+            else:
+                devices.append({"name": name, "id": iid})
+        # 去重（同一个外设会有多条）
+        seen = set()
+        uniq = []
+        for d in devices:
+            key = d["name"].split(" Avrcp")[0]
+            if key in seen:
+                continue
+            seen.add(key)
+            uniq.append({"name": key, "id": d["id"]})
+        return {"ok": True, "radios": radios, "devices": uniq}
+
+    def bluetooth_restart(self) -> dict[str, Any]:
+        """关掉蓝牙适配器 3 秒再打开（需要管理员：会弹一次 UAC 确认）。"""
+        info = self.bluetooth_info()
+        radios = info.get("radios") or []
+        if not radios:
+            return {"ok": False, "error": "没找到可用的蓝牙适配器"}
+        ids = [r["id"] for r in radios if r.get("id")]
+        if not ids:
+            return {"ok": False, "error": "拿不到适配器实例 ID"}
+        lines = ["$ErrorActionPreference='Stop'"]
+        lines += [f"Disable-PnpDevice -InstanceId '{i}' -Confirm:$false" for i in ids]
+        lines += ["Start-Sleep -Seconds 3"]
+        lines += [f"Enable-PnpDevice -InstanceId '{i}' -Confirm:$false" for i in ids]
+        lines += ["Write-Output 'DONE'"]
+        try:
+            ps1 = paths.logs_dir() / "bt_restart.ps1"
+            ps1.parent.mkdir(parents=True, exist_ok=True)
+            ps1.write_text("\r\n".join(lines), encoding="utf-8")
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"写脚本失败：{exc}"}
+        import subprocess
+        launcher = (
+            "$p = Start-Process powershell -Verb RunAs -PassThru -Wait "
+            "-ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','" + str(ps1) + "'; "
+            "exit $p.ExitCode"
+        )
+        try:
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", launcher],
+                capture_output=True, text=True, timeout=60,
+                encoding="utf-8", errors="replace",
+            )
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"重启蓝牙失败：{exc}"}
+        if proc.returncode != 0:
+            return {"ok": False, "error": "重启蓝牙被取消，或没有管理员权限（会弹 UAC 确认）"}
+        self.log("info", "蓝牙适配器已重启（关 3 秒再开）")
+        return {"ok": True, "radios": [r["name"] for r in radios],
+                "devices": info.get("devices") or []}
+
+    def pad_service_logs(self, count: int = 60) -> list[str]:
+        return self.pad_service.logs(int(count))
+
+    def pad_tap(self, buttons: str = "A", ms: int = 90) -> dict[str, Any]:
+        try:
+            self.pad.tap(buttons, int(ms))
+            self.log("act", f"手动按键 {buttons}")
+            return {"ok": True}
+        except Exception as exc:  # noqa: BLE001 - 手动按键失败要回显
+            self.log("error", f"手动按键失败：{exc}")
+            return {"ok": False, "error": str(exc)}
+
+    # ---------- 开房 ----------
+    def host_check(self) -> dict[str, Any]:
+        out = self.host.check_runtime(self.settings)
+        # 两块板：开房板走串口，手柄板插 NS 走蓝牙。这里和真正启动用的是同一套判断。
+        boards = self.host.check_boards(self.settings, self._pad_serial(), self._pad_online())
+        out["boards_ok"] = boards["ok"]
+        out["boards_error"] = boards["error"]
+        out["boards_warn"] = boards.get("warn", "")
+        out["pad_port"] = self._pad_serial()
+        out["radio"] = self.host.radio_port(self.settings.get("host") or {})
+        if boards["ok"]:
+            return out
+        # 环境检查只当做体检，板子的问题不盖掉依赖错误，但要让界面能看到
+        out.setdefault("error", "")
+        if not out["error"]:
+            out["error"] = boards["error"]
+        return out
+
+    def host_probe(self) -> dict[str, Any]:
+        """板子诊断：两块板各司其职——一块给手柄，一块给开房，别撞同一个串口。"""
+        pad_port = self._pad_serial()
+        info = self.host.probe_ports(pad_port)
+        ports = info.get("ports") or []
+        boards = [p for p in ports if p.get("is_board")]
+        # 手柄服务报的串口就是事实：即使它没出现在串口表里（被独占/没枚举出来）也按它算
+        pad_dev = pad_port or next((p["device"] for p in boards if p.get("role") == "pad"), "")
+        rows = []
+        for p in boards:
+            q = dict(p)
+            q["role"] = "pad" if (pad_dev and p["device"].upper() == pad_dev.upper()) else "free"
+            rows.append(q)
+        free = [p for p in rows if p["role"] == "free"]
+        radio = self.host.radio_port(self.settings.get("host") or {})
+        free_names = "、".join(p["device"] for p in free)
+        hint = ""
+        if not ports:
+            hint = info.get("error") or "没检测到任何串口"
+        elif not boards:
+            hint = "没找到 ESP32 板子（VID 303A）。检查数据线，或换一根能传数据的线。"
+        elif pad_dev and radio and radio == pad_dev.upper():
+            hint = f"「开房板串口」填的是手柄板 {radio}，改填空闲那块（{free_names or '现在没有'}）。"
+        elif pad_dev and radio and radio in [p["device"].upper() for p in free]:
+            hint = f"两块板已分开：开房板 {radio}，手柄板 {pad_dev}。"
+        elif pad_dev and not free:
+            hint = f"手柄板 {pad_dev} 在；还缺一块开房板，再插一块烧无线固件的。"
+        elif pad_dev and not radio:
+            hint = f"手柄板 {pad_dev}；「开房板串口」请填空闲那块：{free_names}"
+        elif pad_dev:
+            hint = f"手柄板 {pad_dev}；填的 {radio} 现在没插上，检查一下线。"
+        elif len(boards) == 1:
+            bluetooth = str((self.pad.last_status or {}).get("link") or "") == "bluetooth"
+            hint = (f"只找到 {boards[0]['device']}，可以填进「开房板串口」"
+                    + ("（手柄走蓝牙，不占串口，这块就是开房板）" if bluetooth
+                       else "（手柄那边暂时没认领板子）"))
+        else:
+            hint = f"{len(boards)} 块板都空闲，「开房板串口」填空闲那块：{free_names}"
+        # 开房板如果不是 S3 原生 USB 口（而是 CH340/CH9102 桥），手柄服务每次重连都会先把它当
+        # 手柄板试开一次；打开串口会复位板子，正在跑的开房会当场断线。S3 原生口（303a:1001）被
+        # 手柄服务的候选列表排除，没这个问题。
+        picked = next((p for p in rows if radio and p["device"].upper() == radio.upper()), None)
+        if picked and not picked.get("native_s3"):
+            hint += "　这个口是桥接芯片（不是 S3 原生 USB），手柄服务重连时会先试开它、把板子复位——先连上手柄再开房。"
+        self.log("info", f"板子诊断：{len(ports)} 个串口，{len(boards)} 块像板子" + (f"；{hint}" if hint else ""))
+        return {"ok": True, **info, "boards": rows, "free_boards": free,
+                "pad_port": pad_port, "pad_link": str((self.pad.last_status or {}).get("link") or ""),
+                "pad_connected": bool((self.pad.last_status or {}).get("connected")),
+                "radio": radio, "hint": hint}
+
+    def host_start(self, profile_id: str = "") -> dict[str, Any]:
+        profile = self._profile(profile_id)
+        if profile is None:
+            return {"ok": False, "error": "找不到方案"}
+        pad_port = self._pad_serial()
+        ok = self.host.start(int(profile["species"]), str(profile.get("seed") or ""),
+                             self.settings, pad_port=pad_port, pad_connected=self._pad_online())
+        mode_txt = "局域网 LAN" if (self.settings.get("host") or {}).get("use_lan") else "板子（ESP32）"
+        self.log("info" if ok else "error",
+                 f"开房：{profile['name']} 编号 {profile['species']} 方式={mode_txt}"
+                 + (f" 已启动（开房板 {self.host.radio_port(self.settings.get('host'))}）" if ok else " 失败"),
+                 error=self.host.last_error)
+        return {"ok": ok, **self.host.status(), "error": self.host.last_error}
+
+    def _ensure_host(self) -> None:
+        """每趟都要一个房间：开房进程退出后自动重新拉起（异步，不挡引擎）。"""
+        try:
+            profile = self.engine.profile or {}
+            if not profile:
+                return
+            if self.host.running:
+                return
+            if not (self.settings.get("host") or {}).get("auto_start", True):
+                return
+            self.log("info", "开房程序没在跑 → 重新拉起（每趟都要一个新房间）")
+
+            def run() -> None:
+                with self._host_lock:
+                    if self.host.running:
+                        return
+                    # 上一趟的进程可能还没完全退出，串口（COM5）会被占着 → 先收尸再起
+                    try:
+                        self.host.stop()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    time.sleep(0.6)
+                    r = self.host_start(str(profile.get("id") or ""))
+                    if not r.get("ok"):
+                        self.log("warn", f"开房第一次没起来（{r.get('error') or '未知'}），2 秒后重试")
+                        time.sleep(2.0)
+                        self.host_start(str(profile.get("id") or ""))
+
+            threading.Thread(target=run, daemon=True, name="host-ensure").start()
+        except Exception as exc:  # noqa: BLE001
+            self.log("warn", f"重新开房失败：{exc}")
+
+    def _host_prestart(self, profile_id: str) -> None:
+        """开跑时就开房，等游戏到匹配界面直接连。"""
+        try:
+            with self._host_lock:
+                if self.host.running:
+                    self.log("info", "开房进程已经在跑，复用")
+                    return
+                self.log("info", "提前开房：等游戏走到匹配界面就能直接连")
+                r = self.host_start(profile_id)
+            if not r.get("ok"):
+                self.log("warn", f"提前开房没起来：{r.get('error') or '未知原因'}")
+        except Exception as exc:  # noqa: BLE001
+            self.log("error", f"提前开房失败：{exc}")
+
+    def host_stop(self) -> dict[str, Any]:
+        self.host.stop()
+        return self.host.status()
+
+    def host_logs(self, count: int = 80) -> list[str]:
+        return self.host.logs(int(count))
+
+    # ---------- 方案 ----------
+    def _profile(self, profile_id: str) -> dict[str, Any] | None:
+        for row in self.store.load():
+            if row["id"] == profile_id:
+                return row
+        return None
+
+    def profiles(self) -> dict[str, Any]:
+        return {"profiles": self.store.load(), "species": species_table()}
+
+    def profile_save(self, profile: dict[str, Any]) -> dict[str, Any]:
+        rows = self.store.upsert(profile)
+        self.log("info", f"方案已保存：{profile.get('name', '')}")
+        return {"profiles": rows}
+
+    def profile_delete(self, profile_id: str) -> dict[str, Any]:
+        return {"profiles": self.store.delete(profile_id)}
+
+    def profile_copy(self, profile_id: str) -> dict[str, Any]:
+        src = self._profile(profile_id)
+        if src is None:
+            return {"ok": False, "error": "找不到方案"}
+        import copy
+        import uuid
+
+        item = copy.deepcopy(src)
+        item["id"] = f"{src['id'].split('-')[0]}-{uuid.uuid4().hex[:6]}"
+        item["name"] = src["name"] + "·副本"
+        item["enabled"] = False
+        return {"profiles": self.store.upsert(item), "id": item["id"]}
+
+    # ---------- 识别 ----------
+    def labels(self) -> dict[str, Any]:
+        frame = self.capture.frame()
+        rows = []
+        for key in self.templates.names():
+            tpl = self.templates.get(key)
+            rows.append({"key": key, "name": tpl.name if tpl else key,
+                         "threshold": tpl.threshold if tpl else 94.0,
+                         "size": tpl.size if tpl else (0, 0)})
+        return {"labels": rows, "groups": {k: list(v) for k, v in GROUPS.items()},
+                "has_frame": frame is not None}
+
+    def labels_reload(self) -> dict[str, Any]:
+        names = self.templates.reload()
+        self.log("info", f"标签已重载：{len(names)} 个")
+        return {"labels": names}
+
+    def probe(self, group: str = "") -> dict[str, Any]:
+        frame = self.capture.frame()
+        if frame is None:
+            return {"scores": {}, "jpeg": ""}
+        keys = self.templates.group_names(group) if group in ALL_GROUPS else self.templates.names()
+        results = self.templates.match_many(frame, keys)
+        scores = {k: {"score": r.score, "threshold": r.threshold, "rect": r.rect}
+                  for k, r in sorted(results.items(), key=lambda kv: kv[1].score, reverse=True)}
+        return {"scores": scores, "jpeg": self.capture.jpeg(width=1280)}
+
+    def label_sample(self, name: str, x: int, y: int, w: int, h: int,
+                     threshold: float = 94) -> dict[str, Any]:
+        frame = self.capture.frame()
+        if frame is None:
+            return {"ok": False, "error": "没有画面，无法采样"}
+        name = str(name).strip()
+        if not name:
+            return {"ok": False, "error": "标签名不能为空"}
+        try:
+            path = self.templates.add_from_frame(name, frame, (x, y, w, h), float(threshold))
+        except (ValueError, OSError) as exc:
+            return {"ok": False, "error": str(exc)}
+        self.log("info", f"已采样标签：{name}", path=str(path))
+        return {"ok": True, "path": str(path), "labels": self.templates.names()}
+
+    # ---------- 状态机 ----------
+    def engine_start(self, profile_id: str, dry_run: bool = True, single_step: bool = False,
+                     resume: str = "") -> dict[str, Any]:
+        profile = self._profile(profile_id)
+        if profile is None:
+            return {"ok": False, "error": "找不到方案"}
+        if not self.capture.has_signal():
+            self.log("warn", "采集卡没有画面信号，先确认 NS 已输出")
+        self._load_stat(profile)
+        # 开房要提前跑：等游戏走到匹配界面时房间已经建好，到了直接连
+        host_cfg = self.settings.get("host") or {}
+        want_species = int(profile.get("species") or 0)
+        want_seed = str(profile.get("seed") or "").strip()
+        # 「继续刷」是接中途的房间：绝不能在这里重开/关掉开房进程，否则会打断已有房间
+        if not str(resume or "").strip():
+            if self.host.running:
+                same = (int(self.host.species or 0) == want_species
+                        and str(self.host.seed or "") == want_seed)
+                if same:
+                    self.log("info", f"同一个房间已经在开（编号 {want_species} / seed {want_seed or '随机'}），直接复用")
+                else:
+                    self.log("warn", f"已有一个房间在开（编号 {self.host.species} / seed "
+                                     f"{self.host.seed or '随机'}），和当前方案不一致 → 关掉重开")
+                    self.host.stop()
+                    time.sleep(0.5)
+            if host_cfg.get("auto_start", True) and not self.host.running and not dry_run:
+                threading.Thread(target=self._host_prestart, args=(profile_id,),
+                                 daemon=True, name="host-prestart").start()
+        ok = self.engine.start(profile, dry_run=bool(dry_run), single_step=bool(single_step),
+                               resume=str(resume or ""))
+        self.log("info" if ok else "warn",
+                 f"状态机{'启动' if ok else '已在运行'}：{profile['name']}"
+                 f"（{'演练' if dry_run else '实跑'}{'·每步暂停' if single_step else ''}）")
+        return {"ok": ok, **self.engine.status()}
+
+    def engine_stop(self) -> dict[str, Any]:
+        self.engine.stop()
+        self.log("info", "状态机已停止")
+        return self.engine.status()
+
+    def engine_pause(self) -> dict[str, Any]:
+        self.engine.pause()
+        return self.engine.status()
+
+    def engine_resume(self) -> dict[str, Any]:
+        self.engine.resume()
+        return self.engine.status()
+
+    def engine_step(self) -> dict[str, Any]:
+        self.engine.step()
+        return self.engine.status()
+
+    # ---------- 设置 ----------
+    def dialog_capture(self, on: bool = True) -> dict[str, Any]:
+        """开关：底部对话采集（截图 + dialog.jsonl）。"""
+        try:
+            self.settings = settings_mod.save({"dialog": {"enabled": bool(on)}})
+        except OSError as exc:
+            return {"ok": False, "error": f"保存设置失败：{exc}"}
+        try:
+            self.engine.set_dialog_capture(bool(on))
+        except Exception:  # noqa: BLE001
+            pass
+        self.log("info", "对话采集：" + ("已开启" if on else "已关闭（不再写截图和日志）"))
+        return {"ok": True, "enabled": bool(on)}
+
+    def get_settings(self) -> dict[str, Any]:
+        return self.settings
+
+    def save_settings(self, patch: dict[str, Any]) -> dict[str, Any]:
+        self.settings = settings_mod.save(patch or {})
+        try:
+            flow = (patch or {}).get("flow") or {}
+            if "auto_recover" in flow:
+                self.engine.set_auto_recover(bool(flow.get("auto_recover")))
+            if "boss_shiny_exit" in flow:
+                self.engine.set_boss_exit(bool(flow.get("boss_shiny_exit")))
+        except Exception:  # noqa: BLE001
+            pass
+        # 手柄服务地址可能被改了：不重建客户端的话，保存后还是连旧端口
+        pad_cfg = self.settings.get("pad") or {}
+        if (pad_cfg.get("host"), pad_cfg.get("port")) != (self.pad.host, self.pad.port):
+            self.pad.close()
+            self.pad = PadClient(str(pad_cfg.get("host") or "127.0.0.1"), int(pad_cfg.get("port") or 47800))
+            self.engine.pad = self.pad
+        self.log("info", "设置已保存")
+        # 刚打开「开机自动启动」：立刻拉起来，不用等下次重启
+        pad_cfg = self.settings.get("pad") or {}
+        if pad_cfg.get("autostart") and not self.pad_service.running and not self.pad_service.port_open():
+            threading.Thread(target=self._pad_boot, daemon=True, name="pad-boot-now").start()
+        return self.settings
+
+    def dialog_peek(self) -> dict[str, Any]:
+        """立刻识别一次底部对话框：返回文字 + 黑白样式（用于校准 ROI / 看识别效果）。"""
+        try:
+            import numpy as np
+            from core.ocr import ROI
+            frame = self.capture.fresh_frame(max_age=2.0)
+            if frame is None:
+                return {"ok": False, "error": "没有画面"}
+            fh, fw = frame.shape[:2]
+            kx, ky = fw / 1920.0, fh / 1080.0
+            x, y, w, h = ROI["dialog_band"]
+            band = frame[int(y * ky):int((y + h) * ky), int(x * kx):int((x + w) * kx)]
+            if band.size == 0:
+                return {"ok": False, "error": "对话带区域为空"}
+            from core.engine import dialog_frame, _dlg_norm
+            kind, box = dialog_frame(band)
+            if not kind:
+                return {"ok": True, "style": "", "text": "", "kind": "none"}
+            bx, by, bw, bh = box
+            hh = bh // 2
+            rx0, ry0 = ROI["dialog_band"][0], ROI["dialog_band"][1]
+            parts = []
+            for (ry, rh) in ((by + 10, max(24, hh - 12)), (by + hh, max(24, bh - hh - 8))):
+                rect = (rx0 + (bx + 16) / kx, ry0 + ry / ky,
+                        max(40, bw - 32) / kx, rh / ky)
+                info = self.engine.ocr.probe(frame, rect, (), invert=False)
+                txt = str(info.get("raw") or "").strip()
+                if len(txt) < 2:
+                    alt = self.engine.ocr.probe(frame, rect, (), invert=True)
+                    alt_txt = str(alt.get("raw") or "").strip()
+                    if len(alt_txt) > len(txt):
+                        txt = alt_txt
+                if txt:
+                    parts.append(txt)
+            return {"ok": True, "style": kind, "text": "\n".join(parts), "kind": "dialog"}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+
+    def target_peek(self) -> dict[str, Any]:
+        """识别一次战斗目标页：顶部 BOSS 名字 / 中间已选目标名字 / 是否一致。"""
+        try:
+            from core.ocr import ROI
+            from core.engine import _dlg_norm
+            frame = self.capture.fresh_frame(max_age=2.0)
+            if frame is None:
+                return {"ok": False, "error": "没有画面"}
+            out = {}
+            for key in ("battle_top_name", "battle_target_name"):
+                info = self.engine.ocr.probe(frame, ROI[key], ())
+                out[key] = _dlg_norm(str(info.get("raw") or ""))
+            top, tgt = out["battle_top_name"], out["battle_target_name"]
+            state = "none"
+            if len(top) >= 2 and len(tgt) >= 2:
+                state = "match" if (top == tgt or top in tgt or tgt in top) else "mismatch"
+            return {"ok": True, "top": top, "target": tgt, "state": state}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+
+    def shiny_peek(self) -> dict[str, Any]:
+        """只读：看当前画面是不是闪光详情页，以及有没有红四角星（不发按键）。"""
+        try:
+            from core.ocr import ROI
+            frame = self.capture.fresh_frame(max_age=2.0)
+            if frame is None:
+                return {"ok": False, "error": "没有画面"}
+            score = 0.0
+            try:
+                res = self.templates.match_many(frame, ("闪光",))
+                got = res.get("闪光")
+                score = float(getattr(got, "score", 0.0) or 0.0) if got else 0.0
+            except Exception:  # noqa: BLE001
+                score = 0.0
+            detail = ""
+            try:
+                info = self.engine.ocr.probe(frame, ROI["summary_panel"],
+                                             ("名字", "初训家", "ID", "属性"))
+                detail = str(info.get("hit") or "")
+            except Exception:  # noqa: BLE001
+                detail = ""
+            return {"ok": True, "score": round(score, 1), "shiny": score >= 85.0,
+                    "detail_page": bool(detail), "detail_hit": detail}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+
+    def captures(self, profile_id: str = "") -> dict[str, Any]:
+        """打开截图文件夹；带 profile_id 时打开这只神兽自己的子文件夹。"""
+        import re as _re
+        base = paths.captures_dir()
+        sub = ""
+        pid = str(profile_id or "").strip()
+        if pid:
+            try:
+                prof = next((x for x in self.store.load() if str(x.get("id")) == pid), None)
+                if prof:
+                    sub = str(prof.get("name") or "")
+            except Exception:  # noqa: BLE001
+                sub = ""
+        if sub:
+            sub = _re.sub(r'[\\/:*?"<>|]', "_", sub)[:40]
+            base = base / sub
+        base.mkdir(parents=True, exist_ok=True)
+        subprocess.Popen(["explorer", str(base)])
+        return {"ok": True, "path": str(base)}
+
+    def shots(self) -> dict[str, Any]:
+        """只读：列出 运行/captures 下的截图，供界面内闪光画廊使用。
+
+        每项带 url（/captures/...）、所属宝可梦目录、时间与大小；按时间倒序。
+        不移动/删除任何文件，也不碰现有 captures 接口的「打开文件夹」行为。
+        """
+        base = paths.captures_dir()
+        items: list[dict[str, Any]] = []
+        if base.is_dir():
+            dirs = [base] + sorted([p for p in base.iterdir() if p.is_dir()],
+                                   key=lambda p: p.name)
+            for folder in dirs:
+                try:
+                    files = list(folder.glob("*.png")) + list(folder.glob("*.jpg")) \
+                        + list(folder.glob("*.jpeg"))
+                except OSError:
+                    continue
+                for f in files:
+                    try:
+                        st = f.stat()
+                    except OSError:
+                        continue
+                    rel = f.relative_to(base).as_posix()
+                    items.append({
+                        "url": "/captures/" + rel,
+                        "name": f.name,
+                        "mon": "" if folder == base else folder.name,
+                        "size": int(st.st_size),
+                        "mtime": int(st.st_mtime),
+                        "time": time.strftime("%m-%d %H:%M", time.localtime(st.st_mtime)),
+                    })
+        items.sort(key=lambda x: x["mtime"], reverse=True)
+        return {"items": items, "count": len(items)}
+
+    def folder(self, which: str = "labels") -> dict[str, Any]:
+        targets = {"labels": paths.labels_dir(), "captures": paths.captures_dir(),
+                   "logs": paths.logs_dir(), "keys": paths.keys_dir(),
+                   "dialog": paths.dialog_dir()}
+        path = targets.get(str(which))
+        if path is None:
+            return {"ok": False}
+        path.mkdir(parents=True, exist_ok=True)
+        subprocess.Popen(["explorer", str(path)])
+        return {"ok": True, "path": str(path)}
+
+
+def create_app(api: Api) -> Flask:
+    app = Flask(__name__, static_folder=None)
+
+    @app.after_request
+    def _no_cache(resp):
+        # 页面和静态资源一律不缓存：改了前端之后，窗口里刷新就能看到，不用清缓存
+        if not request.path.startswith("/api/"):
+            resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            resp.headers["Pragma"] = "no-cache"
+            resp.headers["Expires"] = "0"
+        return resp
+
+    @app.route("/")
+    def index():
+        return send_from_directory(str(UI_DIR), "index.html")
+
+    @app.route("/favicon.ico")
+    def favicon():
+        # 浏览器默认会要这个小图标，给空的就少一条 404 噪声
+        return ("", 204)
+
+    # 只读：让界面内直接显示 运行/captures 里的闪光截图（不打开资源管理器）。
+    # 必须注册在 /<path:filename> 之前，否则会被通用静态路由抢走。
+    @app.route("/captures/<path:filename>")
+    def capture_file(filename: str):
+        return send_from_directory(str(paths.captures_dir()), filename, max_age=0)
+
+    @app.route("/<path:filename>")
+    def static_files(filename: str):
+        return send_from_directory(str(UI_DIR), filename)
+
+    @app.route("/api/sprite/<int:idx>.png")
+    def sprite_png(idx: int):
+        path = api.sprites.path_for(idx)
+        try:
+            if path.is_file():
+                return send_file(path, mimetype="image/png", max_age=3600)
+        except OSError:
+            pass
+        return ("", 404)
+
+    @app.route("/api/<name>", methods=["POST", "GET"])
+    def api_call(name: str):
+        method = getattr(api, name, None)
+        if not callable(method) or name.startswith("_"):
+            return jsonify({"ok": False, "error": f"未知接口 {name}"}), 404
+        body = request.get_json(silent=True)
+        args = body if isinstance(body, list) else ([body] if isinstance(body, dict) else [])
+        try:
+            result = method(*args)
+            return jsonify({"ok": True, "result": result})
+        except TypeError as exc:
+            api.log("error", f"接口 {name} 参数错误：{exc}")
+            return jsonify({"ok": False, "error": f"参数错误：{exc}"}), 400
+        except Exception as exc:  # noqa: BLE001 - 统一回传
+            api.log("error", f"接口 {name} 异常：{exc}")
+            # 界面上只留一句，完整堆栈写进 logs/app.log，方便定位
+            try:
+                import traceback
+                print(f"[api-error] {name}: {exc}", flush=True)
+                print(traceback.format_exc(), flush=True)
+            except Exception:  # noqa: BLE001
+                pass
+            return jsonify({"ok": False, "error": str(exc)}), 500
+
+    return app
+
+
+def _open_window(url: str) -> None:
+    candidates = [
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    ]
+    exe = next((p for p in candidates if Path(p).is_file()), "")
+    if not exe:
+        webbrowser.open(url)
+        return
+    subprocess.Popen(
+        [exe, f"--app={url}", "--window-size=1680,1020", "--window-position=40,20",
+         "--force-device-scale-factor=1", "--no-first-run", "--disable-features=Translate",
+         "--user-data-dir=" + str(paths.edge_profile_dir())],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+
+def _kill_leftovers() -> None:
+    """清掉上一轮残留的采集 worker / 手柄服务（psutil，几十毫秒）。"""
+    try:
+        from core.proc import kill_python
+        kill_python("capworker.py")
+        kill_python("pokeldn.pad.service")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _server_alive(port: int) -> bool:
+    """接口能应答才算"真的有实例在跑"；只有端口在 listen 可能是刚退出/TIME_WAIT。"""
+    try:
+        import urllib.request
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/ping", data=b"[]",
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=1.0) as resp:
+            return resp.status == 200
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _port_open(port: int) -> bool:
+    """18766 上有没有人在听：有就说明已经开了一个实例。"""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def _set_console_title(title: str) -> None:
+    """给 CMD 窗口起个名字，任务栏里能一眼认出来；没有控制台时静默跳过。"""
+    try:
+        import ctypes
+
+        ctypes.windll.kernel32.SetConsoleTitleW(title)
+    except Exception:  # noqa: BLE001 - 非 Windows / 无控制台就算了
+        pass
+
+
+def _ensure_stdout() -> None:
+    """pythonw 启动时没有控制台，print 会报错——把输出重定向到日志文件。"""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    try:
+        paths.logs_dir().mkdir(parents=True, exist_ok=True)
+        stream = open(paths.logs_dir() / "app.log", "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = stream
+        if sys.stderr is None:
+            sys.stderr = stream
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _kill_other_instances() -> None:
+    """关掉其它正在跑的本程序实例（不含自己）。"""
+    import os
+    import subprocess
+    me = os.getpid()
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "Get-CimInstance Win32_Process | Where-Object { $_.Name -in @('python.exe','pythonw.exe') -and "
+             "$_.CommandLine -like '*app.py*' } | Select-Object ProcessId | ConvertTo-Json -Compress"],
+            capture_output=True, text=True, timeout=15, encoding="utf-8", errors="replace",
+        ).stdout.strip()
+        data = json.loads(out) if out else []
+        if isinstance(data, dict):
+            data = [data]
+        for row in data:
+            pid = int(row.get("ProcessId") or 0)
+            if pid and pid != me:
+                subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def main() -> None:
+    _ensure_stdout()
+    # 前端每秒轮询 6~8 次（预览/状态/日志），werkzeug 默认每个请求打一行，
+    # 控制台会被刷屏、真出错反而看不见。这里只关访问日志，异常仍按 ERROR 打印。
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)
+    _set_console_title("极巨大冒险助手")
+    url = f"http://127.0.0.1:{PORT}/"
+    if _port_open(PORT):
+        # 单实例判断：不能只看端口——上一个实例刚退出时端口还在 TIME_WAIT，
+        # 直接"打开窗口"会留下一个连不上的 Edge 窗口。
+        # 这里连续 4 次（约 2 秒）接口都能应答，才算真的有实例。
+        alive = 0
+        for _ in range(6):
+            alive = alive + 1 if _server_alive(PORT) else 0
+            if alive >= 4:
+                break
+            time.sleep(0.5)
+        if alive >= 4:
+            import ctypes
+            MB_YESNO, MB_ICONQUESTION = 0x4, 0x20
+            MB_TOPMOST, MB_SETFOREGROUND = 0x40000, 0x10000
+            text = ("已经有一个「极巨大冒险助手」在运行。\n\n"
+                    "是否关闭它并重新启动？\n"
+                    "（选「否」= 只打开现有窗口）")
+            ret = ctypes.windll.user32.MessageBoxW(
+                None, text, "极巨大冒险助手",
+                MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND)
+            if int(ret) != 6:       # IDYES
+                print(" 已有实例在运行，这次只打开窗口。")
+                _open_window(url)
+                return
+            print(" 正在关闭已有实例…")
+            try:
+                import urllib.request
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{PORT}/api/quit", data=b"[]",
+                    headers={"Content-Type": "application/json"}, method="POST")
+                urllib.request.urlopen(req, timeout=3).read()
+            except Exception:  # noqa: BLE001
+                pass
+            for _ in range(40):        # 最多等 20 秒
+                if not _server_alive(PORT):
+                    break
+                time.sleep(0.5)
+            if _server_alive(PORT):
+                _kill_other_instances()
+                time.sleep(1.5)
+            print(" 旧实例已关闭，继续启动。")
+        print(" 端口被占但服务不应答（多半是上一个实例刚退出），继续启动。")
+    _kill_leftovers()
+
+    # 先把窗口弹出来（里面放一个启动画面），后台再慢慢把 Api/服务准备好
+    SPLASH = """<!doctype html><html><head><meta charset="utf-8"><style>
+      html,body{height:100%;margin:0;background:#0b0e15;color:#e8ecf6;
+        font:14px/1.6 "Microsoft YaHei UI","Segoe UI",sans-serif;
+        display:grid;place-items:center}
+      .box{text-align:center;transform:translateY(-6vh)}
+      .logo{width:74px;height:74px;margin:0 auto 18px;border-radius:22px;
+        background:linear-gradient(135deg,#6b5cff,#a78bfa);display:grid;place-items:center;
+        font-size:34px;box-shadow:0 18px 50px rgba(107,92,255,.35)}
+      .t{font-size:17px;font-weight:600;letter-spacing:.5px}
+      .s{margin-top:6px;color:#8b95ad;font-size:12.5px}
+      .bar{margin:20px auto 0;width:180px;height:3px;border-radius:3px;background:#1b2130;overflow:hidden}
+      .bar i{display:block;width:40%;height:100%;border-radius:3px;background:#7c6cff;
+        animation:run 1.1s ease-in-out infinite}
+      @keyframes run{0%{transform:translateX(-100%)}100%{transform:translateX(350%)}}
+    </style></head><body><div class="box">
+      <div class="logo">⚡</div>
+      <div class="t">极巨大冒险助手</div>
+      <div class="s">正在启动…</div>
+      <div class="bar"><i></i></div>
+    </div></body></html>"""
+
+    state: dict[str, object] = {"api": None, "window": None, "server": None}
+    try:
+        import webview
+
+        window = webview.create_window("极巨大冒险助手", html=SPLASH, width=1480, height=940,
+                                       min_size=(420, 300))
+        state["window"] = window
+
+        def boot() -> None:
+            try:
+                api = Api()
+                flask_app = create_app(api)
+                from werkzeug.serving import make_server
+                server = make_server("127.0.0.1", PORT, flask_app, threaded=True)
+                threading.Thread(target=server.serve_forever, daemon=True, name="http-server").start()
+                for _ in range(80):
+                    if _port_open(PORT):
+                        break
+                    time.sleep(0.1)
+                state["api"] = api
+                state["server"] = server
+                api.log("warn", f"版本 {APP_VERSION} · 铁律：关底闪=退出/停止等你处理；关底未闪=绝不带走；过载先暂停")
+                api.start_guard()
+                threading.Thread(target=api.restart_watch, daemon=True, name="restart-watch").start()
+                time.sleep(0.25)                          # 让启动画面先画一帧，不等事件
+                window.load_url(url)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[error] 启动失败：{exc}", flush=True)
+                try:
+                    window.load_html(f"<h2 style='font-family:sans-serif'>启动失败</h2><pre>{exc}</pre>")
+                except Exception:  # noqa: BLE001
+                    pass
+
+        threading.Thread(target=boot, daemon=True, name="boot").start()
+
+        print("=" * 58, flush=True)
+        print("  极巨大冒险助手", flush=True)
+        print(f"  界面地址  {url}", flush=True)
+        print("  关掉窗口 = 停掉采集/手柄/开房并退出。", flush=True)
+        print("=" * 58, flush=True)
+
+        webview.start(gui="edgechromium", debug=False, private_mode=False,
+                      storage_path=str(paths.webview_dir()))
+        api = state.get("api")
+        if api is not None:
+            api._shutdown("窗口已关闭")
+        os._exit(0)
+    except ImportError:
+        pass
+    except Exception as exc:  # noqa: BLE001 - 没有 WebView2 就退回 Edge 窗口
+        print(f"[warn] 独立窗口启动失败，改用 Edge 窗口：{exc}", flush=True)
+
+    # 后台其实已经起来了：只补一个 Edge 窗口，别再建第二个 Api
+    existing_api, existing_server = state.get("api"), state.get("server")
+    if existing_api is not None and existing_server is not None:
+        _open_window(url)
+        try:
+            existing_server.serve_forever()
+        except KeyboardInterrupt:
+            existing_api._shutdown("Ctrl+C")
+        return
+
+    api = Api()
+    flask_app = create_app(api)
+    from werkzeug.serving import make_server
+    server = make_server("127.0.0.1", PORT, flask_app, threaded=True)
+    threading.Thread(target=server.serve_forever, daemon=True, name="http-server").start()
+    _open_window(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        api._shutdown("Ctrl+C")
+    return
+    _kill_leftovers()
+    api = Api()
+    app = create_app(api)
+
+    # 自己起服务（不阻塞），窗口用 pywebview 开成真正的原生窗口
+    from werkzeug.serving import make_server
+    server = make_server("127.0.0.1", PORT, app, threaded=True)
+    threading.Thread(target=server.serve_forever, daemon=True, name="http-server").start()
+    for _ in range(60):
+        if _port_open(PORT):
+            break
+        time.sleep(0.1)
+
+    print("=" * 58, flush=True)
+    print("  极巨大冒险助手", flush=True)
+    print(f"  界面地址  {url}", flush=True)
+    print("  关掉窗口 = 停掉采集/手柄/开房并退出。", flush=True)
+    print("  运行日志在界面「运行」页，这里只留启动信息和错误。", flush=True)
+    print("=" * 58, flush=True)
+
+    try:
+        import webview
+
+        webview.create_window("极巨大冒险助手", url, width=1480, height=940,
+                              min_size=(1180, 760))
+        # edgechromium = 系统 WebView2，和 Edge 同内核；private_mode=False 让主题设置能记住
+        webview.start(gui="edgechromium", debug=False, private_mode=False,
+                      storage_path=str(paths.webview_dir()))
+        api._shutdown("窗口已关闭")      # start() 返回 = 窗口关了，停后台再退出
+    except Exception as exc:  # noqa: BLE001 - 没有 WebView2 就退回 Edge 窗口
+        print(f"[warn] 独立窗口启动失败，改用 Edge 窗口：{exc}", flush=True)
+        _open_window(url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            api._shutdown("Ctrl+C")
+
+
+if __name__ == "__main__":
+    main()
+
+
+

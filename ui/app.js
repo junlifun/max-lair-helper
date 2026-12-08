@@ -1,0 +1,3353 @@
+/* ⚠ 修改前必读：项目根目录 AGENTS.md（三条铁律）。
+   关底 BOSS 闪光 → 停止后不再按键；开关打开时程序直接退出（不重启）。
+   任何自动恢复/重试/重启逻辑都不得覆盖引擎里 _safety_stop / _boss_shiny_hit 的决定。*/
+/* 极巨大冒险自动化 - 前端 */
+const $ = (s) => document.querySelector(s);
+const BOOT_AT = Date.now();
+const BOOT_MS = 5000;
+const booting = () => Date.now() - BOOT_AT < BOOT_MS;
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+const S = {
+  page: "run",
+  state: null,
+  profiles: [],
+  species: [],
+  currentId: localStorage.getItem("gd_active") || "",
+  editingId: localStorage.getItem("gd_active") || "",
+  current: null,
+  dirty: false,
+  logs: [],
+  lastLogId: 0,
+  feedIds: new Set(),
+  observing: false,
+  obsData: null,
+  drawer: "",
+  rect: null,            // 识别页框选（1920×1080 坐标）
+  singleStep: localStorage.getItem("gd_step") === "1",
+  settingsLoaded: false,
+  autoTimer: 0,
+  bannerKey: "",
+};
+
+const MOVE_LABEL = ["第 1 招", "第 2 招", "第 3 招", "第 4 招"];
+const RIGHT_LABEL = ["第 1 条", "第 2 条", "第 3 条"];
+const BALL_OPTS = Array.from({ length: 9 }, (_, i) => [String(i), String(i)]);
+const BATCH_NAME = ["第一批", "第二批", "第三批"];
+const batchLine = (n) => `${RIGHT_LABEL[n.route - 1]} · 第 ${n.move} 招 · ${n.capture === "ball" ? (n.swap_after ? "抓·换" : "抓·不换") : "不抓"}`;
+
+/* ---------------- 基础 ---------------- */
+async function api(name, body) {
+  // 加超时：某个请求卡住（后端某一刻阻塞）时，轮询链不能跟着一起死。
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 15000);
+  try {
+    const res = await fetch(`/api/${name}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body === undefined ? [] : body),
+      signal: ctl.signal,
+    });
+    const data = await res.json().catch(() => ({ ok: false, error: "返回不是 JSON" }));
+    if (!data.ok) throw new Error(data.error || "请求失败");
+    return data.result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+let toastTimer = 0;
+function toast(msg, bad) {
+  const el = $("#toast");
+  el.textContent = String(msg || "");
+  el.classList.toggle("bad", !!bad);
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), bad ? 3600 : 2200);
+}
+
+async function apiOk(name, body) {
+  const r = await api(name, body);
+  if (r && typeof r === "object" && r.ok === false) {
+    throw new Error(r.error || r.message || "操作失败");
+  }
+  return r;
+}
+
+/* 按钮“处理中”状态：禁用 + 文案 + 结束后恢复，避免点了没反应 */
+async function actBtn(sel, busyText, fn) {
+  const el = typeof sel === "string" ? $(sel) : sel;
+  if (!el) return fn();
+  if (el.dataset.busy === "1") return;
+  const old = el.textContent;
+  el.dataset.busy = "1";
+  el.disabled = true;
+  el.classList.add("busy");
+  if (busyText) el.textContent = busyText;
+  try {
+    return await fn();
+  } finally {
+    delete el.dataset.busy;
+    el.classList.remove("busy");
+    if (busyText) el.textContent = old;
+    const e = (S.state && S.state.engine) || {};
+    if (el.id === "btnPrimary" || el.id === "btnSecondary") el.disabled = false;
+  }
+}
+
+function padConnected() {
+  const pad = (S.state && S.state.pad) || {};
+  return !!pad.connected;
+}
+
+/* 所有虚拟按键都走这里：没连先提示，发失败也提示 */
+async function padTap(key, quiet) {
+  if (!padConnected()) {
+    toast("手柄没连接：去「设置 → 手柄服务」启动，并确认板子通电", true);
+    return false;
+  }
+  try {
+    await apiOk("pad_tap", [key, 90]);
+    if (!quiet) toast("已按 " + key);
+    return true;
+  } catch (e) {
+    toast("按键没发出去：" + e.message, true);
+    return false;
+  }
+}
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"]/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+function fmtDur(sec) {
+  const t = Math.max(0, Math.round(Number(sec) || 0));
+  const p = (n) => String(n).padStart(2, "0");
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const s = t % 60;
+  // 满 1 小时就以小时为最大单位：1:05:32
+  return h > 0 ? `${h}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
+}
+
+/* 名字 → 固定色相：40 多只神兽不用图片也能一眼区分 */
+function hueOf(name) {
+  let h = 7;
+  for (const ch of String(name || "")) h = (h * 31 + ch.codePointAt(0)) % 360;
+  return h;
+}
+function paintHue(el, name) {
+  if (el) el.style.setProperty("--h", hueOf(name));
+}
+
+/* 深浅色：默认深色，选择存本地 */
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t === "light" ? "light" : "dark";
+  try { localStorage.setItem("gd_theme", document.documentElement.dataset.theme); } catch (e) { /* 隐私模式 */ }
+}
+$("#btnTheme").addEventListener("click", () => {
+  applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+});
+
+/* 引擎状态 → 五个阶段里第几个（0..4），空串表示不在这条线上 */
+function stepIndex(state) {
+  const s = String(state || "");
+  // 先认「第 N 批」：捕捉/对战都可能发生在第 1~3 批，不能一律算 BOSS
+  const m = s.match(/第\s*([123])\s*批/);
+  if (m) return Number(m[1]);
+  if (/最终战|BOSS|结算/.test(s)) return 4;
+  if (/第\s*3|第3/.test(s)) return 3;
+  if (/第\s*2|第2/.test(s)) return 2;
+  if (/第\s*1|第1|租借|等队友|选路|进洞|洞口|开房|匹配/.test(s)) return 1;
+  return -1;
+}
+
+const STEP_BOUNDS = [7.2, 29.4, 52.9, 70.7, 100];
+const STEP_SECONDS = [47, 145, 153, 116, 191];
+
+const PHASES = ["洞口准备", "匹配中", "选租借", "分岔选路", "事件", "战斗中", "处理宝可梦", "结算", "收尾"];
+
+/* 按“阶段块”点亮：当前=黑底，走过=绿 */
+/* 5 段整体进度：0 前置准备 1 第1批 2 第2批 3 第3批 4 最终 */
+function renderSteps(root, step) {
+  if (!root) return;
+  const now = Number(step);
+  root.querySelectorAll("i").forEach((el) => {
+    const i = Number(el.dataset.step);
+    el.className = (now < 0 || !isFinite(now)) ? "" : (i < now ? "done" : (i === now ? "now" : ""));
+  });
+}
+
+function renderPhases(root, phase) {
+  if (!root) return;
+  const now = PHASES.indexOf(String(phase || ""));
+  root.querySelectorAll("i").forEach((el) => {
+    const key = el.dataset.phase || el.textContent.trim();
+    const i = PHASES.indexOf(key);
+    el.className = now < 0 ? "" : (i < now ? "done" : (i === now ? "now" : ""));
+  });
+}
+
+function activeProfile() {
+  return S.profiles.find((p) => p.id === S.currentId) || null;
+}
+
+/* 抽屉里正在编辑哪一套。和 currentId 分开：
+   点卡片只是"打开配置"，不该顺手把上阵的宝可梦换掉。 */
+function editingProfile() {
+  return S.profiles.find((p) => p.id === (S.editingId || S.currentId)) || null;
+}
+
+
+/* ---------------- 属性 / 精灵（与 UI 试作三 对齐） ---------------- */
+const TYPES = {
+  144:["ice","flying"],145:["electric","flying"],146:["fire","flying"],150:["psychic"],
+  243:["electric"],244:["fire"],245:["water"],249:["psychic","flying"],250:["fire","flying"],
+  380:["dragon","psychic"],381:["dragon","psychic"],382:["water"],383:["ground"],384:["dragon","flying"],
+  480:["psychic"],481:["psychic"],482:["psychic"],483:["steel","dragon"],484:["water","dragon"],
+  485:["fire","steel"],487:["ghost","dragon"],488:["psychic"],641:["flying"],642:["electric","flying"],
+  643:["dragon","fire"],644:["dragon","electric"],645:["ground","flying"],646:["dragon","ice"],
+  716:["fairy"],717:["dark","flying"],718:["dragon","ground"],785:["electric","fairy"],
+  786:["psychic","fairy"],787:["grass","fairy"],788:["water","fairy"],791:["psychic","steel"],
+  792:["psychic","ghost"],793:["rock","poison"],794:["bug","fighting"],795:["bug","fighting"],
+  796:["electric"],797:["steel","flying"],798:["grass","steel"],799:["dark","dragon"],
+  800:["psychic"],805:["rock","steel"],806:["fire","ghost"]
+};
+const TYPECOLOR = {normal:"#9A9A6E",fire:"#E0603C",water:"#3F8AD0",grass:"#4FA35B",electric:"#D9A81E",
+  ice:"#4FA3B0",fighting:"#C24C4C",poison:"#9B5AA0",ground:"#C08A3E",flying:"#8C9BD6",psychic:"#DE6C8E",
+  bug:"#8C9636",rock:"#9C8A48",ghost:"#6E62A0",dragon:"#5A6BD0",dark:"#6B5A4C",steel:"#7E8A98",fairy:"#D0729C"};
+const TNAME = {normal:"一般",fighting:"格斗",psychic:"超能力",flying:"飞行",poison:"毒",ground:"地面",
+  rock:"岩石",bug:"虫",ghost:"幽灵",steel:"钢",fire:"火",water:"水",grass:"草",electric:"电",ice:"冰",
+  dragon:"龙",dark:"恶",fairy:"妖精"};
+function tileStyle(types) {
+  const t = types || [];
+  const a = TYPECOLOR[t[0]] || "#8B929B", b = TYPECOLOR[t[1]] || a;
+  return `background:linear-gradient(140deg,${a},${b});box-shadow:inset 0 0 0 1px rgba(255,255,255,.25),0 4px 10px rgba(20,23,28,.18)`;
+}
+function chips(types) {
+  return (types || []).map((t) => `<span class="type t-${t}" style="background:${TYPECOLOR[t] || "#8B929B"}">${TNAME[t] || t}</span>`).join("");
+}
+
+/* seg 分段控件的滑动块（与顶部 dock 同一套动效） */
+function syncSegs() {
+  document.documentElement.classList.add("segs");
+  document.querySelectorAll(".seg").forEach((seg) => {
+    let g = seg.querySelector(":scope > i.sglow");
+    if (!g) { g = document.createElement("i"); g.className = "sglow"; seg.insertBefore(g, seg.firstChild); }
+    const on = seg.querySelector("b.on");
+    if (!on) { g.style.opacity = "0"; return; }
+    const sr = seg.getBoundingClientRect(), r = on.getBoundingClientRect();
+    if (!r.width) return;
+    g.style.opacity = "1";
+    g.style.left = (r.left - sr.left) + "px";
+    g.style.top = (r.top - sr.top) + "px";
+    g.style.width = r.width + "px";
+    g.style.height = r.height + "px";
+  });
+}
+document.addEventListener("click", (ev) => {
+  if (ev.target.closest(".seg b")) setTimeout(syncSegs, 30);
+});
+window.addEventListener("resize", () => { try { syncSegs(); moveDockGlow(); } catch (e) {} });
+
+function spriteImg(id, label, cls = "px") {
+  return `<img class="${cls}" src="/api/sprite/${id}.png" alt="" loading="lazy"`
+    + ` onerror="this.style.display='none';var f=this.nextElementSibling;if(f)f.style.display='grid'">`
+    + `<i class="fallback" style="display:none">${esc(String(label || id))}</i>`;
+}
+/* ---------------- 页面切换 ---------------- */
+function go(page) {
+  if (page === "mons") page = "plan";
+  if (!["run", "plan", "settings"].includes(page)) page = "run";
+  S.page = page;
+  $$(".page").forEach((p) => p.classList.toggle("on", p.id === "page-" + page));
+  $$("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.page === page));
+  const hash = page === "plan" ? "mons" : page;
+  if (location.hash !== "#" + hash) history.replaceState(null, "", "#" + hash);
+  moveDockGlow();
+  renderRunBubble(S.state || {});
+  if (page === "settings") fillSettings();
+  if (page === "plan") {
+    // 宝可梦页：先刷新图鉴墙；配置抽屉只在用户点卡片时打开
+    renderMons();
+    renderPresets();
+  }
+}
+
+$("#nav").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button[data-page]");
+  if (b) go(b.dataset.page);
+});
+$("#brand").addEventListener("click", () => go("run"));
+$("#mon").addEventListener("click", () => go("plan"));
+
+/* dock 选中块跟着当前 tab 滑动 */
+function moveDockGlow() {
+  const dock = $("#nav"), glow = $("#dglow");
+  if (!dock || !glow) return;
+  const on = dock.querySelector(".dtab.on");
+  if (!on) return;
+  const d = dock.getBoundingClientRect(), r = on.getBoundingClientRect();
+  glow.style.width = r.width + "px";
+  glow.style.left = (r.left - d.left) + "px";
+  glow.style.transform = "none";
+  document.documentElement.classList.remove("no-glow");
+}
+window.addEventListener("resize", () => { try { moveDockGlow(); } catch (e) {} });
+
+/* ---------------- 轮询 ---------------- */
+async function refreshState() {
+  try {
+    const s = await api("state");
+    S.state = s;
+    renderChrome(s);
+    renderRun(s);
+    renderSettingsStatus(s);
+    applyRunLock(s);
+    renderRunBubble(s);
+    loadProfilesIfNeeded(s);
+  } catch (err) {
+    /* 后端没起来时别刷屏 */
+  }
+}
+
+let _pollStarted = false;
+async function pollState() {
+  try { await refreshState(); } catch (e) { /* 轮询链不能断 */ }
+  setTimeout(pollState, 1000);
+}
+function startPolling() {
+  if (_pollStarted) return;      // 只允许一条轮询链
+  _pollStarted = true;
+  pollState();                   // 注意：这里必须进循环，不能只刷一次
+}
+
+/* 界面预览开关（存 localStorage）：关掉后不再请求 /api/preview，省 JPEG 编码与解码 */
+S.previewOn = localStorage.getItem("dsh.preview") === "1";   // 默认不拉预览
+
+function applyPreviewOff() {
+  const off = !S.previewOn;
+  const fg = document.getElementById("preview");
+  const bg = document.getElementById("previewBg");
+  const ns = document.getElementById("stageNoSignal");
+  const stage = document.getElementById("stageBox");
+  // 关掉预览就**整块收起**：不再显示"预览已关闭"的占位块，也不留空白。
+  // 同时写内联 display，防止别处的 display 规则把 [hidden] 顶掉。
+  if (stage) {
+    stage.hidden = off;
+    stage.style.display = off ? "none" : "";
+  }
+  if (fg) fg.style.display = off ? "none" : "";
+  if (bg) bg.style.display = off ? "none" : "";
+  if (ns && off) ns.hidden = true;
+  const sw = document.getElementById("swPreview");
+  if (sw) sw.checked = !off;
+}
+
+let _pvStarted = false;
+function startPreview() {
+  if (_pvStarted) return;      // 只允许一条预览链（每次切开关都会调一次，别重复起）
+  _pvStarted = true;
+  pollPreview();               // 原来这里误写成递归，导致预览链从没真正启动
+}
+
+if ($("#btnStageClose")) {
+  $("#btnStageClose").addEventListener("click", () => {
+    S.previewOn = false;
+    try { localStorage.setItem("dsh.preview", "0"); } catch (e) { /* 忽略 */ }
+    applyPreviewOff();
+    const sw = document.getElementById("swPreview");
+    if (sw) sw.checked = false;
+    toast("已关闭画面预览");
+  });
+}
+
+async function pollPreview() {
+  // 小窗没开画面、大窗预览也关着时，直接跳过（不请求 /api/preview）
+  if (!S.previewOn && !(S.mini && S.mv !== false && !document.hidden)) {
+    setTimeout(pollPreview, 1200);
+    return;
+  }
+  if (!S.previewOn) {
+    setTimeout(pollPreview, 1200);
+    return;
+  }
+  // 窗口被最小化/切走时不拉预览，省掉 JPEG 编码和 WebView2 解码（玩游戏时很关键）
+  if (document.hidden) {
+    setTimeout(pollPreview, 1500);
+    return;
+  }
+  if (S.page === "run" || S.drawer === "vision") {
+    try {
+      const r = await api("preview", [900]);
+      if (r.jpeg) {
+        const bg = $("#previewBg"), fg = $("#preview");
+        if (bg) bg.src = r.jpeg;
+        const mf = document.getElementById("mpFrame");
+        const vn = document.getElementById("mpVnone");
+        if (mf && S.mv !== false) {
+          mf.src = r.jpeg; mf.hidden = false;
+          if (vn) vn.hidden = true;
+        } else if (vn) {
+          vn.hidden = false;
+          if (mf) mf.hidden = true;      // 没有新帧时不要留旧画面，只显示「无画面」
+        }
+        if (fg) {
+          fg.src = r.jpeg;
+          // 无信号时由 .stage.nosig 统一盖掉，这里别写死透明度，否则恢复信号后要等下一次才回来
+          if (r.signal) fg.style.removeProperty("opacity");
+        }
+
+      }
+    } catch (err) { /* ignore */ }
+  }
+  setTimeout(pollPreview, 300);
+}
+
+async function pollLogs() {
+  try {
+    const rows = await api("get_logs", [200]);
+    S.logs = rows;
+    renderFeed();
+    if (S.drawer === "logs") renderLogDrawer();
+  } catch (err) { /* ignore */ }
+  setTimeout(pollLogs, 1500);
+}
+
+async function pollObserve() {
+  if (!S.observing) return;
+  try {
+    const r = await api("observe", [S.currentId]);
+    S.obsData = r;
+    renderObserve(r);
+  } catch (err) {
+    S.obsData = { label: "观察失败", why: String(err.message || ""), next: "检查后端是否在运行" };
+    renderObserve(S.obsData);
+  }
+  setTimeout(pollObserve, 900);
+}
+
+async function pollProbe() {
+  if (S.drawer === "vision") {
+    try {
+      const r = await api("probe", [""]);
+      renderScores(r.scores || {});
+      if (r.jpeg && $("#vPrev") && !S.rect) $("#vPrev").src = r.jpeg;
+    } catch (err) { /* ignore */ }
+  }
+  setTimeout(pollProbe, 1200);
+}
+
+/* ---------------- 顶栏 / 状态框 ---------------- */
+function chipEl(el, state, hint) {
+  if (!el) return;
+  el.classList.remove("ok", "on", "warn", "neutral");
+  el.classList.add(state || "neutral");
+  if (hint) el.title = hint;
+}
+
+function readiness(s) {
+  const cap = s.capture || {}, pad = s.pad || {};
+  return {
+    cap: !!(cap.running && cap.signal),
+    pad: !!pad.connected,
+    plan: !!activeProfile(),
+  };
+}
+
+function renderChrome(s) {
+  const cap = s.capture || {}, pad = s.pad || {}, host = s.host || {}, board = s.board || {};
+  const e = s.engine || {};
+  const ver = document.getElementById("appVer");
+  if (ver && s.version) ver.textContent = "v" + String(s.version);
+  const ready = readiness(s);
+  const blocked = !ready.cap || !ready.pad || !ready.plan;
+
+  // 灯的三态：灰=没连上 / 蓝=连上待命 / 绿=真的在产出
+  const capStale = Number(cap.stale || 0);
+  chipEl($("#chipCap"), !cap.running ? "" : ((cap.nosignal || capStale > 3) ? "warn" : (cap.signal ? "ok" : "on")),
+    !cap.running ? (cap.error || "采集卡没启动")
+      : (cap.nosignal ? "OBS 无信号（OBS 里的采集源没画面）"
+        : (capStale > 3 ? `画面停了 ${capStale.toFixed(0)} 秒（采集卡卡住，工具菜单可重连）`
+          : (cap.signal ? `有画面 · ${(cap.size || []).join("×")} · ${cap.frames || 0} 帧` : "设备开着，收不到画面（黑帧）"))));
+  chipEl($("#chipPad"), !pad.connected ? "" : (e.running ? "ok" : "on"),
+    pad.connected ? (pad.link === "bluetooth" ? "蓝牙（板子插 NS）" : String(pad.link || "已连接"))
+      : (pad.error || "手柄服务没连"));
+  chipEl($("#chipHost"), host.running ? "ok" : (board.online ? "on" : ""),
+    host.running ? `开房进程运行中 · #${host.species || "—"}`
+      : (board.online ? `${board.device} 已找到，还没开房` : (board.error || "没检测到开房板")));
+
+  const st = $("#chipState");
+  if (S.observing) {
+    st.className = "schip state ok"; st.querySelector("b").textContent = "观察中";
+    st.title = "只读画面，不按键";
+  } else if (e.running) {
+    st.className = "schip state ok"; st.querySelector("b").textContent = e.paused ? "已暂停" : "运行中";
+    st.title = e.state || "";
+  } else if (blocked) {
+    st.className = "schip state warn"; st.querySelector("b").textContent = "无法开始";
+    st.title = [!ready.cap && "采集卡没画面", !ready.pad && "手柄没连", !ready.plan && "没选方案"].filter(Boolean).join("；");
+  } else {
+    st.className = "schip state ok"; st.querySelector("b").textContent = "可以开始";
+    st.title = "准备就绪";
+  }
+
+  // 设置页顶部四路状态带
+  const sb = (id, ok, text) => {
+    const v = $("#" + id);
+    if (!v) return;
+    v.textContent = text;
+    const box = v.closest(".sb");
+    if (box) { box.classList.toggle("ok", !!ok); box.classList.toggle("warn", !ok); }
+  };
+  sb("bCap", !!cap.signal, `${cap.fps || 0} fps · ${cap.signal ? "有画面" : (cap.nosignal ? "无信号" : "黑帧")}`);
+  sb("bPad", !!pad.connected, pad.connected ? (pad.link === "bluetooth" ? "蓝牙已连接" : "已连接") : "未连接");
+  sb("bHost", !!board.online, board.online ? `${board.device} 已找到` : "未检测到");
+  sb("bKeys", !!board.keys_ok, board.keys_ok ? "已找到" : "缺失");
+
+  const mon = activeProfile();
+  $("#monAv").textContent = mon ? mon.name[0] : "?";
+  paintHue($("#monAv"), mon ? mon.name : "");
+  $("#monName").textContent = mon ? mon.name : "未选方案";
+  const seedTxt = mon && String(mon.seed || "").trim();
+  $("#monMeta").textContent = mon
+    ? `#${mon.species} · ${seedTxt ? "seed " + String(mon.seed).slice(0, 10) + (String(mon.seed).length > 10 ? "…" : "") : "seed 随机"}`
+    : "去宝可梦页选一只";
+
+  document.body.dataset.state = (e.running && !e.paused) ? "run" : "idle";
+  const stage = document.querySelector(".stage");
+  if (stage) stage.classList.toggle("nosig", !((s.capture || {}).signal));
+  renderBanner(s, blocked);
+}
+
+function renderBanner(s, blocked) {
+  const e = s.engine || {};
+  const bar = $("#banner");
+  let key = "", text = "";
+  if (e.error) { key = "engine:" + e.error; text = e.error; }
+  else if (!blocked && !e.running && !(s.capture || {}).signal) { key = ""; }
+  if (!key || key === S.bannerKey) { bar.hidden = true; return; }
+  S.bannerKey = key;
+  bar.hidden = false;
+  $("#bannerText").textContent = text;
+  $("#bannerFix").hidden = true;
+}
+$("#bannerClose").addEventListener("click", () => { $("#banner").hidden = true; });
+
+/* 点四个状态框：明细弹层 */
+const POP = { kind: "", anchor: null };
+function openPop(kind, anchor) {
+  POP.kind = kind; POP.anchor = anchor;
+  const pop = $("#pop");
+  pop.classList.add("show");
+  renderPop();
+  const r = anchor.getBoundingClientRect();
+  const w = pop.offsetWidth || 306;
+  const h = pop.offsetHeight || 240;
+  // 左边贴着胶囊，右边放不下就回收；下面放不下就翻到上面
+  pop.style.left = Math.max(10, Math.min(r.left, innerWidth - w - 12)) + "px";
+  const below = r.bottom + 8;
+  pop.style.top = (below + h > innerHeight - 12 ? Math.max(10, r.top - h - 8) : below) + "px";
+}
+function closePop() { POP.kind = ""; $("#pop").classList.remove("show"); }
+
+function renderPop() {
+  renderPopBody();
+  if (POP.kind && POP.kind !== "tools" && $("#pop").classList.contains("show")) {
+    const t = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+    $("#pop").insertAdjacentHTML("beforeend",
+      `<div class="popfoot"><span>更新于 ${t}</span><span style="display:flex;gap:6px">
+        ${POP.kind === "pad" ? '<button class="btn tiny ghost" data-pop-bt="1">重启蓝牙</button>' : ""}
+        ${POP.kind === "pad" ? '<button class="btn tiny ghost" data-pop-wizard="1">连接向导</button>' : ""}
+        ${POP.kind === "pad" ? '<button class="btn tiny ghost" data-pop-diag="1">自检</button>' : ""}
+        <button class="btn tiny ghost" data-pop-refresh="1">刷新</button></span></div>`);
+  }
+}
+
+async function refreshStatus() {
+  const s0 = S.state || {};
+  try {
+    // 「刷新」不只是重新读一遍：按面板做对应的动作
+    //   已连接 → 重新问一次状态；没连接 → 尝试连上
+    if (POP.kind === "cap") {
+      const cap = s0.capture || {};
+      if (!cap.running) await api("capture_start");
+      else if (!cap.signal || cap.nosignal) await api("capture_restart");
+    } else if (POP.kind === "pad") {
+      const pad = s0.pad || {};
+      if (pad.connected) await api("pad_status");
+      else showPopHint("正在连板子…");
+      if (!pad.connected) {
+        try { await apiOk("pad_connect"); } catch (e) { toast("连接失败：" + e.message, true); }
+      }
+    } else if (POP.kind === "host") {
+      const host = s0.host || {};
+      if (!host.running) await api("host_check");
+    }
+    let s = await api("state");
+    if (POP.kind === "pad") {
+      try {
+        const r = await api("pad_status");
+        s = { ...s, pad: { ...(s.pad || {}), ...r } };
+      } catch (err) { /* 服务没开就按 state 的结果显示 */ }
+    }
+    S.state = s;
+    renderChrome(s);
+    renderPop();
+    const padOk = !!(s.pad && s.pad.connected);
+    if (POP.kind === "pad") {
+      toast(padOk ? "已刷新：手柄已连接" : "已刷新：手柄仍未连接（看下方提示）", !padOk);
+    } else {
+      toast("已刷新");
+    }
+  } catch (err) { toast("刷新失败：" + err.message, true); }
+}
+
+function showPopHint(text) {
+  const foot = document.querySelector("#pop .popfoot span");
+  if (foot) foot.textContent = String(text || "").slice(0, 70);
+}
+
+/* 一键重启蓝牙：先看有没有别的蓝牙设备，提示会断开，再提权关/开适配器 */
+async function restartBluetooth(btn) {
+  if (btn && btn.dataset.busy === "1") return;
+  const old = btn ? btn.textContent : "";
+  if (btn) { btn.dataset.busy = "1"; btn.disabled = true; btn.textContent = "检查中…"; }
+  try {
+    let info = { devices: [] };
+    try { info = await apiOk("bluetooth_info"); } catch (e) { /* 拿不到设备列表也继续 */ }
+    const others = (info.devices || []).map((d) => d.name).filter((n) => !/xbox|手柄|pad|controller/i.test(n));
+    if (others.length) {
+      const ok = confirm("重启蓝牙会断开这些设备：\n· " + others.join("\n· ") + "\n\n继续吗？");
+      if (!ok) return;
+    }
+    if (btn) btn.textContent = "重启中（关 3 秒）…";
+    const r = await apiOk("bluetooth_restart");
+    if (r && r.ok === false) throw new Error(r.error || "重启失败");
+    if (btn) btn.textContent = "等待手柄重连…";
+    for (let i = 0; i < 15; i++) {
+      await new Promise((res) => setTimeout(res, 1000));
+      try {
+        const st = await api("state");
+        S.state = st;
+        if ((st.pad || {}).connected) { toast("蓝牙已重启，手柄已连上"); return; }
+      } catch (e) { /* 忽略 */ }
+    }
+    toast("蓝牙已重启，但手柄还没连上：点「连接向导」再试一次", true);
+  } catch (e) {
+    toast("重启蓝牙失败：" + e.message, true);
+  } finally {
+    if (btn) { delete btn.dataset.busy; btn.disabled = false; btn.textContent = old; }
+  }
+}
+
+/* ---------------- 手柄连接向导 ---------------- */
+const WIZ_STEPS = ["检查手柄服务", "等待板子连接", "软重启板子后再等", "给出处理建议"];
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function showWizard() {
+  const box = document.getElementById("wiz");
+  const list = document.getElementById("wizList");
+  if (!box || !list) return;
+  list.innerHTML = WIZ_STEPS.map((t, i) =>
+    `<div class="wstep" id="wz${i}"><span class="wi">${i + 1}</span>` +
+    `<div class="wt"><b>${esc(t)}</b><small></small></div></div>`).join("");
+  const foot = document.getElementById("wizFoot");
+  if (foot) foot.innerHTML = "";
+  const x = document.getElementById("wizClose");
+  if (x) x.onclick = () => { box.hidden = true; };
+  box.hidden = false;
+}
+
+function wizStep(i, cls, text) {
+  const el = document.getElementById("wz" + i);
+  if (!el) return;
+  el.className = "wstep" + (cls ? " " + cls : "");
+  const ic = el.querySelector(".wi");
+  if (ic) ic.textContent = cls === "ok" ? "✓" : cls === "bad" ? "✗" : String(i + 1);
+  const sm = el.querySelector("small");
+  if (sm && text !== undefined) sm.textContent = text;
+}
+
+function wizFinish(ok, text) {
+  const foot = document.getElementById("wizFoot");
+  if (!foot) return;
+  foot.innerHTML = `<div class="note">${esc(text || "已就绪，可以开始刷了。")}</div>` +
+    `<div class="acts">
+       <button id="wizAgain" class="ghost" type="button">再试一次</button>
+       <button id="wizLogs" class="ghost" type="button">打开日志目录</button>
+       <button id="wizDone" class="solid" type="button">关闭</button>
+     </div>`;
+  const again = document.getElementById("wizAgain");
+  if (again) again.onclick = () => runPadWizard();
+  const logs = document.getElementById("wizLogs");
+  if (logs) logs.onclick = () => api("folder", ["logs"]).catch((e) => toast(e.message, true));
+  const done = document.getElementById("wizDone");
+  if (done) done.onclick = () => { const w = document.getElementById("wiz"); if (w) w.hidden = true; };
+}
+
+async function padNow() {
+  try { const s = await api("state"); S.state = s; return (s.pad || {}); }
+  catch (e) { return {}; }
+}
+
+async function waitPad(sec) {
+  const end = Date.now() + sec * 1000;
+  let p = await padNow();
+  while (Date.now() < end && !p.connected) { await sleepMs(1200); p = await padNow(); }
+  return p;
+}
+
+async function runPadWizard() {
+  showWizard();
+  // ① 服务
+  wizStep(0, "run", "正在检查 47800 端口…");
+  let svcOk = false, note = "";
+  try { await api("pad_status"); svcOk = true; note = "服务在线"; }
+  catch (e) { note = "服务没响应：" + e.message; }
+  if (!svcOk) {
+    wizStep(0, "run", "服务没响应 → 正在启动…");
+    try {
+      await apiOk("pad_service_start");
+      await sleepMs(2500);
+      await api("pad_status");
+      svcOk = true;
+      note = "已启动并在线";
+    } catch (e) { note = "启动失败：" + e.message; }
+  }
+  wizStep(0, svcOk ? "ok" : "bad", note);
+  if (!svcOk) {
+    wizFinish(false, "手柄服务起不来：看「打开日志目录」里的 padservice.log，把最后 20 行发我。");
+    return;
+  }
+  // ② 等板子
+  wizStep(1, "run", "等待板子上线（最多 8 秒）…");
+  let p = await waitPad(8);
+  if (p.connected) { wizStep(1, "ok", `已连接（链路 ${p.link || "?"}）`); wizFinish(true); return; }
+  wizStep(1, "bad", "板子还没连上");
+  // ③ 软重启板子
+  wizStep(2, "run", "软重启板子（断开蓝牙 4 秒）…");
+  try { await api("board_soft_reset"); } catch (e) { /* 忽略 */ }
+  await sleepMs(3000);
+  p = await waitPad(10);
+  if (p.connected) { wizStep(2, "ok", "重启后已连上"); wizFinish(true); return; }
+  wizStep(2, "bad", "重启后仍未连上");
+  // ④ 建议
+  wizStep(3, "bad", "需要人工处理（见下方建议）");
+  wizFinish(false, "按顺序试：① 拔插板子并等 5 秒 ② 确认板子 5V 供电、USB 插 NS 底座 ③ 电脑蓝牙里删掉板子重新配对 ④ 仍不行：刷带 USB 补丁的固件。");
+}
+
+function renderPopBody() {
+  if (POP.kind === "tools") {
+    $("#pop").innerHTML = `<h4>工具</h4>
+      <div class="toolrow"><button class="btn ghost sm" data-tool="cap">重连采集卡</button><span>DSHOW 黑帧会自动改走 MSMF，约 20 秒</span></div>
+      <div class="toolrow"><button class="btn ghost sm" data-tool="pad">重启手柄服务</button><span>断开重连板子，几秒</span></div>
+      <div class="toolrow"><button class="btn ghost sm" data-tool="logs">打开日志目录</button><span>capworker.log 里能看到用了哪个后端/格式</span></div>
+      <div class="toolrow"><button class="btn ghost sm" data-tool="reload">刷新界面</button><span>改了前端文件时用，不影响正在跑的任务</span></div>
+      <div class="toolrow"><button class="btn ghost sm" data-tool="board">重启板子（软）</button><span>断开蓝牙 4 秒让固件重启 USB，再自动重连</span></div>
+      <div class="toolrow"><button class="btn ghost sm" data-tool="quit">退出程序</button><span>停掉采集/手柄/开房，并关闭后台</span></div>`;
+    return;
+  }
+  const s = S.state || {};
+  const cap = s.capture || {}, pad = s.pad || {}, host = s.host || {}, board = s.board || {}, e = s.engine || {};
+  let title = "", rows = [];
+  if (POP.kind === "cap") {
+    title = "采集卡";
+    rows = [
+      ["设备", cap.source === "window"
+        ? `窗口「${cap.window || "OBS"}」· ${(cap.size || []).join("×")}`
+        : `${cap.index ?? 0} · ${cap.backend || "自动"} · ${(cap.size || []).join("×")}`],
+      ["帧率", `${cap.fps || 0} fps · 已收 ${cap.frames || 0} 帧`],
+      ["画面更新", Number(cap.stale || 0) > 3 ? `${Number(cap.stale).toFixed(0)} 秒没有新帧（卡住了）` : "正常", Number(cap.stale || 0) > 3 ? "bad" : "ok"],
+      ["画面", cap.nosignal ? "OBS 无信号（占位图）" : (cap.signal ? "有画面" : (cap.running ? `黑帧 · 亮度 ${cap.luma ?? 0}` : "未启动")),
+        cap.nosignal ? "bad" : (cap.signal ? "ok" : (cap.running ? "warn" : "bad"))],
+      ["错误", cap.error || "无"],
+    ];
+  } else if (POP.kind === "pad") {
+    title = "控制（手柄）";
+    rows = [
+      ["服务", `${pad.host || "127.0.0.1"}:${pad.port || 47800}`],
+      ["链路", pad.link === "bluetooth" ? "蓝牙（板子插 NS）" : String(pad.link || "—")],
+      ["状态", pad.connected ? "已连接" : "未连接", pad.connected ? "ok" : "bad"],
+      ["固件", pad.version ? String(pad.version) : "—"],
+      ["错误", pad.error || "无"],
+    ];
+  } else if (POP.kind === "host") {
+    title = "开房";
+    rows = [
+      ["开房方式", (S.settings && S.settings.host && S.settings.host.use_lan) ? "局域网 LAN" : "板子（ESP32）"],
+      ["开房板", board.online ? `${board.device}${board.native_s3 ? " · S3 原生" : ""}` : (board.error || "未检测到"), board.online ? "ok" : "bad"],
+      ["串口设置", board.radio || "自动（esp32:auto）"],
+      ["Switch 密钥", board.keys_ok ? "已找到" : "缺失", board.keys_ok ? "ok" : "bad"],
+      ["进程", host.running ? `运行中 · pid ${host.pid || "—"}` : "未运行"],
+      ["神兽编号", host.species || "—"],
+    ];
+  } else {
+    title = "当前状态";
+    const ready = readiness(s);
+    rows = [
+      ["采集卡", ready.cap ? "就绪" : ((s.capture || {}).running ? "黑帧（设备开着，没信号）" : "没启动"),
+        ready.cap ? "ok" : ((s.capture || {}).running ? "warn" : "bad")],
+      ["手柄", ready.pad ? "就绪" : "没连上", ready.pad ? "ok" : "bad"],
+      ["方案", activeProfile() ? activeProfile().name : "没选", activeProfile() ? "ok" : "bad"],
+      ["引擎", e.running ? (e.paused ? "已暂停" : "运行中") : "空闲"],
+    ];
+  }
+  $("#pop").innerHTML = `<h4>${esc(title)}</h4>` + rows.map(([k, v, cls]) =>
+    `<div class="prow"><span>${esc(k)}</span><b class="${cls || ""}">${esc(v)}</b></div>`).join("");
+}
+
+$("#btnTools").addEventListener("click", (ev) => {
+  ev.stopPropagation();
+  if (POP.kind === "tools" && $("#pop").classList.contains("show")) { closePop(); return; }
+  openPop("tools", ev.currentTarget);
+});
+
+$("#pop").addEventListener("click", async (ev) => {
+  const bt = ev.target.closest("[data-pop-bt]");
+  if (bt) { restartBluetooth(bt); return; }
+  const wz = ev.target.closest("[data-pop-wizard]");
+  if (wz) { closePop(); runPadWizard(); return; }
+  const dg = ev.target.closest("[data-pop-diag]");
+  if (dg) {
+    if (dg.dataset.busy === "1") return;
+    dg.dataset.busy = "1";
+    const oldTxt = dg.textContent;
+    dg.textContent = "自检中…";
+    dg.disabled = true;
+    showPopHint("自检中（最多 15 秒）…");
+    try {
+      const r = await apiOk("pad_diagnose");
+      const hint = (r.hints && r.hints[0]) || (r.connected ? "手柄链路正常" : "自检完成：手柄未连接");
+      showPopHint(hint);
+      toast(hint, !r.connected);
+    } catch (err) {
+      showPopHint("自检失败：" + err.message);
+      toast("自检失败：" + err.message, true);
+    }
+    dg.disabled = false;
+    dg.textContent = oldTxt;
+    delete dg.dataset.busy;
+    return;
+  }
+  const rf = ev.target.closest("[data-pop-refresh]");
+  if (rf) {
+    if (rf.dataset.busy === "1") return;
+    rf.dataset.busy = "1";
+    const oldTxt = rf.textContent;
+    rf.textContent = "刷新中…";
+    rf.disabled = true;
+    try { await refreshStatus(); }
+    catch (err) { toast("刷新失败：" + err.message, true); }
+    finally { rf.disabled = false; rf.textContent = oldTxt; delete rf.dataset.busy; }
+    return;
+  }
+  const b = ev.target.closest("[data-tool]");
+  if (!b) return;
+  const tool = b.dataset.tool;
+  closePop();
+  try {
+    if (tool === "cap") { await api("capture_restart"); toast("正在重连采集卡，可能要约 20 秒"); }
+    else if (tool === "pad") { await api("pad_service_stop"); await api("pad_service_start"); toast("手柄服务重启中，几秒后看「控制」灯"); }
+    else if (tool === "logs") { await api("folder", ["logs"]); }
+    else if (tool === "reload") { location.reload(); }
+    else if (tool === "board") {
+      toast("正在软复位板子（约 5 秒）…");
+      const r = await api("board_soft_reset");
+      toast(r.ok ? "板子已重置并重连" : (r.error || "重置失败"), !r.ok);
+    }
+    else if (tool === "quit") {
+      const e = (S.state || {}).engine || {};
+      if (!confirm(e.running ? "任务还在运行，确定退出并停止所有后台？" : "确定退出程序？")) return;
+      await api("quit");
+      setTimeout(() => { try { window.close(); } catch (err) {} }, 500);
+    }
+  } catch (err) { toast(err.message, true); }
+});
+
+["cap", "pad", "host", "state"].forEach((kind) => {
+  const el = $("#chip" + kind[0].toUpperCase() + kind.slice(1));
+  if (!el) return;
+  el.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    if (POP.kind === kind && $("#pop").classList.contains("show")) { closePop(); return; }
+    openPop(kind, el);
+  });
+});
+document.addEventListener("click", (ev) => {
+  if (!ev.target.closest("#pop") && !ev.target.closest(".chip")) closePop();
+});
+
+/* ---------------- 运行页 ---------------- */
+function renderRun(s) {
+  const e = s.engine || {};
+  const st = s.stats || {};
+  const mon = activeProfile();
+  const ready = readiness(s);
+
+  if (S.observing) {
+    const o = S.obsData || {};
+    $("#hudState").textContent = o.label || "观察中";
+    $("#hudJudge").textContent = o.why ? "判据：" + o.why : "只读画面，不发按键";
+    $("#nowText").textContent = o.label || "观察中";
+    $("#nowWhy").textContent = o.why ? "判据：" + o.why : "只读画面，不发按键";
+    $("#nextText").textContent = o.next || "等你操作";
+    $("#nextWhy").textContent = o.cached ? "画面没变 · 复用上次判断" : (o.ms ? `判页耗时 ${o.ms}ms` : "");
+  } else {
+    $("#hudState").textContent = e.state || "空闲";
+    const top = Object.entries(e.scores || {})[0];
+    $("#hudJudge").textContent = top ? `判据：${top[0]} ${Math.round(top[1])} 分` : (e.last_action ? `上一步：${e.last_action}` : "—");
+    // 没在跑的时候，"下一步"要说出卡在哪，而不是只说"去选神兽"
+    const blockedBy = !mon ? "先去「宝可梦」页选一只"
+      : (!ready.cap ? "采集卡没画面：到「设置」里启动采集"
+        : (!ready.pad ? "手柄没连上：到「设置」里启动手柄服务"
+          : "准备好了，点「开始刷」"));
+    const nowTxt = $("#nowText"), nowWhy = $("#nowWhy");
+    // 大标题给「正在做什么」，阶段放到副行，避免同一句话在标题和说明里重复两遍
+    if (nowTxt) nowTxt.textContent = e.running ? (e.detail || e.phase || "运行中") : (e.error ? "已停下" : "空闲");
+    if (nowWhy) {
+      nowWhy.textContent = e.running
+        ? (e.phase ? `阶段：${e.phase}` : "") + (e.last_action ? `${e.phase ? " · " : ""}刚做：${e.last_action}` : "")
+        : (e.error ? "原因：" + e.error : "还没开始");
+    }
+    const extra = $("#nowExtra");
+    if (extra) {
+      const bits = [];
+      if (e.running && e.stage_elapsed) bits.push(`阶段已用 ${fmtDur(e.stage_elapsed)}`);
+      if (e.running) bits.push(`第 ${(e.trips || 0) + 1} 趟`);
+      const stt = (S.state && S.state.stats) || S.stats || {};
+      if (stt.avg) bits.push(`平均 ${stt.avg} 趟/闪`);
+      if (stt.boss_shinies) bits.push(`关底闪 ${stt.boss_shinies} 次`);
+      extra.textContent = bits.join(" · ") || "—";
+    }
+    $("#nextText").textContent = e.next_hint || (e.running ? "推进中" : blockedBy);
+    $("#nextWhy").textContent = e.running
+      ? (e.last_action ? `上一步：${e.last_action}` : "")
+      : (!mon ? "选好之后，这里会实时告诉你该按什么" : (ready.cap && ready.pad ? "空格键也可以开始" : ""));
+  }
+  // 画面无效时盖一层"无信号"，别让人盯着 OBS 的占位图
+  const ns = $("#stageNoSignal");
+  if (ns) {
+    const c = s.capture || {};
+    const boot = booting();
+    ns.dataset.show = (boot || c.nosignal || (c.running && !c.signal)) ? "1" : "0";
+    const b = ns.querySelector("b"), sp = ns.querySelector("span");
+    if (b) b.textContent = boot ? "正在连接…" : "无信号";
+    if (sp) sp.textContent = boot ? "正在连接采集卡 / 手柄，请稍候" : "检查 HDMI 线，或确认 NS 已经亮屏";
+  }
+  // 实时对话（来自底部对话框采集）
+  const dlg = s.dialog || {};
+  const cap = document.getElementById("dlgCap");
+  if (cap) {
+    const txt = String(dlg.text || "").replace(/\n/g, "  /  ").trim();
+    cap.hidden = !txt;
+    if (txt) {
+      document.getElementById("dlgText").textContent = txt.slice(0, 70);
+      document.getElementById("dlgMeta").textContent =
+        `${dlg.t || ""} · ${dlg.style === "dark" ? "黑底" : "白底"}${dlg.dt ? " · +" + dlg.dt + "s" : ""}`;
+    }
+  }
+  const lastSee = [...(S.logs || [])].reverse().find((r) => /see/i.test(r.level));
+  if (e.running && lastSee) {
+    $("#hudJudge").textContent = "识别：" + String(lastSee.message).slice(0, 36);
+  }
+  $("#hudTime").textContent = fmtDur(e.elapsed || 0);
+  renderMini(s, e);
+  renderMiniPage(s, e);
+  $("#liveText").textContent = S.observing ? "观察中"
+    : (booting() ? "连接中…"
+      : (e.running ? (e.paused ? "已暂停" : "运行中")
+        : ((s.capture || {}).signal ? "待机" : ((s.capture || {}).running ? "黑帧" : "无画面"))));
+
+  renderSteps(document.getElementById("prog"), e.stage_step);
+
+  $("#tripLabel").textContent = e.running
+    ? `第 ${(e.trips || 0) + 1} 趟`
+    : (st.runs ? `已刷 ${st.runs} 趟` : "还没开始");
+
+  $("#statFor").textContent = mon ? mon.name : "—";
+  $("#statRuns").textContent = st.runs ?? 0;
+  $("#statShiny").textContent = st.shinies ?? 0;
+  $("#statAvg").textContent = st.avg ? String(st.avg) : "—";
+  $("#statSub").textContent = `本次已经跑了 ${st.session ?? 0} 趟 · 之前 ${st.before ?? 0} 趟`
+    + (st.boss_shinies ? ` · 关底 BOSS 已闪 ${st.boss_shinies} 次` : "");
+  const extra = document.getElementById("statExtra");
+  if (extra) {
+    const en = (S.state && S.state.engine) || {};
+    extra.textContent = `成功 ${en.wins ?? 0} · 失败 ${en.fails ?? 0} · 重开 ${en.recoveries ?? 0}`;
+  }
+
+  const btn = $("#btnPrimary"), second = $("#btnSecondary");
+  btn.disabled = false;
+  btn.title = "";
+  if (S.observing) {
+    btn.textContent = "观察中";
+    btn.disabled = true;
+    btn.title = "观察模式下不发按键，点「停止观察」退出";
+    second.textContent = "停止观察";
+    second.hidden = false;
+  } else if (e.running) {
+    btn.textContent = e.paused ? "继续" : "暂停";
+    btn.title = e.paused ? "继续跑状态机" : "暂停（画面和采集还在，按了不推进）";
+    second.textContent = "停止";
+    second.hidden = false;
+  } else {
+    btn.textContent = "开始刷";
+    const missing = [
+      !ready.cap && "采集卡没画面",
+      !ready.pad && "手柄没连",
+      !ready.plan && "还没选方案",
+    ].filter(Boolean);
+    btn.disabled = missing.length > 0;
+    btn.title = missing.length ? "还需要：" + missing.join("、") : "开始（空格键也可以）";
+    second.textContent = "观察";
+    second.hidden = false;
+  }
+  $("#btnNextStep").disabled = !(e.running && e.single_step);
+
+  // V2 运行页：这一趟摘要 + 当前宝可梦卡
+  const ts = document.getElementById("tripSummary");
+  if (ts) {
+    if (e.running) {
+      ts.textContent = `${e.phase || "推进中"}`
+        + (e.stage_step != null ? ` · 第 ${Number(e.stage_step) + 1}/5 段` : "");
+    } else if (st.runs) {
+      ts.textContent = `已跑 ${st.runs} 趟 · 中途停下可点「继续刷」接上`;
+    } else {
+      ts.textContent = mon ? `${mon.name} 已就绪，点「开始刷」` : "选好宝可梦后开始";
+    }
+  }
+  const cma = document.getElementById("curMonAv");
+  const cmn = document.getElementById("curMonName");
+  const cmm = document.getElementById("curMonMeta");
+  if (cma) {
+    const t = TYPES[(mon || {}).species] || [];
+    cma.style.cssText = tileStyle(t);
+    cma.innerHTML = mon ? spriteImg(mon.species, mon.name[0]) : "?";
+  }
+  if (cmn) cmn.textContent = mon ? mon.name : "未选宝可梦";
+  if (cmm) cmm.textContent = mon
+    ? `#${mon.species}${String(mon.seed || "").trim() ? " · 已配 seed" : " · 未配 seed"}`
+    : "点这里去挑一只";
+
+  const runCard = document.querySelector(".progcard");
+  if (runCard) runCard.classList.toggle("live", !!e.running && !e.paused);
+}
+
+function renderFeed() {
+  const rows = S.logs.slice(-24);
+  const ul = $("#feed");
+  // 用户正在往上翻看时不要强行拉到底；只有本来就在底部才跟随最新
+  const nearBottom = ul.scrollTop + ul.clientHeight >= ul.scrollHeight - 24;
+  $("#feedCount").textContent = `最近 ${S.logs.length} 条`;
+  ul.innerHTML = rows.map((r) => {
+    const lv = /error/i.test(r.level) ? "bad" : (/warn/i.test(r.level) ? "warn" : (/ok/i.test(r.level) ? "ok" : ""));
+    const cls = lv === "bad" ? "error" : lv;
+    const msg = friendlyLog(r.message);
+    if (!msg) return "";
+    return `<li><i class="${lv === "ok" ? "ok" : ""}"></i><span class="${cls}">${esc(msg)}</span><em>${esc(r.time)}</em></li>`;
+  }).join("");
+  if (nearBottom) ul.scrollTop = ul.scrollHeight;
+}
+
+/* 主按钮：开始 / 暂停 / 继续 */
+/* 继续刷：用户选大概进度，程序自动识别当前画面后接上 */
+const btnResume = document.getElementById("btnResume");
+if (btnResume) {
+  btnResume.addEventListener("click", async () => {
+    const e = (S.state && S.state.engine) || {};
+    if (e.running) { toast("任务在跑，先停止再继续", true); return; }
+    if (!activeProfile()) { toast("先去「宝可梦」页选一只", true); go("plan"); return; }
+    const w = (($("#resumeWave") || {}).value) || "";
+    if (!w) { toast("先在左边选一下大概进度（第几波）", true); return; }
+    if (btnResume.dataset.busy === "1") return;
+    const old = btnResume.textContent;
+    btnResume.dataset.busy = "1"; btnResume.disabled = true; btnResume.textContent = "接上中…";
+    try {
+      await apiOk("engine_start", [S.currentId, false, S.singleStep, w]);
+      toast(`已从「${w === "final" ? "最终战" : "第 " + w + " 波"}」继续：先识别当前画面…`);
+    } catch (err) { toast("继续失败：" + err.message, true); }
+    finally { delete btnResume.dataset.busy; btnResume.disabled = false; btnResume.textContent = old; }
+    refreshState().catch(() => {});
+  });
+}
+
+$("#btnPrimary").addEventListener("click", async () => {
+  const e = (S.state && S.state.engine) || {};
+  if (S.observing) return;
+  const btn = $("#btnPrimary");
+  if (btn.dataset.busy === "1") return;
+  const old = btn.textContent;
+  btn.dataset.busy = "1";
+  btn.disabled = true;
+  btn.textContent = e.running ? (e.paused ? "继续中…" : "暂停中…") : "启动中…";
+  try {
+    if (e.running) {
+      const r = await apiOk(e.paused ? "engine_resume" : "engine_pause");
+      toast(r.paused ? "已暂停（画面还在，按继续恢复）" : "已继续");
+    } else {
+      if (!activeProfile()) { toast("先去「宝可梦」页选一只", true); go("plan"); return; }
+      await apiOk("engine_start", [S.currentId, false, S.singleStep, ""]);
+      toast("已开始，正在进洞…");
+    }
+  } catch (err) { toast("操作失败：" + err.message, true); }
+  finally { delete btn.dataset.busy; btn.disabled = false; btn.textContent = old; }
+  refreshState();
+});
+
+$("#btnSecondary").addEventListener("click", async () => {
+  if (S.observing) { setObserve(false); return; }
+  const e = (S.state && S.state.engine) || {};
+  if (e.running) {
+    const btn = $("#btnSecondary");
+    if (btn.dataset.busy === "1") return;
+    const old = btn.textContent;
+    btn.dataset.busy = "1";
+    btn.disabled = true;
+    btn.textContent = "停止中…";
+    try { await apiOk("engine_stop"); toast("已停止"); }
+    catch (err) { toast("停止失败：" + err.message, true); }
+    finally { delete btn.dataset.busy; btn.disabled = false; btn.textContent = old; }
+    refreshState();
+    return;
+  }
+  setObserve(true);
+});
+
+function setObserve(on) {
+  if (on) {
+    const e = (S.state && S.state.engine) || {};
+    if (e.running) { toast("状态机在跑，先停止再观察", true); return; }
+    S.observing = true;
+    S.obsData = { label: "观察中", why: "", next: "等待判页…" };
+    renderRun(S.state || {});
+    toast("观察模式：不发任何按键，你手动玩");
+    pollObserve();
+  } else {
+    S.observing = false;
+    S.obsData = null;
+    renderRun(S.state || {});
+  }
+}
+
+function renderObserve(o) {
+  $("#hudState").textContent = o.label || "观察中";
+  $("#hudJudge").textContent = o.why ? "判据：" + o.why : "只读画面，不发按键";
+  $("#nextText").textContent = o.next || "—";
+  $("#nextWhy").textContent = o.cached ? "画面没变 · 复用上次判断" : (o.ms ? `判页耗时 ${o.ms}ms` : "");
+}
+
+/* ---------------- 宝可梦页 ---------------- */
+let _profilesSig = "";
+async function loadProfiles(force) {
+  try {
+    const r = await api("profiles");
+    const sig = (r.profiles || []).map((p) => `${p.id}:${p.updated}`).join("|");
+    S.species = r.species || S.species;
+    if (!force && sig === _profilesSig) return;
+    _profilesSig = sig;
+    S.profiles = r.profiles || [];
+    if (!activeProfile() && S.profiles.length) {
+      S.currentId = S.profiles[0].id;
+      localStorage.setItem("gd_active", S.currentId);
+    }
+    renderMons();
+    renderPlan();
+  } catch (err) { /* ignore */ }
+}
+
+function loadProfilesIfNeeded() {
+  if (!S.profiles.length) loadProfiles(true);
+}
+
+/* 宝可梦页：图鉴墙（图标 + 名字铺满，点卡片进配置抽屉） */
+S.monFilter = S.monFilter || "all";
+
+function renderMons() {
+  const grid = $("#mgrid");
+  if (!grid) return;
+  const q = ($("#monSearch").value || "").trim().toLowerCase();
+  const f = S.monFilter || "all";
+  S.profiles.forEach((p) => { if (!p.stats) p.stats = {}; });
+  let rows = S.profiles.filter((p) => !q || String(p.name).includes(q) || String(p.species).includes(q)
+    || String(p.en || "").toLowerCase().includes(q));
+  if (f === "seeded") rows = rows.filter((p) => !!String(p.seed || "").trim());
+  if (f === "shiny") rows = rows.filter((p) => (Number((p.stats || {}).shinies) || 0) > 0);
+  if (f === "empty") rows = rows.filter((p) => !String(p.seed || "").trim());
+
+  // 同一只宝可梦的多条 profile = 多套预设；卡片右上角显示套数
+  const bySpecies = new Map();
+  S.profiles.forEach((p) => {
+    const k = String(p.species);
+    bySpecies.set(k, (bySpecies.get(k) || 0) + 1);
+  });
+  const speciesCount = bySpecies.size;
+  $("#monCount").textContent = `${speciesCount} 种 · ${S.profiles.length} 套`;
+
+  const editingId = S.editingId || S.currentId;
+  grid.innerHTML = rows.length
+    ? rows.map((p) => {
+        const t = TYPES[p.species] || [];
+        const st = p.stats || {};
+        const sh = Number(st.shinies) || 0;
+        const runs = Number(st.runs) || 0;
+        const presetN = bySpecies.get(String(p.species)) || 1;
+        const marked = !!String(p.shiny_mark || "").trim();
+        const isCur = p.id === S.currentId;
+        const isEdit = p.id === editingId;
+        return `<button class="moncard${sh ? " has-shiny" : ""}${marked ? " is-shiny" : ""}${isEdit ? " is-editing" : ""}"
+            data-id="${esc(p.id)}" type="button"
+            title="${esc(p.name)} · ${runs} 趟 · ${sh} 闪${marked ? ` · 已标记出闪(${esc(p.shiny_mark)})` : ""}${presetN > 1 ? ` · ${presetN} 套预设` : ""}">
+          ${marked ? `<span class="mc-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.9 6.3 6.9.8-5.1 4.7 1.4 6.8L12 17.3 5.9 20.6l1.4-6.8L2.2 9.1l6.9-.8z"/></svg>已闪</span>` : ""}
+          ${isCur ? `<span class="mc-cur">当前</span>` : ""}
+          <span class="sprite" style="${tileStyle(t)}">${spriteImg(p.species, p.name[0])}</span>
+          <span class="mc-name">${esc(p.name)}</span>
+          <span class="mc-no">#${p.species}</span>
+          <span class="mc-stats"><span><b>${runs}</b> 趟</span><span class="sh"><b>${sh}</b> 闪</span>${presetN > 1 ? `<span class="pc">${presetN} 套</span>` : ""}</span>
+          <span class="mc-seed${String(p.seed || "").trim() ? " on" : ""}"></span>
+          <span class="mc-acts">
+            <span class="mc-pick" data-pick="1" role="button" title="设为当前上阵">${isCur ? "使用中" : "选用"}</span>
+            <span class="mc-flag${marked ? " on" : ""}" data-flag="1" role="button" title="${marked ? "取消已闪标记" : "标记为已刷到闪"}">★</span>
+          </span>
+        </button>`;
+      }).join("")
+    : `<div class="empty-hint">没有匹配的宝可梦</div>`;
+}
+
+if ($("#monSearch")) $("#monSearch").addEventListener("input", renderMons);
+
+if ($("#monFilter")) {
+  $("#monFilter").addEventListener("click", (ev) => {
+    const b = ev.target.closest("b[data-f]");
+    if (!b) return;
+    S.monFilter = b.dataset.f;
+    $$("#monFilter b").forEach((x) => x.classList.toggle("on", x === b));
+    renderMons();
+  });
+}
+
+if ($("#mgrid")) {
+  $("#mgrid").addEventListener("click", (ev) => {
+    const card = ev.target.closest(".moncard");
+    if (!card) return;
+    const id = card.dataset.id;
+    // 卡片上的两个小按钮各自独立：选用 = 换当前上阵；★ = 标记已闪
+    if (ev.target.closest("[data-pick]")) { pickProfile(id); return; }
+    if (ev.target.closest("[data-flag]")) { toggleShinyMark(id); return; }
+    // 点卡片本体 = 只打开这一只的配置，不动当前上阵
+    openCfgFor(id);
+  });
+}
+
+/* 打开某只的配置抽屉（不改变当前上阵） */
+function openCfgFor(id) {
+  if (S.editingId === id && $("#cfgDrawer") && !$("#cfgDrawer").hidden) {
+    renderPlan();
+    return;
+  }
+  if (S.dirty && !confirm("这只的改动还没保存，确定换一只？")) return;
+  S.editingId = id;
+  S.current = null;
+  S.dirty = false;
+  renderMons();
+  renderPresets();
+  renderPlan();
+  openCfg();
+}
+
+/* 只用这一只上阵（不打开配置） */
+function pickProfile(id) {
+  const p = S.profiles.find((x) => x.id === id);
+  if (!p) return;
+  if (S.currentId === id) { toast(`${p.name} 已经是当前上阵`); return; }
+  S.currentId = id;
+  try { localStorage.setItem("gd_active", id); } catch (e) { /* 忽略 */ }
+  renderMons();
+  try { renderChrome(S.state || {}); } catch (e) { /* 忽略 */ }
+  try { renderRun(S.state || {}); } catch (e) { /* 忽略 */ }
+  const el = document.querySelector(`.moncard[data-id="${id}"]`);
+  if (el) { el.classList.add("just-picked"); setTimeout(() => el.classList.remove("just-picked"), 760); }
+  toast(`已选用 ${p.name}`);
+}
+
+/* 手动标记「已刷到闪」：写进 profile，和自动统计的 stats.shinies 分开 */
+async function toggleShinyMark(id) {
+  const p = S.profiles.find((x) => x.id === id);
+  if (!p) return;
+  const on = !String(p.shiny_mark || "").trim();
+  const item = JSON.parse(JSON.stringify(p));
+  item.shiny_mark = on ? new Date().toISOString().slice(0, 16).replace("T", " ") : "";
+  try {
+    const r = await api("profile_save", [item]);
+    if (r && Array.isArray(r.profiles)) S.profiles = r.profiles;
+    else {
+      const i = S.profiles.findIndex((x) => x.id === id);
+      if (i >= 0) S.profiles[i] = { ...S.profiles[i], shiny_mark: item.shiny_mark };
+    }
+    if (S.current && S.current.id === id) S.current.shiny_mark = item.shiny_mark;
+    renderMons();
+    toast(on ? `已标记 ${p.name} 出闪` : `已取消 ${p.name} 的标记`);
+  } catch (e) {
+    toast("标记没存上：" + e.message, true);
+  }
+}
+
+/* 兼容旧调用点（预设条切换） */
+function selectProfile(id) { openCfgFor(id); }
+
+/* ---------- 配置抽屉 ---------- */
+function openCfg() {
+  const d = $("#cfgDrawer"), m = $("#cfgMask");
+  if (!d) return;
+  if (m) m.hidden = false;
+  d.hidden = false;
+  d.setAttribute("aria-hidden", "false");
+  requestAnimationFrame(() => d.classList.add("open"));
+}
+
+function closeCfg() {
+  const d = $("#cfgDrawer"), m = $("#cfgMask");
+  if (!d) return;
+  d.classList.remove("open");
+  d.setAttribute("aria-hidden", "true");
+  d.hidden = true;
+  if (m) m.hidden = true;
+}
+
+if ($("#btnCfgClose")) $("#btnCfgClose").addEventListener("click", closeCfg);
+if ($("#btnSetCur")) {
+  $("#btnSetCur").addEventListener("click", () => {
+    const p = S.current || editingProfile();
+    if (p) pickProfile(p.id);
+  });
+}
+if ($("#cfgMask")) $("#cfgMask").addEventListener("click", closeCfg);
+
+/* 配置抽屉顶部小节导航：基本 / 批次 / 最终战 / 备注 */
+if ($("#dNav")) {
+  $("#dNav").addEventListener("click", (ev) => {
+    const b = ev.target.closest("b[data-go]");
+    if (!b) return;
+    $$("#dNav b").forEach((x) => x.classList.toggle("on", x === b));
+    const box = document.querySelector(`#pBody [data-sec="${b.dataset.go}"]`);
+    if (box) box.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
+
+/* 预设条：同一只宝可梦的多条 profile */
+function speciesProfiles() {
+  const cur = S.current || editingProfile() || activeProfile();
+  if (!cur) return [];
+  return S.profiles.filter((p) => String(p.species) === String(cur.species));
+}
+
+function renderPresets() {
+  const list = $("#presetList");
+  if (!list) return;
+  const cur = S.current || editingProfile() || activeProfile();
+  if (!cur) {
+    list.innerHTML = `<span class="small muted">先在图鉴墙点一只宝可梦</span>`;
+    const hint = $("#presetHint");
+    if (hint) hint.textContent = "点一只宝可梦后，这里会列出它的所有预设";
+    return;
+  }
+  const editingId = S.editingId || S.currentId;
+  const rows = speciesProfiles();
+  list.innerHTML = rows.map((p, i) => {
+    const st = p.stats || {};
+    const label = rows.length > 1 ? `预设 ${i + 1}` : "默认预设";
+    return `<button class="pb-chip${p.id === editingId ? " on" : ""}" data-id="${esc(p.id)}" type="button"
+        title="${esc(p.name)} · ${Number(st.runs) || 0} 趟 · ${Number(st.shinies) || 0} 闪">
+      <span>${label}</span><em>${Number(st.runs) || 0}趟</em>${p.id === S.currentId ? `<i class="pc-cur">当前</i>` : ""}
+    </button>`;
+  }).join("");
+  const hint = $("#presetHint");
+  if (hint) {
+    hint.textContent = rows.length > 1
+      ? `${rows.length} 套预设 · 点一下切换，保存后下一趟生效`
+      : "同一只宝可梦可以存多套，点「+ 新预设」开始";
+  }
+}
+
+if ($("#presetList")) {
+  $("#presetList").addEventListener("click", (ev) => {
+    const b = ev.target.closest(".pb-chip[data-id]");
+    if (!b || b.dataset.id === (S.editingId || S.currentId)) return;
+    selectProfile(b.dataset.id);
+  });
+}
+
+/* 新建预设：复制当前方案，换一个 id；完全复用 profile_save */
+function newPresetId(species) {
+  return `sp${species}-${Math.random().toString(16).slice(2, 8)}`;
+}
+
+async function presetNew() {
+  const cur = S.current || activeProfile();
+  if (!cur) { toast("先在图鉴墙点一只宝可梦", true); return; }
+  const item = JSON.parse(JSON.stringify(cur));
+  item.id = newPresetId(cur.species);
+  item.enabled = false;
+  item.stats = { runs: 0, shinies: 0, boss_shinies: 0, first_run: "" };
+  item.updated = "";
+  try {
+    const r = await api("profile_save", [item]);
+    S.profiles = r.profiles || S.profiles;
+    S.editingId = item.id;
+    S.current = JSON.parse(JSON.stringify(S.profiles.find((x) => x.id === item.id) || item));
+    S.dirty = false;
+    renderMons(); renderPresets(); renderPlan();
+    toast("已新建一套预设（改动后记得保存）");
+  } catch (e) { toast("新建失败：" + e.message, true); }
+}
+
+if ($("#btnPresetNew")) $("#btnPresetNew").addEventListener("click", presetNew);
+
+if ($("#btnPresetDup")) {
+  $("#btnPresetDup").addEventListener("click", async () => {
+    const editId = S.editingId || S.currentId;
+    if (!editId) { toast("先选一只宝可梦", true); return; }
+    try {
+      const r = await api("profile_copy", [editId]);
+      toast("已复制成新预设");
+      await loadProfiles(true);
+      if (r.id) selectProfile(r.id);
+    } catch (e) { toast("复制失败：" + e.message, true); }
+  });
+}
+
+if ($("#btnPresetDel")) {
+  $("#btnPresetDel").addEventListener("click", async () => {
+    const editId = S.editingId || S.currentId;
+    if (!editId) return;
+    const rows = speciesProfiles();
+    if (rows.length <= 1) { toast("至少保留一套预设", true); return; }
+    if (!confirm("删除正在编辑的这套预设？这只宝可梦的其他预设不受影响。")) return;
+    try {
+      const wasCurrent = editId === S.currentId;
+      const r = await api("profile_delete", [editId]);
+      S.profiles = r.profiles || S.profiles;
+      const rest = S.profiles.filter((p) => String(p.species) === String((S.current || {}).species));
+      const nextId = (rest[0] || S.profiles[0] || {}).id || "";
+      S.editingId = nextId;
+      if (wasCurrent) {
+        S.currentId = nextId;
+        if (nextId) localStorage.setItem("gd_active", nextId);
+      }
+      S.current = null; S.dirty = false;
+      renderMons(); renderPresets(); renderPlan();
+      toast("预设已删除");
+    } catch (e) { toast("删除失败：" + e.message, true); }
+  });
+}
+
+/* 导入：支持单个 profile 或 {profiles:[...]}；一律生成新 id，不覆盖现有 */
+if ($("#btnPresetImport")) {
+  $("#btnPresetImport").addEventListener("click", () => {
+    const f = $("#presetFile");
+    if (f) f.click();
+  });
+}
+if ($("#presetFile")) {
+  $("#presetFile").addEventListener("change", async (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    ev.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const raw = JSON.parse(text);
+      const arr = Array.isArray(raw) ? raw : (Array.isArray(raw.profiles) ? raw.profiles : [raw]);
+      let okN = 0;
+      for (const src of arr) {
+        if (!src || !src.species) continue;
+        const base = S.profiles.find((p) => String(p.species) === String(src.species))
+          || { species: src.species, name: src.name || String(src.species) };
+        const item = JSON.parse(JSON.stringify(src));
+        item.id = newPresetId(base.species);
+        if (!item.name) item.name = base.name;
+        item.enabled = false;
+        item.stats = item.stats || { runs: 0, shinies: 0, boss_shinies: 0, first_run: "" };
+        const r = await api("profile_save", [item]);
+        S.profiles = r.profiles || S.profiles;
+        okN += 1;
+      }
+      renderMons(); renderPresets();
+      toast(okN ? `已导入 ${okN} 套预设` : "文件里没有可导入的方案", !okN);
+    } catch (e) { toast("导入失败：" + e.message, true); }
+  });
+}
+
+/* 导出：当前这套预设存成 JSON */
+if ($("#btnPresetExport")) {
+  $("#btnPresetExport").addEventListener("click", () => {
+    const cur = S.current || activeProfile();
+    if (!cur) { toast("先选一只宝可梦", true); return; }
+    try {
+      const blob = new Blob([JSON.stringify(cur, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${cur.name || "宝可梦"}-${String(cur.id || "preset")}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+      toast("已导出当前预设");
+    } catch (e) { toast("导出失败：" + e.message, true); }
+  });
+}
+
+/* ---------- 程序内闪光画廊 ---------- */
+S.shots = [];
+S.shotFilter = "";
+
+async function openShots(mon) {
+  const box = $("#shots");
+  if (!box) return;
+  box.hidden = false;
+  S.shotFilter = mon || "";
+  try {
+    const r = await api("shots");
+    S.shots = r.items || [];
+  } catch (e) {
+    S.shots = [];
+    toast("读取截图失败：" + e.message, true);
+  }
+  renderShots();
+}
+
+function renderShots() {
+  const grid = $("#shotGrid"), empty = $("#shotEmpty"), cnt = $("#shotCount"), filt = $("#shotFilter");
+  if (!grid) return;
+  const mons = [...new Set(S.shots.map((x) => x.mon).filter(Boolean))];
+  if (filt) {
+    filt.innerHTML = `<b data-m="" class="${!S.shotFilter ? "on" : ""}">全部</b>` +
+      mons.map((m) => `<b data-m="${esc(m)}" class="${S.shotFilter === m ? "on" : ""}">${esc(m)}</b>`).join("");
+  }
+  const rows = S.shots.filter((x) => !S.shotFilter || x.mon === S.shotFilter);
+  if (cnt) cnt.textContent = `${rows.length} 张`;
+  grid.innerHTML = rows.map((x) =>
+    `<button class="shotcard" data-url="${esc(x.url)}" data-name="${esc(x.name)}" type="button">
+       <img src="${encodeURI(x.url)}" alt="" loading="lazy">
+       <span class="cap"><b>${esc(x.mon || "未分类")}</b><span>${esc(x.time || "")}</span></span>
+     </button>`).join("");
+  if (empty) empty.hidden = rows.length > 0;
+  grid.hidden = rows.length === 0;
+}
+
+function closeShots() {
+  const box = $("#shots");
+  if (box) box.hidden = true;
+  const lb = $("#lightbox");
+  if (lb) lb.hidden = true;
+}
+
+if ($("#shotClose")) $("#shotClose").addEventListener("click", closeShots);
+if ($("#btnShotDir")) {
+  $("#btnShotDir").addEventListener("click", () => { api("captures", [""]).catch((e) => toast(e.message, true)); });
+}
+if ($("#shotFilter")) {
+  $("#shotFilter").addEventListener("click", (ev) => {
+    const b = ev.target.closest("b[data-m]");
+    if (!b) return;
+    S.shotFilter = b.dataset.m || "";
+    renderShots();
+  });
+}
+if ($("#shotGrid")) {
+  $("#shotGrid").addEventListener("click", (ev) => {
+    const b = ev.target.closest(".shotcard");
+    if (!b) return;
+    const lb = $("#lightbox"), img = $("#lightImg");
+    if (!lb || !img) return;
+    img.src = b.dataset.url;
+    lb.hidden = false;
+  });
+}
+if ($("#lightClose")) {
+  $("#lightClose").addEventListener("click", () => { const lb = $("#lightbox"); if (lb) lb.hidden = true; });
+}
+if ($("#lightbox")) {
+  $("#lightbox").addEventListener("click", (ev) => {
+    if (ev.target.id === "lightbox") ev.currentTarget.hidden = true;
+  });
+}
+
+if ($("#statShinyBox")) {
+  $("#statShinyBox").addEventListener("click", () => {
+    const mon = activeProfile();
+    openShots(mon ? mon.name : "");
+  });
+}
+
+function ensureCurrent() {
+  const want = S.editingId || S.currentId;
+  if (S.current && S.current.id === want) return S.current;
+  const p = editingProfile() || activeProfile();
+  if (!p) return null;
+  S.current = JSON.parse(JSON.stringify(p));
+  return S.current;
+}
+
+const NODE_ROWS = [
+  { k: "选路", f: "route", opts: [[1, "第 1 条"], [2, "第 2 条"], [3, "第 3 条"]] },
+  { k: "招式", f: "move", opts: [[1, "1"], [2, "2"], [3, "3"], [4, "4"]] },
+  { k: "极巨", f: "dynamax", opts: [[true, "用"], [false, "不用"]] },
+  { k: "打完", f: "capture", opts: [["skip", "不抓"], ["ball", "抓"]] },
+  { k: "抓后", f: "swap_after", opts: [[false, "不换"], [true, "换"]] },
+  { k: "研究员", f: "npc_researcher", opts: [["none", "无"], ["keep", "不换"], ["swap", "换"]] },
+  { k: "背包客", f: "bag_mode", opts: [["none", "无"], ["skip", "空手"], ["pick", "清单"]], get: (n) => (n.npc_bag || {}).mode || "none" },
+];
+
+function segHTML(field, opts, value, extra) {
+  const attrs = extra ? ` ${extra}` : "";
+  return `<div class="seg sm" data-f="${field}"${attrs}>` +
+    opts.map(([v, t]) => `<b data-v="${v}" class="${String(v) === String(value) ? "on" : ""}">${esc(t)}</b>`).join("") +
+    `</div>`;
+}
+
+function renderSeedPool(p) {
+  const box = $("#seedPool");
+  if (!box) return;
+  if (!p || !String(p.seed || "").trim()) {
+    box.innerHTML = `<div class="ench"><span>种子内可能遇到</span><i>SEED POOL</i></div>
+      <em>填上 seed 后，这里会显示本趟的 3 只租借和路上可能遇到的宝可梦</em>`;
+    return;
+  }
+  const tile = (id, tag) => `<span class="enct" draggable="true" data-enc="${id}"`
+    + ` title="#${id}${tag ? " · " + tag : ""}（可拖到某一批）">` + spriteImg(id) + `</span>`;
+  api("seed_pool", [p.seed]).then((r) => {
+    if (!r || !r.ok) {
+      box.innerHTML = `<div class="ench"><span>种子解析失败</span><i>SEED POOL</i></div><em>${esc((r && r.error) || "未知错误")}</em>`;
+      return;
+    }
+    box.innerHTML =
+      `<div class="ench"><span>租借（开局可选 3 只）</span><i>RENTALS</i></div>`
+      + `<div class="encrow">${r.rentals.map((id, i) => tile(id, "第 " + (i + 1) + " 只")).join("")}</div>`
+      + `<div class="ench"><span>种子内可能遇到</span><i>SEED POOL</i></div>`
+      + `<div class="encrow">${r.encounters.map((id) => tile(id)).join("")}</div>`;
+  }).catch((err) => {
+    box.innerHTML = `<div class="ench"><span>种子解析失败</span><i>SEED POOL</i></div><em>${esc(err.message)}</em>`;
+  });
+}
+
+const BALLS = [
+  ["精灵球", "#E4515C", "#FFFFFF"], ["超级球", "#3F6FD1", "#E4515C"],
+  ["高级球", "#F2C94C", "#20262F"], ["大师球", "#8E5BD0", "#F2C94C"],
+  ["狩猎球", "#7FA65A", "#E8E3D2"], ["等级球", "#D9534F", "#F0D050"],
+  ["月亮球", "#3A4E8C", "#F0D050"], ["诱饵球", "#3F8AD0", "#E4515C"],
+  ["沉重球", "#6B7280", "#4B5563"], ["甜蜜球", "#E58BB0", "#FFFFFF"],
+  ["友友球", "#4FA35B", "#F0D050"], ["梦境球", "#E58BB0", "#8E5BD0"],
+  ["速度球", "#F2A93B", "#E4515C"], ["纪念球", "#B9C2CC", "#FFFFFF"],
+  ["究极球", "#2E2E38", "#F2C94C"], ["豪华球", "#2E2E38", "#E4515C"],
+  ["治愈球", "#7FD0C8", "#FFFFFF"], ["巢穴球", "#4FA35B", "#E8E3D2"],
+  ["重复球", "#F2C94C", "#3F6FD1"], ["计时球", "#E4515C", "#B9C2CC"],
+  ["先机球", "#2E2E38", "#F2A93B"], ["黑暗球", "#2E2E38", "#4FA35B"],
+  ["潜水球", "#3F6FD1", "#7FD0C8"], ["捕网球", "#4FA35B", "#3F6FD1"],
+  ["快速球", "#F2A93B", "#2E2E38"],
+];
+function ballChip(value, disabled, scope, idx) {
+  const name = String(value || "精灵球");
+  const ball = BALLS.find((b) => b[0] === name) || BALLS[0];
+  return `<button type="button" class="ballbtn${disabled ? " off" : ""}" data-ballbtn="${scope}:${idx}"`
+    + (disabled ? " disabled" : "")
+    + ` style="--c1:${ball[1]};--c2:${ball[2]}" title="${disabled ? "先选「丢球」才能选球" : "点击选球"}">`
+    + `<i></i><span>${name}</span><b>▾</b></button>`;
+}
+let ballPopOpen = false;
+function closeBallPop() {
+  document.querySelectorAll(".ballpop").forEach((n) => n.remove());
+  ballPopOpen = false;
+}
+function openBallPop(btn) {
+  closeBallPop();
+  const [scope, idx] = String(btn.dataset.ballbtn || "batch:0").split(":");
+  const cur = ensureCurrent() || {};
+  const target = scope === "final" ? (cur.final || {}) : ((cur.nodes || [])[Number(idx)] || {});
+  const value = target.ball_name || "精灵球";
+  const box = document.createElement("div");
+  box.className = "ballpop";
+  box.innerHTML = `<div class="bphead"><b>选择精灵球</b><span>点一颗切换</span></div><div class="ballpick">`
+    + BALLS.map(([name, a, b]) =>
+      `<button type="button" class="ballchip${name === value ? " on" : ""}" data-ball="${name}"`
+      + ` data-scope="${scope}" data-idx="${idx}" style="--c1:${a};--c2:${b}"><i></i><span>${name}</span></button>`).join("")
+    + `</div>`;
+  document.body.appendChild(box);
+  const r = btn.getBoundingClientRect();
+  const w = Math.min(box.offsetWidth || 520, window.innerWidth - 24);
+  const left = Math.max(12, Math.min(r.left, window.innerWidth - w - 12));
+  let top = r.bottom + 8;
+  if (top + box.offsetHeight > window.innerHeight - 12) top = Math.max(12, r.top - box.offsetHeight - 8);
+  box.style.left = left + "px";
+  box.style.top = top + "px";
+  box.classList.add("show");
+  ballPopOpen = true;
+}
+
+function renderPlan() {
+  const p = ensureCurrent();
+  $("#planDirty").textContent = S.dirty ? "有改动未保存" : "";
+  $("#btnSavePlan").disabled = !p || !S.dirty;
+  $("#btnCopyPlan").disabled = !p;
+  $("#planSummary").hidden = true;
+  if (!p) {
+    $("#pBody").innerHTML = `<div class="empty" style="padding:30px;text-align:center;color:var(--ink3)">点一只宝可梦，这里会显示它的方案</div>`;
+    $("#pName").textContent = "未选择";
+    $("#pId").textContent = "从左面点一只神兽";
+    $("#pAv").style.cssText = "";
+    $("#pAv").textContent = "?";
+    $("#pStats").innerHTML = "";
+    const dt0 = $("#dTypes"); if (dt0) dt0.innerHTML = "";
+    $("#planFoot").textContent = "—";
+    return;
+  }
+  const t = TYPES[p.species] || [];
+  $("#pAv").style.cssText = tileStyle(t);
+  $("#pAv").innerHTML = spriteImg(p.species, p.name[0]);
+  $("#pName").textContent = p.name;
+  $("#pId").textContent = `#${p.species}${p.en ? " · " + p.en : ""} · 初始租借 ${p.rental}`;
+  const sc = $("#btnSetCur");
+  if (sc) {
+    const isCur = p.id === S.currentId;
+    sc.textContent = isCur ? "当前上阵" : "设为当前";
+    sc.classList.toggle("on", isCur);
+    sc.disabled = isCur;
+  }
+  const dt = $("#dTypes"); if (dt) dt.innerHTML = chips(t);
+  const pst = p.stats || {};
+  $("#pStats").innerHTML =
+    `<div><b>${Number(pst.runs) || 0}</b><span>已刷趟数</span></div>` +
+    `<div class="pink capstat" data-cap="${esc(p.id)}" title="点击打开这只宝可梦的闪光截图文件夹">` +
+    `<b>${Number(pst.shinies) || 0}</b><span>闪光</span></div>`;
+  $("#planFoot").textContent = `上次保存：${p.updated || "—"}`;
+  setTimeout(syncSegs, 20);
+
+  const nodeCard = (n, i) => `
+    <div class="node" data-drop="${i}">
+      <div class="nh"><span class="no">${i + 1}</span><b>第 ${i + 1} 批</b><i class="lat">BATCH ${i + 1}</i>
+        ${n.encounter ? `<span class="pinned" data-pin="${i}" title="第 ${i + 1} 批遇到的宝可梦">
+          <img class="px" src="/api/sprite/${n.encounter}.png" alt="" onerror="this.style.display='none'">
+          <button class="pinx" type="button" data-unpin="${i}" title="移除">×</button></span>` : ""}
+      </div>
+      <div class="f"><span>选路</span><span class="ctl">${segHTML("route", [[1, "1"], [2, "2"], [3, "3"]], n.route, `data-batch="${i}"`)}</span></div>
+      <div class="f"><span>招式</span><span class="ctl">${segHTML("move", [[1, "1"], [2, "2"], [3, "3"], [4, "4"]], n.move, `data-batch="${i}"`)}</span></div>
+      <div class="f"><span>极巨化</span><span class="ctl">${segHTML("dynamax", [[false, "不用"], [true, "用"]], n.dynamax, `data-batch="${i}"`)}</span></div>
+      <div class="f"><span>捕捉</span><span class="ctl">${segHTML("capture", [["skip", "跳过"], ["ball", "丢球"]], n.capture, `data-batch="${i}"`)}</span></div>
+      <div class="ballrow"><span class="bl">用球</span>${ballChip(n.ball_name, n.capture !== "ball", "batch", i)}</div>
+      <div class="f"><span>抓后</span><span class="ctl">${segHTML("swap_after", [[false, "不换"], [true, "换"]], n.swap_after, `data-batch="${i}"`)}</span></div>
+      <div class="f"><span>研究员</span><span class="ctl">${segHTML("npc_researcher", [["none", "无"], ["keep", "不换"], ["swap", "换"]], n.npc_researcher, `data-batch="${i}"`)}</span></div>
+      <div class="f"><span>背包客</span><span class="ctl">${segHTML("bag_mode", [["none", "无"], ["skip", "空手"], ["pick", "清单"]], (n.npc_bag || {}).mode || "none", `data-batch="${i}"`)}</span></div>
+    </div>`;
+
+  $("#pBody").innerHTML =
+    `<div class="blk basic" data-sec="basic">
+       <div class="bh"><b>基本</b><i class="lat">BASIC</i><em>保存后下一趟生效</em></div>
+       <div class="basicrow"><div class="finline">
+         <div class="f"><span>seed</span><span class="ctl"><input class="inp" id="pSeed" value="${esc(p.seed)}" placeholder="留空 = 每局随机"></span></div>
+         <div class="f"><span>初始租借</span><span class="ctl">${segHTML("rental", [[1, "1"], [2, "2"], [3, "3"]], p.rental, 'data-scope="root"')}</span></div>
+       </div>
+       <div class="enc" id="seedPool"><div class="ench"><span>种子内可能遇到</span><i>SEED POOL</i></div>
+         <em>填上 seed 后，这里会显示本趟的 3 只租借和路上可能遇到的宝可梦</em></div></div>
+     </div>
+     <div class="nodes" data-sec="nodes">${p.nodes.map(nodeCard).join("")}</div>
+     <div class="blk" data-sec="final">
+       <div class="bh"><b>最终战</b><i class="lat">FINAL</i><em>BOSS 那一场，打完就结算</em></div>
+       <div class="finline">
+         <div class="f"><span>招式</span><span class="ctl">${segHTML("move", [[1, "1"], [2, "2"], [3, "3"], [4, "4"]], p.final.move, 'data-scope="final"')}</span></div>
+         <div class="f"><span>极巨化</span><span class="ctl">${segHTML("dynamax", [[false, "不用"], [true, "用"]], p.final.dynamax, 'data-scope="final"')}</span></div>
+         <div class="f"><span>捕捉</span><span class="ctl">${segHTML("capture", [["ball", "丢球"], ["skip", "跳过"]], p.final.capture, 'data-scope="final"')}</span></div>
+         <div class="ballrow"><span class="bl">用球</span>${ballChip(p.final.ball_name, p.final.capture !== "ball", "final", 0)}</div>
+         <div class="f"><span>闪光带走</span><span class="ctl">${segHTML("settle", [["shiny", "带走闪光"], ["none", "不做反应"]], p.settle.take, 'data-scope="settle"')}</span></div>
+         <div class="f"><span>失败</span><span class="ctl">${segHTML("retry", [["1", "自动重开"], ["0", "停下"]], p.retry.on_fail === false ? "0" : "1", 'data-scope="retry"')}</span></div>
+       </div>
+     </div>
+     <div class="blk grow" data-sec="notes">
+       <div class="bh"><b>备注</b><i class="lat">NOTES</i><em>只给自己看，不进脚本</em></div>
+       <textarea class="inp" id="pNotes" placeholder="例如：这只优先抓，出闪就停">${esc(p.notes || "")}</textarea>
+     </div>`;
+  renderSeedPool(p);
+  [20, 150, 420].forEach((ms) => setTimeout(syncSegs, ms));
+}
+
+$("#pBody").addEventListener("input", (ev) => {
+  const p = ensureCurrent();
+  if (!p) return;
+  if (ev.target.id === "pSeed") {
+    p.seed = ev.target.value.trim();
+    markDirty();
+    clearTimeout(S.seedTimer);
+    S.seedTimer = setTimeout(() => renderSeedPool(p), 700);
+  }
+  if (ev.target.id === "pNotes") { p.notes = ev.target.value; markDirty(); }
+});
+
+$("#pBody").addEventListener("click", (ev) => {
+  const running = !!((S.state || {}).engine || {}).running;
+  if (running && (ev.target.closest(".seg b") || ev.target.closest(".ballbtn"))) {
+    toast("运行中不能改方案，先停止", true);
+    ev.stopPropagation();
+    return;
+  }
+  const head = ev.target.closest(".bh[data-sec]");
+  if (head) {
+    const sec = head.dataset.sec;
+    const box = document.querySelector(`#pBody [data-sec="${sec}"]`);
+    if (box) box.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+  const more = ev.target.closest("[data-more]");
+  if (more) {
+    const i = Number(more.dataset.more);
+    S.openB = S.openB || new Set();
+    if (S.openB.has(i)) S.openB.delete(i); else S.openB.add(i);
+    renderPlan();
+    return;
+  }
+  const btn = ev.target.closest(".ballbtn");
+  if (btn && !btn.disabled) {
+    if (ballPopOpen) closeBallPop();
+    else openBallPop(btn);
+    ev.stopPropagation();
+    return;
+  }
+  if (ballPopOpen && !ev.target.closest(".ballpop")) closeBallPop();
+  const b = ev.target.closest(".seg b");
+  if (!b) return;
+
+
+  const p = ensureCurrent();
+  if (!p) return;
+  const seg = b.parentElement;
+  const field = seg.dataset.f;
+  const raw = b.dataset.v;
+  const scope = seg.dataset.scope;
+  const batch = seg.dataset.batch;
+  seg.querySelectorAll("b").forEach((x) => x.classList.toggle("on", x === b));
+  setTimeout(syncSegs, 20);
+
+  const num = (v) => Number(v);
+  if (scope === "root") p.rental = num(raw);
+  else if (scope === "final") {
+    if (field === "move" || field === "ball_right") p.final[field] = num(raw);
+    else if (field === "dynamax") p.final.dynamax = raw === "true";
+    else p.final[field] = raw;
+  } else if (scope === "settle") p.settle.take = raw;
+  else if (scope === "retry") p.retry.on_fail = raw === "1";
+  else if (scope === "n0") {
+    const n = p.nodes[0];
+    if (field === "npc_researcher") n.npc_researcher = raw;
+    else n.npc_bag = { ...(n.npc_bag || {}), mode: raw };
+  } else if (batch !== undefined) {
+    const n = p.nodes[Number(batch)];
+    if (field === "route" || field === "move") n[field] = num(raw);
+    else if (field === "dynamax" || field === "swap_after") n[field] = raw === "true";
+    else if (field === "npc_researcher") n.npc_researcher = raw;
+    else if (field === "bag_mode") n.npc_bag = { ...(n.npc_bag || {}), mode: raw };
+    else n[field] = raw;
+  }
+  markDirty();
+  // 只原地更新受影响的那颗球按钮（整页重绘会让画面“闪一下”）
+  if (field === "capture") {
+    if (scope === "final") updateBallBtn("final", 0);
+    else if (batch !== undefined) updateBallBtn("batch", Number(batch));
+  }
+  [0, 120].forEach((ms) => setTimeout(syncSegs, ms));
+  refreshSummary();
+});
+
+function updateBallBtn(scope, idx) {
+  const p = ensureCurrent();
+  if (!p) return;
+  const val = scope === "final" ? p.final : (p.nodes || [])[Number(idx)];
+  if (!val) return;
+  const btn = document.querySelector(`#pBody .ballbtn[data-ballbtn="${scope}:${idx}"]`);
+  if (!btn) return;
+  const disabled = String(val.capture) !== "ball";
+  btn.disabled = disabled;
+  btn.classList.toggle("off", disabled);
+  btn.title = disabled ? "先选「丢球」才能选球" : "点击选球";
+  const name = String(val.ball_name || "精灵球");
+  const ball = BALLS.find((b) => b[0] === name) || BALLS[0];
+  btn.style.setProperty("--c1", ball[1]);
+  btn.style.setProperty("--c2", ball[2]);
+  const label = btn.querySelector("span");
+  if (label) label.textContent = name;
+}
+
+function markDirty() {
+  S.dirty = true;
+  $("#planDirty").textContent = "有改动未保存";
+  $("#btnSavePlan").disabled = false;
+}
+
+function refreshSummary() {
+  const p = S.current;
+  if (!p) return;
+  const sets = [];
+  sets.push(["basic", () => `seed ${p.seed ? p.seed : "随机"} · 租借第 ${p.rental} 只`]);
+  p.nodes.forEach((n, i) => sets.push(["b" + i, () => batchLine(n)]));
+  sets.push(["final", () => `${p.final.dynamax ? "极巨" : "不极巨"} · 第 ${p.final.move} 招 · 球位 ${p.final.ball_right}`]);
+  sets.push(["end", () => `${p.settle.take === "none" ? "不做反应" : "带走闪光"} · ${p.retry.on_fail === false ? "失败停下" : "失败自动重开"}`]);
+  $$("#pBody .pstep").forEach((el) => {
+    const head = el.querySelector("[data-sec]");
+    const hit = sets.find(([id]) => id === head.dataset.sec);
+    const sum = el.querySelector(".sum");
+    if (hit && sum) sum.textContent = hit[1]();
+  });
+}
+
+$("#btnSavePlan").addEventListener("click", async () => {
+  const p = S.current;
+  if (!p) return;
+  try {
+    const r = await api("profile_save", [p]);
+    S.profiles = r.profiles || S.profiles;
+    const saved = S.profiles.find((x) => x.id === p.id);
+    S.current = saved ? JSON.parse(JSON.stringify(saved)) : p;
+    S.dirty = false;
+    $("#planDirty").textContent = "已保存";
+    $("#planFoot").textContent = `上次保存：${(saved && saved.updated) || "刚刚"}`;
+    $("#btnSavePlan").disabled = true;
+    renderMons();
+    renderPresets();
+    toast("方案已保存（下一趟生效）");
+  } catch (err) { toast(err.message, true); }
+});
+
+$("#btnCopyPlan").addEventListener("click", async () => {
+  const editId = S.editingId || S.currentId;
+  if (!editId) return;
+  try {
+    const r = await api("profile_copy", [editId]);
+    S.dirty = false;
+    toast("已复制");
+    await loadProfiles(true);
+    if (r.id) selectProfile(r.id);
+  } catch (err) { toast(err.message, true); }
+});
+
+/* ---------------- 设置页 ---------------- */
+function segValue(el, val) {
+  el.querySelectorAll("b").forEach((b) => b.classList.toggle("on", b.dataset.v === val));
+}
+
+function syncBossExitUI(on) {
+  ["#swBossExit", "#runBossExit", "#mpBossExit"].forEach((sel) => {
+    const el = $(sel);
+    if (el) el.checked = !!on;
+  });
+}
+
+async function setBossExit(on) {
+  try {
+    await apiOk("save_settings", [{ flow: { boss_shiny_exit: !!on } }]);
+    S.settingsLoaded = false;
+    syncBossExitUI(!!on);
+    toast(on ? "关底闪 → 直接退出程序：开（最高优先）"
+             : "关底闪 → 只停止、不退出程序：已关闭退出");
+  } catch (e) {
+    syncBossExitUI(!on);
+    toast("设置保存失败：" + e.message, true);
+  }
+}
+
+["#swBossExit", "#runBossExit", "#mpBossExit"].forEach((sel) => {
+  const el = $(sel);
+  if (!el) return;
+  el.addEventListener("change", () => setBossExit(!!el.checked));
+});
+
+function syncAutoRecoverUI(on) {
+  ["#swAutoRecover", "#runAutoRecover", "#mpAutoRecover"].forEach((sel) => {
+    const el = $(sel);
+    if (el) el.checked = !!on;
+  });
+}
+
+async function setAutoRecover(on) {
+  try {
+    await apiOk("save_settings", [{ flow: { auto_recover: !!on } }]);
+    S.settingsLoaded = false;
+    syncAutoRecoverUI(!!on);
+    toast(on ? "出错自动重开：开（卡死时 HOME → 关闭游戏 → 重新打开）" : "出错自动重开：关");
+  } catch (e) {
+    syncAutoRecoverUI(!on);
+    toast("设置保存失败：" + e.message, true);
+  }
+}
+
+["#swAutoRecover", "#runAutoRecover", "#mpAutoRecover"].forEach((sel) => {
+  const el = $(sel);
+  if (!el) return;
+  el.addEventListener("change", () => setAutoRecover(!!el.checked));
+});
+
+async function fillSettings() {
+  if (S.settingsLoaded) return;
+  const setV = (sel, v) => { const el = $(sel); if (el) el.value = v; };
+  const setC = (sel, v) => { const el = $(sel); if (el) el.checked = !!v; };
+  const setSeg = (sel, v) => { const el = $(sel); if (el) segValue(el, v); };
+  try {
+    const s = await api("get_settings");
+    S.settings = s;
+    const cap = s.capture || {}, pad = s.pad || {}, host = s.host || {}, flow = s.flow || {};
+    const nf = s.notify || {}, ne = nf.email || {};
+    if ($("#swDialogCap")) $("#swDialogCap").checked = !(s.dialog && s.dialog.enabled === false);
+    if ($("#swShinyCheck")) $("#swShinyCheck").checked = !(flow.shiny_check === false);
+    setV("#setCapIndex", cap.index ?? 0);
+    setV("#setCapSize", `${cap.width ?? 1920}x${cap.height ?? 1080}`);
+    setV("#setCapFps", cap.fps ?? 12);
+    setSeg("#capMode", cap.mode || "virtualcam");
+    setSeg("#capBackend", cap.backend || "auto");
+    setSeg("#capSource", cap.source || "device");
+    setV("#setCapWindow", cap.window || "OBS");
+    setV("#setCapDevice", cap.device_name || "HCL-UC300L");
+    setV("#setPadHost", pad.host || "127.0.0.1");
+    setV("#setPadPort", pad.port || 47800);
+    setC("#padAutostart", pad.autostart !== false);
+    setV("#setHostName", host.player_name || "");
+    setV("#setMyName", (s.ocr || {}).my_name || "");
+    setV("#setHostLeave", host.leave_seconds ?? 5);
+    const radio = String(host.radio || "").replace(/^esp32:/i, "");
+    setV("#setHostRadio", radio === "auto" ? "" : radio);
+    setV("#setHostKeys", host.keys || "");
+    setV("#setHostExtra", host.extra_args || "");
+    setV("#setLairTimeout", flow.lair_timeout ?? 180);
+    setSeg("#segSpeed", flow.speed || "normal");
+    syncAutoRecoverUI(flow.auto_recover === true);
+    syncBossExitUI(flow.boss_shiny_exit !== false);
+    setC("#swGuard", flow.load_guard !== false);
+    setSeg("#segGuard", flow.guard_level || "normal");
+    setC("#swAutoRestart", flow.auto_restart === true);
+    setV("#setAutoRestartHours", flow.auto_restart_hours ?? 4);
+    setC("#swNotify", nf.enabled === true);
+    setV("#notifyUser", ne.user || "");
+    setV("#notifyAuth", ne.auth_code || "");
+    setV("#notifyTo", ne.to || "");
+    setV("#notifySmtp", ne.smtp || "smtp.qq.com");
+    setV("#notifyPort", ne.port ?? 465);
+    setC("#swNotifyBoss", nf.on_boss_shiny !== false);
+    setC("#swNotifyNormal", nf.on_normal_shiny !== false);
+    setC("#swNotifyIncomplete", nf.on_incomplete !== false);
+    setSeg("#hostMode", host.use_lan === false ? "radio" : "lan");
+    setC("#hostAuto", host.auto_start !== false);
+    setC("#optStep", S.singleStep);
+    setTimeout(syncSegs, 30);
+    S.settingsLoaded = true;     // 全部填完才算加载成功
+  } catch (err) {
+    S.settingsLoaded = false;    // 失败就保持 false，下次进设置页会重试
+  }
+}
+
+function collectSettings() {
+  const size = String($("#setCapSize").value || "").toLowerCase().split("x");
+  return {
+    capture: {
+      index: Number($("#setCapIndex").value) || 0,
+      width: Number(size[0]) || 1920,
+      height: Number(size[1]) || 1080,
+      fps: Number($("#setCapFps").value) || 12,
+      mode: (($("#capMode b.on") || {}).dataset || {}).v || "virtualcam",
+      backend: (($("#capBackend b.on") || {}).dataset || {}).v || "auto",
+      source: (($("#capSource b.on") || {}).dataset || {}).v || "device",
+      window: ($("#setCapWindow").value || "OBS").trim(),
+      device_name: ($("#setCapDevice").value || "HCL-UC300L").trim(),
+    },
+    pad: { host: $("#setPadHost").value.trim() || "127.0.0.1", port: Number($("#setPadPort").value) || 47800,
+           autostart: $("#padAutostart").checked },
+    host: {
+      use_lan: ($("#hostMode b.on") || {}).dataset ? $("#hostMode b.on").dataset.v === "lan" : true,
+      auto_start: $("#hostAuto").checked,
+      radio: $("#setHostRadio").value.trim(),
+      keys: $("#setHostKeys").value.trim(),
+      player_name: $("#setHostName").value.trim(),
+      leave_seconds: Number($("#setHostLeave").value) || 5,
+      extra_args: $("#setHostExtra").value.trim(),
+    },
+    notify: {
+      enabled: $("#swNotify") ? $("#swNotify").checked : false,
+      type: "email",
+      on_boss_shiny: $("#swNotifyBoss") ? $("#swNotifyBoss").checked : true,
+      on_normal_shiny: $("#swNotifyNormal") ? $("#swNotifyNormal").checked : true,
+      on_incomplete: $("#swNotifyIncomplete") ? $("#swNotifyIncomplete").checked : true,
+      email: {
+        smtp: ($("#notifySmtp").value || "smtp.qq.com").trim(),
+        port: Number($("#notifyPort").value) || 465,
+        user: ($("#notifyUser").value || "").trim(),
+        auth_code: ($("#notifyAuth").value || "").trim(),
+        to: ($("#notifyTo").value || "").trim(),
+      },
+    },
+    ocr: {
+      my_name: (($("#setMyName") || {}).value || "").trim(),
+    },
+    flow: {
+      lair_timeout: Number($("#setLairTimeout").value) || (S.settings && S.settings.flow && S.settings.flow.lair_timeout) || 180,
+      speed: (($("#segSpeed b.on") || {}).dataset || {}).v
+        || (S.settings && S.settings.flow && S.settings.flow.speed) || "normal",
+      load_guard: $("#swGuard") ? $("#swGuard").checked : true,
+      boss_shiny_exit: $("#swBossExit") ? $("#swBossExit").checked : true,
+      auto_restart: $("#swAutoRestart") ? $("#swAutoRestart").checked : false,
+      auto_restart_hours: Number(($("#setAutoRestartHours") || {}).value) || 4,
+      guard_level: (($("#segGuard b.on") || {}).dataset || {}).v
+        || (S.settings && S.settings.flow && S.settings.flow.guard_level) || "normal",
+    },
+  };
+}
+
+function scheduleSave() {
+  clearTimeout(S.autoTimer);
+  S.autoTimer = setTimeout(async () => {
+    try {
+      if (!S.settingsLoaded) await fillSettings();
+      if (!S.settingsLoaded) return;      // 设置没加载成功就别保存，免把默认值写回文件
+      await api("save_settings", [collectSettings()]);
+      toast("设置已保存");
+      S.settingsLoaded = true;
+    } catch (err) { toast(err.message, true); }
+  }, 500);
+}
+
+$("#page-settings").addEventListener("change", (ev) => {
+  if (ev.target.closest(".seg")) return;
+  scheduleSave();
+});
+$("#page-settings").addEventListener("input", (ev) => {
+  if (ev.target.tagName === "INPUT" && ev.target.type !== "checkbox") scheduleSave();
+});
+const dbgBtn = document.getElementById("btnDebugRecover");
+if (dbgBtn) {
+  dbgBtn.addEventListener("click", async () => {
+    if (!confirm("调试用：会关闭当前游戏再重新打开，然后按 A 直到出现「要保存」提示。\n\n确定执行？")) return;
+    if (dbgBtn.dataset.busy === "1") return;
+    dbgBtn.dataset.busy = "1";
+    const old = dbgBtn.textContent;
+    dbgBtn.disabled = true;
+    dbgBtn.textContent = "执行中…";
+    try {
+      const r = await apiOk("debug_recover");
+      toast(r.note || "已开始执行，进度看日志");
+    } catch (e) {
+      toast("执行失败：" + e.message, true);
+    } finally {
+      setTimeout(() => {
+        dbgBtn.dataset.busy = "";
+        dbgBtn.disabled = false;
+        dbgBtn.textContent = old;
+      }, 3000);
+    }
+  });
+}
+
+const segGuard = document.getElementById("segGuard");
+if (segGuard) {
+  segGuard.addEventListener("click", (ev) => {
+    const b = ev.target.closest("b");
+    if (!b) return;
+    segValue(segGuard, b.dataset.v);
+    scheduleSave();
+    const label = b.dataset.v === "strict" ? "严格（先暂停更早）" : (b.dataset.v === "loose" ? "宽松（尽量不停）" : "标准");
+    toast("保护档位：" + label);
+  });
+}
+
+$("#segSpeed").addEventListener("click", (ev) => {
+  const b = ev.target.closest("b");
+  if (!b) return;
+  segValue($("#segSpeed"), b.dataset.v);
+  scheduleSave();
+  const label = b.dataset.v === "ns1" ? "NS1（按键后等久一点）" : (b.dataset.v === "ns2" ? "NS2（按得快一点）" : "通用");
+  toast("加载速度：" + label + "（下一趟生效）");
+});
+$("#capMode").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("b");
+  if (!b) return;
+  segValue($("#capMode"), b.dataset.v);
+  scheduleSave();
+  try {
+    await api("capture_restart");
+    toast(b.dataset.v === "card" ? "已切到采集卡，正在重连…" : "已切到 OBS 虚拟摄像头，正在重连…");
+  } catch (e) { toast(e.message, true); }
+});
+$("#capSource").addEventListener("click", (ev) => {
+  const b = ev.target.closest("b");
+  if (!b) return;
+  segValue($("#capSource"), b.dataset.v);
+  scheduleSave();
+});
+$("#capBackend").addEventListener("click", (ev) => {
+  const b = ev.target.closest("b");
+  if (!b) return;
+  segValue($("#capBackend"), b.dataset.v);
+  scheduleSave();
+});
+$("#hostMode").addEventListener("click", (ev) => {
+  const b = ev.target.closest("b");
+  if (!b) return;
+  segValue($("#hostMode"), b.dataset.v);
+  if (S.settings) S.settings.host = { ...(S.settings.host || {}), use_lan: b.dataset.v === "lan" };
+  scheduleSave();
+});
+$("#optStep").addEventListener("change", (ev) => {
+  S.singleStep = ev.target.checked;
+  localStorage.setItem("gd_step", S.singleStep ? "1" : "0");
+});
+
+function renderSettingsStatus(s) {
+  if (booting()) {
+    const map = { "#capDev": "连接中…", "#capFps": "连接中…", "#capSignal": "连接中…",
+                  "#padConn": "连接中…", "#padLink": "连接中…", "#hostBoard": "连接中…" };
+    Object.entries(map).forEach(([k, v]) => { const el = $(k); if (el && (el.textContent === "—" || el.textContent === "未连接")) el.textContent = v; });
+  }
+  const cap = s.capture || {}, pad = s.pad || {}, host = s.host || {}, board = s.board || {};
+  const capOk = !!(cap.running && cap.signal);
+  $("#capState").className = "st " + (capOk ? "ok" : (cap.running ? "on" : ""));
+  $("#capState").querySelector("i").className = "";
+  $("#capState").innerHTML = `<i></i>${capOk ? "有画面" : (cap.running ? "黑帧" : "未启动")}`;
+  $("#capDev").textContent = cap.running ? `${cap.index ?? 0} · ${cap.backend || "自动"} · ${(cap.size || []).join("×")}` : (cap.error || "未启动");
+  $("#capFps").textContent = cap.running ? `${cap.fps || 0} fps · 已收 ${cap.frames || 0} 帧` : "—";
+  $("#capSignal").textContent = cap.signal ? "有画面" : (cap.running ? `黑帧 · 亮度 ${cap.luma ?? 0}` : "—");
+
+  $("#padState").className = "st " + (!pad.connected ? "" : ((s.engine || {}).running ? "ok" : "on"));
+  $("#padState").innerHTML = `<i></i>${pad.connected ? "已连接" : "未连接"}`;
+  $("#padSvc").textContent = `${pad.host || "127.0.0.1"}:${pad.port || 47800}`;
+  $("#padLink").textContent = pad.connected ? (pad.link === "bluetooth" ? "蓝牙（板子插 NS）" : String(pad.link || "—")) : "—";
+  $("#padConn").textContent = pad.connected ? "已连接" : (pad.error ? String(pad.error).slice(0, 34) : "未连接");
+  const svc = s.pad_service || {};
+  $("#padSvcState").textContent = svc.running ? `运行中 · pid ${svc.pid || "—"}`
+    : (svc.port_open ? "已有外部服务在跑（pokeldn 桌面端）" : (svc.last_error || "未运行"));
+  const startBtn = $("#btnPadSvcStart"), stopBtn = $("#btnPadSvcStop");
+  if (startBtn) startBtn.disabled = !!svc.port_open;
+  if (stopBtn) stopBtn.disabled = !svc.running || !svc.owned;
+
+  const hostOk = !!host.running, boardOk = !!board.online;
+  $("#hostState").className = "st " + (hostOk ? "ok" : (boardOk ? "on" : ""));
+  $("#hostState").innerHTML = `<i></i>${hostOk ? "开房进程运行中" : (boardOk ? "板子已就绪" : "未就绪")}`;
+  $("#hostBoard").textContent = board.online ? `${board.device}${board.native_s3 ? " · S3 原生" : ""}${board.radio ? " · 串口 " + board.radio : ""}` : (board.error || "未检测到");
+  $("#hostKeys").textContent = board.keys_ok ? "已找到" : (board.keys_path ? "缺失：" + board.keys_path : "缺失");
+  const fl = s.flash || {};
+  const fEl = $("#flashState");
+  if (fEl) {
+    fEl.textContent = fl.running ? `烧录中… ${fl.progress || ""}`
+      : (fl.done ? (fl.ok ? "上次烧录成功" : "上次失败：" + (fl.error || "")) : "未烧录");
+    fEl.className = fl.running ? "warn" : (fl.done ? (fl.ok ? "ok" : "bad") : "");
+  }
+  const fb = $("#btnFlashPad");
+  if (fb) fb.disabled = !!fl.running;
+  $("#btnNextStep").disabled = !((s.engine || {}).running && (s.engine || {}).single_step);
+  $$("#keys button").forEach((b) => { b.disabled = !pad.connected; });
+}
+
+/* 设置页按钮 */
+const bind = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
+
+bind("#swTheme", (ev) => {
+  const dark = document.documentElement.dataset.theme === "dark";
+  applyTheme(dark ? "light" : "dark");
+});
+bind("#btnQuit", async () => {
+  const e = (S.state || {}).engine || {};
+  if (!confirm(e.running ? "任务还在运行，确定退出并停止所有后台？" : "确定退出程序？")) return;
+  try { await api("quit"); } catch (err) { toast(err.message, true); }
+  setTimeout(() => { try { window.close(); } catch (err) {} }, 500);
+});
+bind("#btnRefreshUi", () => location.reload());
+bind("#btnAllLogs2", () => openDrawer("logs"));
+bind("#btnPad", () => openDrawer("keys"));
+bind("#btnKeysDir2", () => api("folder", ["keys"]));
+
+bind("#btnCapStart", () => actBtn("#btnCapStart", "启动中…", async () => {
+  try { await apiOk("capture_start"); toast("采集已启动，正在出画面…"); }
+  catch (e) { toast("采集启动失败：" + e.message, true); }
+  refreshState();
+}));
+bind("#btnCapRestart", () => actBtn("#btnCapRestart", "重连中…", async () => {
+  try { await apiOk("capture_restart"); toast("正在重连采集卡，约 20 秒"); }
+  catch (e) { toast("重连失败：" + e.message, true); }
+  refreshState();
+}));
+bind("#btnCapSave", async () => {
+  try { const r = await api("capture_save"); toast(r.path ? "已保存：" + r.path : "没有画面", !r.path); }
+  catch (e) { toast(e.message, true); }
+});
+async function loadWindowList() {
+  const sel = $("#capWindowList");
+  if (!sel) return;
+  try {
+    const r = await api("list_windows");
+    const cur = ($("#setCapWindow").value || "").trim();
+    const items = r.items || [];
+    sel.innerHTML = `<option value="">（手动输入标题）</option>` +
+      items.map((it) => `<option value="${esc(it.title)}">${esc(it.title)} · ${it.w}×${it.h}</option>`).join("");
+    sel.value = items.some((it) => it.title === cur) ? cur : "";
+  } catch (err) { /* 拿不到就保持手动输入 */ }
+}
+
+bind("#btnWinList", () => actBtn("#btnWinList", "刷新中…", async () => {
+  try { await loadWindowList(); toast("窗口列表已刷新"); }
+  catch (e) { toast("刷新失败：" + e.message, true); }
+}));
+$("#capWindowList").addEventListener("change", (ev) => {
+  if (!ev.target.value) return;
+  $("#setCapWindow").value = ev.target.value;
+  scheduleSave();
+});
+setTimeout(loadWindowList, 1500);
+
+// 心跳：窗口关掉后后台 12 秒内自动退出（不会再有残留进程）
+setInterval(() => { api("ping").catch(() => {}); }, 2500);
+api("ping").catch(() => {});
+
+// 还在跑任务时关窗口，先确认
+window.addEventListener("beforeunload", (ev) => {
+  const e = (S.state || {}).engine || {};
+  if (e.running) {
+    ev.preventDefault();
+    ev.returnValue = "任务还在运行，确定退出？";
+  }
+});
+
+bind("#btnFlashPad", async () => {
+  const img = ($("#setFlashImage").value || "").trim();
+  if (!confirm("烧录会先停手柄服务、板子会重启。确定现在烧？")) return;
+  try {
+    const r = await api("board_flash", [img, ""]);
+    toast(r.ok ? "开始烧录…" : (r.error || "烧录没起来"), !r.ok);
+  } catch (e) { toast(e.message, true); }
+});
+
+bind("#btnKeysDir", async () => {
+  try { await api("folder", ["keys"]); }
+  catch (e) { toast(e.message, true); }
+});
+
+bind("#btnCapFind", async () => {
+  try {
+    toast("正在逐个试设备（含 OBS 虚拟摄像头），最多约 30 秒…");
+    const r = await api("capture_autodetect");
+    if (r && r.ok) toast(`已切到设备 ${r.index}（${r.backend}，亮度 ${r.mean}）`);
+    else toast("没找到能出画面的设备：OBS 虚拟摄像机开了吗？", true);
+  } catch (e) { toast(e.message, true); }
+});
+
+bind("#btnCapProbe", async () => {
+  try {
+    const r = await api("capture_probe");
+    const good = (r.good || []).map((g) => `${g.index}/${g.backend}`).join("、");
+    toast(good ? "可用：" + good : "0-3 号都没有画面", !good);
+  } catch (e) { toast(e.message, true); }
+});
+bind("#btnPadConnect", () => actBtn("#btnPadConnect", "连接中…", async () => {
+  try { await apiOk("pad_connect"); toast("已向手柄服务发起连接"); }
+  catch (e) { toast("连接失败：" + e.message, true); }
+  refreshState();
+}));
+bind("#btnPadTest", () => padTap("A"));
+bind("#btnPadSvcStart", () => actBtn("#btnPadSvcStart", "启动中…", async () => {
+  try {
+    const r = await apiOk("pad_service_start");
+    toast(r.note || "手柄服务已启动，正在等板子连接…");
+    setTimeout(async () => {
+      await refreshState();
+      if (!padConnected()) toast("手柄板子还没连上：检查通电 / 蓝牙 / 串口", true);
+    }, 4000);
+  } catch (e) { toast("启动失败：" + e.message, true); }
+}));
+bind("#btnPadSvcStop", () => actBtn("#btnPadSvcStop", "停止中…", async () => {
+  try { await apiOk("pad_service_stop"); toast("手柄服务已停止"); }
+  catch (e) { toast("停止失败：" + e.message, true); }
+  refreshState();
+}));
+bind("#btnHostCheck", async () => {
+  try {
+    const r = await api("host_check");
+    const ok = r.deps && r.script && r.keys;
+    toast(ok ? "环境就绪" : (r.error || "环境有问题"), !ok);
+  } catch (e) { toast(e.message, true); }
+});
+bind("#btnHostProbe", async () => {
+  try { const r = await api("host_probe"); toast(r.hint || "诊断完成"); } catch (e) { toast(e.message, true); }
+});
+bind("#btnHostStart", () => {
+  if (!S.currentId) { toast("先选一只神兽", true); return; }
+  return actBtn("#btnHostStart", "开房中…", async () => {
+    try { await apiOk("host_start", [S.currentId]); toast("房间已开"); }
+    catch (e) { toast("开房失败：" + e.message, true); }
+    refreshState();
+  });
+});
+bind("#btnHostStop", () => actBtn("#btnHostStop", "关闭中…", async () => {
+  try { await apiOk("host_stop"); toast("房间已关闭"); }
+  catch (e) { toast("关闭失败：" + e.message, true); }
+  refreshState();
+}));
+bind("#btnNextStep", () => actBtn("#btnNextStep", "走一步…", async () => {
+  try { await apiOk("engine_step"); toast("已走一步"); }
+  catch (e) { toast("单步失败：" + e.message, true); }
+}));
+bind("#btnLogDir", () => api("folder", ["logs"]).catch((e) => toast(e.message, true)));
+bind("#btnLogDir2", () => api("folder", ["logs"]).catch((e) => toast(e.message, true)));
+bind("#btnClearLogs", async () => {
+  try { await api("clear_logs"); S.logs = []; renderLogDrawer(); toast("日志已清空"); }
+  catch (e) { toast(e.message, true); }
+});
+
+/* ---------------- 抽屉 ---------------- */
+function openDrawer(kind) {
+  S.drawer = kind;
+  $("#drawerTitle").textContent = kind === "vision" ? "识别调试" : (kind === "keys" ? "手动按键" : "全部日志");
+  $("#drawerVision").hidden = kind !== "vision";
+  $("#drawerKeys").hidden = kind !== "keys";
+  $("#drawerLogs").hidden = kind !== "logs";
+  $("#drawer").classList.add("show");
+  $("#dmask").classList.add("show");
+  $("#drawer").setAttribute("aria-hidden", "false");
+  if (kind === "logs") renderLogDrawer();
+  if (kind === "vision") { setupCanvas(); pollProbe(); }
+}
+function closeDrawer() {
+  S.drawer = "";
+  $("#drawer").classList.remove("show");
+  $("#dmask").classList.remove("show");
+  $("#drawer").setAttribute("aria-hidden", "true");
+  S.rect = null;
+  drawSel();
+}
+$("#drawerClose").addEventListener("click", closeDrawer);
+$("#dmask").addEventListener("click", closeDrawer);
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { closeDrawer(); closePop(); } });
+
+/* 空格 = 主按钮（开始 / 暂停 / 继续）。输入框里打字、抽屉打开时不抢 */
+document.addEventListener("keydown", (ev) => {
+  if (ev.code !== "Space" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const t = ev.target;
+  if (t && t.closest && t.closest("input,textarea,select,button,a,[contenteditable]")) return;
+  if (S.drawer) return;
+  ev.preventDefault();
+  const b = $("#btnPrimary");
+  if (b && !b.disabled) b.click();
+});
+
+bindSpriteButtons();
+bindUpdateButtons();
+refreshSpriteStatus().catch(() => {});
+refreshUpdateStatus().catch(() => {});
+
+bind("#btnNotifyTest", async () => {
+  const nt = $("#btnNotifyTest");
+  if (!nt || nt.dataset.busy === "1") return;
+  const old = nt.textContent;
+  nt.dataset.busy = "1"; nt.disabled = true; nt.textContent = "发送中…";
+  try {
+    if (!S.settingsLoaded) await fillSettings();
+    await api("save_settings", [collectSettings()]);
+    const r = await api("notify_test");
+    if (r && r.ok === false) toast("测试发送失败：" + (r.error || "未知错误"), true);
+    else toast("测试邮件已发送，去 QQ 邮箱看看");
+  } catch (err) {
+    toast("测试发送失败：" + err.message, true);
+  } finally {
+    delete nt.dataset.busy; nt.disabled = false; nt.textContent = old;
+  }
+});
+bind("#btnVision", () => openDrawer("vision"));
+bind("#btnKeys", () => openDrawer("keys"));
+bind("#btnAllLogs", () => openDrawer("logs"));
+
+function renderLogDrawer() {
+  const rows = S.logs.slice(-300);
+  const el = $("#logList");
+  const prevTop = el.scrollTop;
+  const nearBottom = prevTop + el.clientHeight >= el.scrollHeight - 24;
+  el.innerHTML = rows.map((r) => {
+    const lv = String(r.level || "").toLowerCase();
+    const cls = /error/.test(lv) ? "error" : (/warn/.test(lv) ? "warn" : (/ok/.test(lv) ? "ok" : (/act/.test(lv) ? "act" : (/dry/.test(lv) ? "dry" : ""))));
+    const msg = friendlyLog(r.message);
+    if (!msg) return "";
+    return `<div class="lg ${cls}"><time>${esc(r.time)}</time><span>${esc(msg)}</span></div>`;
+  }).join("") || `<div class="empty">还没有日志</div>`;
+  // 翻看历史时不跳走；在底部时才跟随最新
+  el.scrollTop = nearBottom ? el.scrollHeight : prevTop;
+}
+
+/* ---------------- 识别调试 ---------------- */
+function setupCanvas() {
+  const img = $("#vPrev"), cv = $("#vCanvas");
+  const fit = () => {
+    cv.width = img.clientWidth || 1;
+    cv.height = img.clientHeight || 1;
+    drawSel();
+  };
+  img.onload = fit;
+  window.addEventListener("resize", fit);
+  fit();
+}
+
+let _drag = null;
+function canvasPoint(ev) {
+  const cv = $("#vCanvas"), r = cv.getBoundingClientRect();
+  return { x: ev.clientX - r.left, y: ev.clientY - r.top, w: r.width, h: r.height };
+}
+
+$("#vCanvas").addEventListener("mousedown", (ev) => {
+  ev.preventDefault();
+  const p = canvasPoint(ev);
+  _drag = { x0: p.x, y0: p.y, x: p.x, y: p.y };
+  drawSel(_drag);
+});
+window.addEventListener("mousemove", (ev) => {
+  if (!_drag) return;
+  const p = canvasPoint(ev);
+  _drag.x = Math.max(0, Math.min(p.w, p.x));
+  _drag.y = Math.max(0, Math.min(p.h, p.y));
+  drawSel(_drag);
+});
+window.addEventListener("mouseup", () => {
+  if (!_drag) return;
+  const d = _drag;
+  _drag = null;
+  const cv = $("#vCanvas");
+  const x = Math.min(d.x0, d.x), y = Math.min(d.y0, d.y), w = Math.abs(d.x - d.x0), h = Math.abs(d.y - d.y0);
+  if (w < 6 || h < 6) { S.rect = null; drawSel(); $("#btnSample").disabled = true; $("#vHint").textContent = "框太小了，再拖一次"; return; }
+  const kx = 1920 / cv.width, ky = 1080 / cv.height;
+  S.rect = [Math.round(x * kx), Math.round(y * ky), Math.round(w * kx), Math.round(h * ky)];
+  $("#btnSample").disabled = false;
+  $("#vHint").textContent = `已选 ${S.rect[2]}×${S.rect[3]}（原图坐标 ${S.rect[0]},${S.rect[1]}）→ 填名字后采样`;
+  drawSel(d);
+});
+
+function drawSel(d) {
+  const cv = $("#vCanvas");
+  if (!cv) return;
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (!d) return;
+  const x = Math.min(d.x0, d.x), y = Math.min(d.y0, d.y), w = Math.abs(d.x - d.x0), h = Math.abs(d.y - d.y0);
+  const cs = getComputedStyle(document.documentElement);
+  ctx.fillStyle = (cs.getPropertyValue("--brand-dim") || "").trim() || "rgba(124,108,255,.18)";
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = (cs.getPropertyValue("--brand") || "").trim() || "#7C6CFF";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+}
+
+$("#btnSample").addEventListener("click", async () => {
+  if (!S.rect) return;
+  const name = $("#vName").value.trim();
+  if (!name) { toast("先填标签名", true); $("#vName").focus(); return; }
+  try {
+    await api("label_sample", [name, S.rect[0], S.rect[1], S.rect[2], S.rect[3], Number($("#vTh").value) || 94]);
+    toast("已采样：" + name);
+    S.rect = null;
+    drawSel();
+    $("#btnSample").disabled = true;
+    $("#vHint").textContent = "采样成功，可以接着框下一个";
+    $("#vName").value = "";
+    pollProbe();
+  } catch (err) { toast(err.message, true); }
+});
+
+$("#btnReloadLabels").addEventListener("click", async () => {
+  try { const r = await api("labels_reload"); toast(`已重载 ${ (r.labels || []).length } 个标签`); pollProbe(); }
+  catch (err) { toast(err.message, true); }
+});
+
+function renderScores(scores) {
+  const rows = Object.entries(scores).sort((a, b) => b[1].score - a[1].score).slice(0, 12);
+  $("#vCount").textContent = `${Object.keys(scores).length} 个标签`;
+  $("#vScores").innerHTML = rows.map(([k, v]) => {
+    const hit = v.score >= (v.threshold ?? 94);
+    const pct = Math.max(2, Math.min(100, Math.round(v.score)));
+    return `<div class="scorerow ${hit ? "hit" : ""}"><span>${esc(k)}</span>
+      <div class="track"><i style="width:${pct}%"></i></div><em>${Math.round(v.score)}</em></div>`;
+  }).join("") || `<div class="empty">没有得分（先确认采集有画面）</div>`;
+}
+
+/* 手动按键 */
+$("#keys").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("button[data-k]");
+  if (!b || b.disabled) return;
+  b.classList.add("hot");
+  setTimeout(() => b.classList.remove("hot"), 160);
+  await padTap(b.dataset.k, true);
+});
+
+/* ---------------- 启动 ---------------- */
+(function main() {
+  const h = (location.hash || "").replace("#", "");
+  if (h === "mons") S.page = "plan";
+  else if (["run", "plan", "settings"].includes(h)) S.page = h;
+  go(S.page);
+  loadProfiles(true);
+  refreshState();
+  startPreview();
+  pollLogs();
+})();
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/* ---------------- 摇杆 ---------------- */
+function bindStick(id) {
+  const box = document.getElementById(id);
+  if (!box) return;
+  const knob = box.querySelector(".knob");
+  let active = false, seq = 0, last = 0;
+  const R = () => box.clientWidth / 2 - 12;
+  const send = (x, y) => {
+    const now = Date.now();
+    if (now - last < 55) return;
+    last = now;
+    api("pad_axis", [box.dataset.side, Number(x.toFixed(2)), Number(y.toFixed(2))]).catch(() => {});
+  };
+  const move = (ev) => {
+    if (!active) return;
+    const r = box.getBoundingClientRect();
+    let dx = ev.clientX - (r.left + r.width / 2);
+    let dy = ev.clientY - (r.top + r.height / 2);
+    const max = R(), d = Math.hypot(dx, dy);
+    if (d > max) { dx = dx / d * max; dy = dy / d * max; }
+    knob.style.transform = `translate(${dx}px, ${dy}px)`;
+    send(dx / max, -dy / max);   // 上为正
+    ev.preventDefault();
+  };
+  const up = () => {
+    if (!active) return;
+    active = false;
+    knob.style.transform = "translate(0,0)";
+    api("pad_axis", [box.dataset.side, 0, 0]).catch(() => {});
+  };
+  box.addEventListener("pointerdown", (ev) => {
+    active = true; box.setPointerCapture(ev.pointerId); move(ev);
+  });
+  box.addEventListener("pointermove", move);
+  box.addEventListener("pointerup", up);
+  box.addEventListener("pointercancel", up);
+  box.addEventListener("lostpointercapture", up);
+}
+bindStick("stickL");
+bindStick("stickR");
+
+/* ---------------- 运行中：锁设置 / 页面气泡 ---------------- */
+const RUNLOCK = ["#capMode", "#capSource", "#capBackend", "#setCapDevice", "#setCapWindow",
+  "#setCapIndex", "#setCapSize", "#setCapFps", "#btnCapStart", "#btnCapRestart", "#btnCapFind",
+  "#btnPadSvcStart", "#btnPadSvcStop", "#btnFlashPad", "#padAutostart",
+  "#hostMode", "#btnHostStart", "#btnHostStop", "#setHostName", "#setHostLeave",
+  "#setHostRadio", "#setHostKeys", "#setHostExtra", "#hostAuto", "#setLairTimeout"];
+RUNLOCK.forEach((sel) => { const el = $(sel); if (el) el.setAttribute("data-runlock", "1"); });
+
+document.addEventListener("click", (ev) => {
+  const t = ev.target.closest("[data-runlock]");
+  if (!t) return;
+  const e = (S.state || {}).engine || {};
+  if (!e.running) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  toast("正在运行，不允许调试", true);
+}, true);
+
+function applyRunLock(s) {
+  const running = !!((s.engine || {}).running);
+  const page = document.getElementById("page-settings");
+  if (page) page.classList.toggle("locked", running);
+  document.querySelectorAll("[data-runlock]").forEach((el) => {
+    if (el.matches("input,button,select,textarea")) el.disabled = running;
+    el.classList.toggle("locked", running);
+  });
+}
+
+function renderRunBubble(s) {
+  const bub = document.getElementById("runBubble");
+  if (!bub) return;
+  const e = (s.engine || {}).engine || (s.engine || {});
+  const eng = s.engine || {};
+  const show = !!eng.running && S.page !== "run";
+  bub.hidden = !show;
+  if (!show) return;
+  const bits = [eng.paused ? "已暂停" : "运行中", eng.state || "…"];
+  if (eng.next_hint) bits.push(eng.next_hint);
+  bub.textContent = bits.join(" · ");
+}
+
+
+/* ---------------- 种子池拖到批次 ---------------- */
+document.addEventListener("dragstart", (ev) => {
+  const t = ev.target.closest(".enct[data-enc]");
+  if (!t) return;
+  ev.dataTransfer.setData("text/plain", t.dataset.enc);
+  ev.dataTransfer.effectAllowed = "copy";
+  t.classList.add("dragging");
+});
+document.addEventListener("dragend", (ev) => {
+  const t = ev.target.closest(".enct");
+  if (t) t.classList.remove("dragging");
+  document.querySelectorAll(".node.drop").forEach((n) => n.classList.remove("drop"));
+});
+document.addEventListener("dragover", (ev) => {
+  const n = ev.target.closest(".node[data-drop]");
+  if (!n) return;
+  ev.preventDefault();
+  ev.dataTransfer.dropEffect = "copy";
+  n.classList.add("drop");
+});
+document.addEventListener("dragleave", (ev) => {
+  const n = ev.target.closest(".node[data-drop]");
+  if (n && !n.contains(ev.relatedTarget)) n.classList.remove("drop");
+});
+document.addEventListener("drop", (ev) => {
+  const n = ev.target.closest(".node[data-drop]");
+  if (!n) return;
+  ev.preventDefault();
+  n.classList.remove("drop");
+  const id = Number(ev.dataTransfer.getData("text/plain") || 0);
+  const p = ensureCurrent();
+  if (!p || !id) return;
+  p.nodes[Number(n.dataset.drop)].encounter = id;
+  markDirty();
+  renderPlan();
+});
+
+
+/* 固定图标：点一下露出删除，点 × 移除 */
+document.addEventListener("click", (ev) => {
+  const un = ev.target.closest("[data-unpin]");
+  if (un) {
+    const cur = ensureCurrent();
+    if (cur) {
+      cur.nodes[Number(un.dataset.unpin)].encounter = 0;
+      markDirty();
+      renderPlan();
+    }
+    ev.stopPropagation();
+    ev.preventDefault();
+    return;
+  }
+  const pin = ev.target.closest(".pinned");
+  if (pin) {
+    pin.classList.toggle("open");
+    ev.stopPropagation();
+  }
+}, true);
+
+
+/* 精灵球浮层：点一颗就切换 */
+document.addEventListener("click", (ev) => {
+  const chip = ev.target.closest(".ballpop .ballchip");
+  if (!chip) return;
+  const cur = ensureCurrent();
+  if (!cur) return;
+  const scope = chip.dataset.scope, idx = Number(chip.dataset.idx || 0);
+  const name = chip.dataset.ball;
+  if (scope === "final") cur.final.ball_name = name;
+  else cur.nodes[idx].ball_name = name;
+  markDirty();
+  closeBallPop();
+  updateBallBtn(scope, idx);
+  ev.stopPropagation();
+}, true);
+window.addEventListener("resize", () => { if (ballPopOpen) closeBallPop(); });
+
+
+/* 任何滚动都收起选球浮层 */
+document.addEventListener("scroll", () => { if (ballPopOpen) closeBallPop(); }, true);
+
+
+/* 窄窗口的迷你条：复用主按钮逻辑，只做显示 */
+function renderMini(s, e) {
+  const st = document.getElementById("mState");
+  if (!st) return;
+  st.textContent = e.running ? (e.paused ? "已暂停" : "运行中") : "空闲";
+  const sub = document.getElementById("mSub");
+  if (sub) sub.textContent = ($("#nextText") || {}).textContent || "等待开始";
+  const runs = document.getElementById("mRuns"), shiny = document.getElementById("mShiny");
+  if (runs) runs.textContent = String((S.stats || {}).runs ?? 0);
+  if (shiny) shiny.textContent = String((S.stats || {}).shinies ?? 0);
+  const run = document.getElementById("mBtnRun");
+  if (run) run.textContent = e.running ? (e.paused ? "继续" : "暂停") : "开始";
+  const log = document.getElementById("mLog");
+  if (log) {
+    const last = (S.logs || []).slice(-3).reverse();
+    log.innerHTML = last.map((r) => `<li><i>${fmtClock(r.time)}</i>${esc(String(r.message).slice(0, 60))}</li>`).join("");
+  }
+}
+function fmtClock(t) {
+  if (typeof t === "string" && t) return t.length >= 16 ? t.slice(11, 16) : t;
+  if (typeof t === "number" && t) {
+    const d = new Date(t < 1e12 ? t * 1000 : t);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+// 旧版 .mini 小窗已移除，小窗按钮统一走 mpRun / mpStop（见 bindMini）
+if ($("#mBtnRun")) $("#mBtnRun").addEventListener("click", () => $("#btnPrimary").click());
+if ($("#mBtnStop")) $("#mBtnStop").addEventListener("click", () => $("#btnSecondary").click());
+
+
+/* ===== 小窗口挂机模式 ===== */
+function syncMiniLayout(force) {
+  // 只有「用户显式开启」才进小窗；不再因为窗口窄就自动锁在小窗里，
+  // 否则点退出时系统窗口还没恢复宽度，会被窄窗口判断又拉回小窗 —— 这就是之前退不出去的原因。
+  const on = (force === undefined) ? !!S.mini : !!force;
+  document.documentElement.dataset.mini = on ? "1" : "0";
+  const mp = document.getElementById("miniPage");
+  if (mp) mp.hidden = !on;
+  // dock 的白色滑块要重新量：dock 隐藏时 rect 是 0，回到大窗后必须重算，
+  // 否则选中块宽度 0，深色文字压在黑底上就看不清了。
+  [0, 120, 400].forEach((ms) => setTimeout(() => {
+    try { moveDockGlow(); } catch (e) { /* 忽略 */ }
+  }, ms));
+  return on;
+}
+S.pinTop = localStorage.getItem("dsh.pinTop") === "1";   // 默认不置顶
+
+function applyPinTop() {
+  const b = document.getElementById("mpPin");
+  if (b) b.classList.toggle("on", !!S.pinTop);
+  if (S.mini) {
+    try { api("mini_window", [true, !!S.pinTop]); } catch (e) { /* 忽略 */ }
+  }
+}
+
+function setMini(on) {
+  S.mini = !!on;
+  // 先本地切换布局，再让后端改窗口尺寸；退出时不会被 resize 的窄判断拽回小窗
+  syncMiniLayout(!!on);
+  if (on) {
+    try { closeDrawer(); } catch (e) { /* 未初始化 */ }
+    try { closePop(); } catch (e) { /* 未初始化 */ }
+    try { closeBallPop(); } catch (e) { /* 未初始化 */ }
+    try { closeCfg(); } catch (e) { /* 未初始化 */ }
+  } else {
+    const mp = document.getElementById("miniPage");
+    if (mp) mp.hidden = true;
+  }
+  try { api("mini_window", [!!on, !!S.pinTop]); } catch (e) { /* 忽略 */ }
+  if (on) renderMiniPage(S.state || {}, ((S.state || {}).engine) || {});
+  [0, 160, 420].forEach((ms) => setTimeout(() => {
+    try { moveDockGlow(); } catch (e) { /* 忽略 */ }
+  }, ms));
+}
+function friendlyLog(msg) {
+  let t = String(msg || "").trim();
+  // 过滤纯技术日志（ESP32/串口/会话密钥之类，只留在后台 engine.log）
+  if (/host \[|\[esp32\]|usbwatch|healthy|stalled|SessionKeys|comm id|scene \d|verbose/i.test(t)) return "";
+  t = t.replace(/^\[[^\]]+\]\s*/, "");          // 去掉 [padservice] / [cap] 前缀
+  const map = [
+    [/开房程序没在跑.*重新拉起/, "开房程序已启动"],
+    [/已拉起.*pad\.service/i, "手柄服务已启动"],
+    [/让服务连板子失败|board did not answer/i, "手柄板子没响应，正在重试…"],
+    [/没找到.*POKELDN PAD|no POKELDN PAD found/i, "没找到手柄板子：检查通电和蓝牙"],
+    [/让服务连板子失败: no POKELDN PAD found/i, "没找到手柄板子：检查通电和蓝牙"],
+    [/采集卡已启动/, "采集卡已启动"],
+    [/listening on 127\.0\.0\.1/, "手柄服务已就绪"],
+    [/窗口已关闭/, "窗口已关闭"],
+    [/没认出|认不出/, "画面没认出来，已停下"],
+    [/已停止/, "已停止"],
+  ];
+  for (const [re, to] of map) { if (re.test(t)) return to; }
+  return t.slice(0, 90);
+}
+
+const PHASE_DESC = {
+  "洞口准备": "存档 / 选宝可梦 → 按下「大家一起挑战」之前",
+  "匹配中": "按下「大家一起挑战」→ 切到选租借页之前",
+  "选租借": "选租借页 → 大家一起出发",
+  "分岔选路": "选路页出现 → 按下投票（有 NPC 事件先处理）",
+  "事件": "选路后 / 第 3 批战斗后，路上的研究员、背包客、树果",
+  "战斗中": "事件或选路结束 → 出现「是否捕捉」之前",
+  "处理宝可梦": "捕捉提示 → 替换界面消失",
+  "结算": "结算列表 → 闪光检查 / 带走 / 离开",
+  "收尾": "离开后推进到洞口，准备下一趟",
+};
+
+function renderMiniPage(s, e) {
+  const st = document.getElementById("mpState");
+  if (!st) return;
+  const on = !!e.running, paused = !!e.paused;
+  const cap = s.capture || {}, pad = s.pad || {};
+  const okCap = !!(cap.running && cap.signal);
+  const okPad = !!pad.connected;
+  const okPlan = !!activeProfile();
+  const missing = [];
+  if (!okCap) missing.push("采集没画面");
+  if (!okPad) missing.push("手柄没连");
+  if (!okPlan) missing.push("未选方案");
+  const readyOK = missing.length === 0;
+  st.textContent = on ? (paused ? "已暂停" : "运行中") : (e.error ? "已停止" : "空闲");
+  // 顶部状态胶囊：不可开始 / 可开始 / 运行中 / 处理运行错误
+  const pill = document.getElementById("mpPill");
+  if (pill) {
+    let text = "不可开始", cls = "no";
+    if (on) { text = paused ? "已暂停" : "运行中"; cls = "run"; }
+    else if (e.error) { text = "处理运行错误"; cls = "err"; }
+    else if (readyOK) { text = "可开始"; cls = "ok"; }
+    pill.textContent = text;
+    pill.className = "mp-pill " + cls;
+  }
+  // 就绪条（未开始时显示）
+  const rdy = document.getElementById("mpReady");
+  const rt = document.getElementById("mpReadyText");
+  if (rdy && rt) {
+    rdy.className = "mp-ready " + (readyOK ? "ok" : "bad");
+    rt.textContent = on ? (paused ? "已暂停" : "运行中") : (readyOK ? "可以开始" : "还不能开始：" + missing.join(" · "));
+  }
+  const dot = document.getElementById("mpDot");
+  if (dot) { dot.className = "mp-dot" + (on ? (paused ? " paused" : " run") : ""); }
+  const card = document.querySelector(".minipage");
+  if (card) card.classList.toggle("live", on && !paused);
+  const see = [...(S.logs || [])].reverse().find((r) => /see/i.test(r.level));
+  // 趟数 / seed
+  const trip = document.getElementById("mpTrip"), seedEl = document.getElementById("mpSeed");
+  const mon = activeProfile();
+  if (trip) trip.textContent = `这一趟：${on ? "第 " + ((e.trips || 0) + 1) + " 趟" : (e.trips ? "已跑 " + e.trips + " 趟" : "未开始")}`;
+  if (seedEl) {
+    const sd = mon && String(mon.seed || "").trim();
+    seedEl.textContent = sd ? "seed " + sd.slice(0, 12) + (sd.length > 12 ? "…" : "") : "";
+  }
+  // 阶段（只显示当前阶段，不带“刚做”）
+  const live = document.getElementById("mpLive");
+  if (live) live.innerHTML = `阶段：<b>${esc(e.phase || "空闲")}</b>`;
+  // 错误说明（只在有错误时显示）
+  const why = document.getElementById("mpWhy");
+  if (why) {
+    const errTxt = String(e.error || "").trim();
+    if (errTxt) { why.hidden = false; why.textContent = "⚠ " + errTxt.slice(0, 80); }
+    else { why.hidden = true; why.textContent = ""; }
+  }
+  // 进度条
+  renderSteps(document.getElementById("mpProg"), e.stage_step);
+  const page = document.querySelector(".minipage");
+  if (page) { page.classList.toggle("mini-idle", !on); page.classList.toggle("mini-run", on); }
+
+  const rec = document.getElementById("mpRecog");
+  if (rec) {
+    const dlg = (e.dialog && e.dialog.text) ? String(e.dialog.text) : "";
+    rec.textContent = dlg ? "对话：" + dlg.slice(0, 46)
+      : (see ? "识别：" + String(see.message).replace(/^[^·]*·\s*/, "").slice(0, 46) : "识别：—");
+  }
+  // 当前操作（大字）
+  const next = document.getElementById("mpNext");
+  if (next) next.textContent = on ? (e.detail || "推进中…") : "点「开始」开始刷闪";
+  // 下一步预期
+  const wait = document.getElementById("mpWait");
+  if (wait) {
+    wait.textContent = on
+      ? "下一步：" + (e.next_hint || "等待画面变化…")
+      : "下一步：进洞 → 选路 → 战斗 → 结算";
+  }
+  const runs = document.getElementById("mpRuns"), shiny = document.getElementById("mpShiny");
+  const stat = (s && s.stats) || (S.state && S.state.stats) || {};
+  if (runs) runs.textContent = String(stat.runs ?? (S.stats || {}).runs ?? 0);
+  if (shiny) shiny.textContent = String(stat.shinies ?? (S.stats || {}).shinies ?? 0);
+  const tm = document.getElementById("mpTimeTop");
+  if (tm) tm.textContent = fmtDur(e.elapsed || 0);
+  const mt = document.getElementById("mpTotalTop");
+  if (mt) mt.textContent = fmtDur(e.session_elapsed || 0);
+  const w = document.getElementById("mpWins");
+  if (w) w.textContent = String(e.wins ?? 0);
+  const f = document.getElementById("mpFails");
+  if (f) f.textContent = String(e.fails ?? 0);
+  const mc = document.getElementById("mpCounts");
+  if (mc) mc.textContent = `重开 ${e.recoveries ?? 0}`;
+
+  const run = document.getElementById("mpRun");
+  if (run) {
+    run.textContent = on ? (paused ? "继续" : "暂停") : "开始";
+    run.classList.toggle("pause", on && !paused);
+  }
+  const stopB = document.getElementById("mpStop");
+  if (stopB) {
+    stopB.disabled = !on;
+    stopB.classList.toggle("stop", on);
+  }
+  const log = document.getElementById("mpLog");
+  if (log) {
+    log.innerHTML = (S.logs || []).slice(-9).reverse()
+      .map((r) => ({ t: friendlyLog(r.message), time: r.time }))
+      .filter((x) => x.t)
+      .slice(0, 4)
+      .map((x) => `<li><i>${fmtClock(x.time)}</i>${esc(x.t)}</li>`).join("");
+  }
+
+  // ===== 总进度环 + 预计剩余：小窗核心就是「一眼知道跑到哪了」 =====
+  let pct = 0;
+  if (on) {
+    // 后端只在“距上次更新满 5 秒后的第一次操作”重算，前端直接用结果，避免每帧乱跳。
+    pct = Math.max(0, Math.min(99, Number(e.progress || 0)));
+    if (/结算|收尾/.test(String(e.phase || ""))) pct = Math.max(pct, 96);
+  } else if ((e.trips || 0) > 0 && !e.error) {
+    pct = 100;
+  }
+  const ring = document.getElementById("mpRing");
+  if (ring) ring.style.strokeDashoffset = String(326.73 * (1 - pct / 100));
+  const pctEl = document.getElementById("mpPct");
+  if (pctEl) pctEl.textContent = Math.round(pct) + "%";
+  const eta = document.getElementById("mpEta");
+  if (eta) {
+    if (!on) {
+      eta.textContent = e.error ? "已停止 · 看日志" : ((e.trips || 0) > 0 ? "本趟已结束" : "等待开始");
+    } else if (paused) {
+      eta.textContent = "已暂停";
+    } else if (pct < 14) {
+      eta.textContent = "刚起步，正在进洞";
+    } else {
+      const el = Number(e.elapsed || 0);
+      const remain = Math.round(el / (pct / 100) - el);
+      eta.textContent = remain > 5 ? `预计还剩 ${fmtDur(remain)}` : "收尾中，马上下一趟";
+    }
+  }
+  // 状态变化闪一下；趟数/闪光变化弹一下
+  if (st) {
+    const now = st.textContent;
+    if (S._mpState && S._mpState !== now) {
+      st.classList.remove("flash");
+      void st.offsetWidth;
+      st.classList.add("flash");
+    }
+    S._mpState = now;
+  }
+  const bump = (id, val) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    S._mpBump = S._mpBump || {};
+    if (S._mpBump[id] !== undefined && S._mpBump[id] !== val) {
+      el.classList.remove("bump");
+      void el.offsetWidth;
+      el.classList.add("bump");
+    }
+    S._mpBump[id] = val;
+  };
+  bump("mpRuns", String(stat.runs ?? 0));
+  bump("mpShiny", String(stat.shinies ?? 0));
+}
+async function refreshUpdateStatus() {
+  const hint = document.getElementById("updateHint");
+  if (!hint) return;
+  try {
+    const r = await api("update_status");
+    const btn = document.getElementById("btnUpdateInstall");
+    if (!r.installed) {
+      hint.textContent = "便携版不支持在线更新，请手动下载新版压缩包。";
+      if (btn) btn.disabled = true;
+      return;
+    }
+    if (r.status === "available") {
+      hint.textContent = `发现新版本 v${r.latest}（当前 v${r.current}）`;
+      if (btn) btn.disabled = false;
+    } else if (r.status === "up_to_date") {
+      hint.textContent = `当前已是最新版本（v${r.current}）`;
+      if (btn) btn.disabled = true;
+    } else if (r.status === "downloading") {
+      hint.textContent = `正在下载更新… ${r.progress ?? 0}%`;
+      if (btn) btn.disabled = true;
+      setTimeout(refreshUpdateStatus, 1200);
+    } else if (r.status === "error") {
+      hint.textContent = "更新失败：" + (r.error || "未知错误");
+      if (btn) btn.disabled = true;
+    } else {
+      hint.textContent = `当前版本 v${r.current}，可检查更新。`;
+      if (btn) btn.disabled = true;
+    }
+  } catch (err) {
+    hint.textContent = "读取更新状态失败";
+  }
+}
+
+function bindUpdateButtons() {
+  const check = document.getElementById("btnUpdateCheck");
+  if (check) check.addEventListener("click", async () => {
+    try {
+      const r = await api("update_check");
+      if (r && r.ok === false) toast(r.error || "检查失败", true);
+      else if (r.has_update) toast(`发现新版本 v${r.latest}`);
+      else toast("当前已是最新版本");
+      refreshUpdateStatus();
+    } catch (err) { toast("检查失败：" + err.message, true); }
+  });
+  const ins = document.getElementById("btnUpdateInstall");
+  if (ins) ins.addEventListener("click", async () => {
+    try {
+      const r = await api("update_install");
+      if (r && r.ok === false) toast(r.error || "安装失败", true);
+      else toast("开始下载更新，完成后程序会重启…");
+      refreshUpdateStatus();
+    } catch (err) { toast("安装失败：" + err.message, true); }
+  });
+}
+
+async function refreshSpriteStatus() {
+  const el = document.getElementById("spriteStat");
+  if (!el) return;
+  try {
+    const r = await api("sprite_status");
+    el.textContent = `${r.present ?? 0} / ${r.total ?? 0}`;
+    const btn = document.getElementById("btnSpriteDl");
+    if (btn) {
+      btn.disabled = !!r.running;
+      btn.textContent = r.running
+        ? `下载中 ${r.done ?? 0}/${r.total ?? 0}`
+        : "下载缺失图片";
+    }
+    if (r.running) setTimeout(refreshSpriteStatus, 1200);
+  } catch (err) {
+    el.textContent = "读取失败";
+  }
+}
+
+function bindSpriteButtons() {
+  const dl = document.getElementById("btnSpriteDl");
+  if (dl) dl.addEventListener("click", async () => {
+    try {
+      const r = await api("sprite_download");
+      if (r && r.ok === false) toast(r.error || "启动下载失败", true);
+      else toast("开始下载宝可梦图片…");
+      refreshSpriteStatus();
+    } catch (err) { toast("下载失败：" + err.message, true); }
+  });
+  const cl = document.getElementById("btnSpriteClear");
+  if (cl) cl.addEventListener("click", async () => {
+    try {
+      const r = await api("sprite_clear");
+      toast(`已清空 ${r.removed ?? 0} 张图片`);
+      refreshSpriteStatus();
+    } catch (err) { toast("清空失败：" + err.message, true); }
+  });
+}
+
+function isPadSheetOpen() {
+  const sh = document.getElementById("mpSheet");
+  return !!(sh && sh.classList.contains("open"));
+}
+
+function openPadSheet(on) {
+  const sh = document.getElementById("mpSheet");
+  const mask = document.getElementById("mpMask");
+  const btn = document.getElementById("mpKeys");
+  if (!sh) return;
+  if (on) {
+    sh.hidden = false;
+    if (mask) { mask.hidden = false; requestAnimationFrame(() => mask.classList.add("open")); }
+    requestAnimationFrame(() => sh.classList.add("open"));
+    if (btn) btn.classList.add("hot");
+  } else {
+    sh.classList.remove("open");
+    if (mask) {
+      mask.classList.remove("open");
+      setTimeout(() => { if (!mask.classList.contains("open")) mask.hidden = true; }, 200);
+    }
+    setTimeout(() => { if (!sh.classList.contains("open")) sh.hidden = true; }, 260);
+    if (btn) btn.classList.remove("hot");
+  }
+}
+
+function bindMini() {
+  applyPinTop();
+  const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener("click", fn); };
+  on("btnMini", () => setMini(!S.mini));
+  on("mpExit", () => setMini(false));
+  on("mpRun", () => {
+    const b = $("#btnPrimary");
+    if (b && b.disabled) {
+      toast(b.title || "还不能开始：检查采集卡、手柄和方案", true);
+      return;
+    }
+    b.click();
+  });
+  on("mpStop", () => $("#btnSecondary").click());
+  on("mpKeys", () => openPadSheet(!isPadSheetOpen()));
+  on("mpRfCap", async () => {
+    const b = document.getElementById("mpRfCap");
+    if (!b || b.classList.contains("busy")) return;
+    b.classList.add("busy");
+    try { await apiOk("capture_restart"); toast("已重连采集卡"); }
+    catch (e) { toast("重连采集失败：" + e.message, true); }
+    finally { setTimeout(() => b.classList.remove("busy"), 2500); }
+    setTimeout(() => refreshState().catch(() => {}), 1500);
+  });
+  on("mpRfPad", async () => {
+    const b = document.getElementById("mpRfPad");
+    if (!b || b.classList.contains("busy")) return;
+    b.classList.add("busy");
+    try {
+      const st = (S.state && S.state.pad_service) || {};
+      if (!st.running) await apiOk("pad_service_start");
+      else await apiOk("pad_connect");
+      toast("已让手柄服务去连板子");
+    } catch (e) { toast("重连手柄失败：" + e.message, true); }
+    finally { setTimeout(() => b.classList.remove("busy"), 2500); }
+    setTimeout(() => refreshState().catch(() => {}), 2500);
+  });
+  on("mpMore", () => {
+    const page = document.querySelector(".minipage");
+    if (!page) return;
+    page.classList.toggle("expanded");
+    const b = document.getElementById("mpMore");
+    if (b) b.classList.toggle("on", page.classList.contains("expanded"));
+  });
+  on("mpBt", () => restartBluetooth(document.getElementById("mpBt")));
+  on("mpPin", () => {
+    S.pinTop = !S.pinTop;
+    try { localStorage.setItem("dsh.pinTop", S.pinTop ? "1" : "0"); } catch (e) { /* 忽略 */ }
+    applyPinTop();
+    toast(S.pinTop ? "小窗已置顶（Alt+Tab 切到别的窗口时它还会在上面）" : "已取消置顶（可以正常 Alt+Tab 切换）");
+  });
+  on("mpSheetX", () => openPadSheet(false));
+  on("mpMask", () => openPadSheet(false));
+  const sheet = document.getElementById("mpSheet");
+  if (sheet) {
+    sheet.addEventListener("click", (ev) => {
+      const b = ev.target.closest("[data-tap]");
+      if (!b) return;
+      b.classList.add("hot");
+      setTimeout(() => b.classList.remove("hot"), 160);
+      padTap(b.dataset.tap, true);
+    });
+  }
+}
+bindMini();
+setTimeout(() => { fillSettings().catch(() => {}); }, 400);
+window.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && S.mini) setMini(false);
+});
+
+
+/* ===== 小窗画面：可收起/展开 ===== */
+S.mv = localStorage.getItem("dsh.miniVideo") === "1";   // 默认不显示画面
+function setMiniVideo(on) {
+  S.mv = !!on;
+  try { localStorage.setItem("dsh.miniVideo", on ? "1" : "0"); } catch (e) { /* 忽略 */ }
+  // 小窗点「画面」时，如果大窗预览是关的，顺手把预览链打开；
+  // 否则按钮亮了却一直没有帧，看起来像坏了。
+  if (on && !S.previewOn) {
+    S.previewOn = true;
+    try { localStorage.setItem("dsh.preview", "1"); } catch (e) { /* 忽略 */ }
+    applyPreviewOff();
+    startPreview();
+    const sw = document.getElementById("swPreview");
+    if (sw) sw.checked = true;
+  }
+  const page = document.querySelector(".minipage");
+  const btn = document.getElementById("mpVtoggle");
+  if (page) page.classList.toggle("novid", !on);
+  if (btn) btn.classList.toggle("on", on);
+  const vn = document.getElementById("mpVnone"), mf = document.getElementById("mpFrame");
+  if (vn && mf && on) vn.hidden = !!mf.src;
+}
+(function () {
+  const btn = document.getElementById("mpVtoggle");
+  if (btn) btn.addEventListener("click", () => setMiniVideo(!S.mv));
+  setMiniVideo(S.mv);
+})();
+
+
+/* 窄窗口自动进小窗布局，拉大自动回大窗口 */
+syncMiniLayout();
+let miniTimer = 0;
+window.addEventListener("resize", () => {
+  clearTimeout(miniTimer);
+  miniTimer = setTimeout(() => syncMiniLayout(), 120);
+});
+
+
+bind("#btnDialogDir", async () => {
+  try { await api("folder", ["dialog"]); } catch (e) { toast(e.message, true); }
+});
+
+
+/* 对话采集开关（截图 + dialog.jsonl） */
+(function () {
+  const el = document.getElementById("swDialogCap");
+  if (!el) return;
+  el.addEventListener("change", async () => {
+    const on = !!el.checked;
+    try {
+      await api("dialog_capture", [on]);
+      toast(on ? "对话采集已开启" : "对话采集已关闭");
+    } catch (e) {
+      el.checked = !on;
+      toast(e.message, true);
+    }
+  });
+})();
+
+
+/* 结算前闪光检查开关 */
+(function () {
+  const el = document.getElementById("swShinyCheck");
+  if (!el) return;
+  el.addEventListener("change", async () => {
+    const on = !!el.checked;
+    try {
+      await api("save_settings", [{ flow: { shiny_check: on } }]);
+      S.settingsLoaded = false;
+      toast(on ? "结算前闪光检查：开" : "结算前闪光检查：关");
+    } catch (e) {
+      el.checked = !on;
+      toast(e.message, true);
+    }
+  });
+})();
+
+
+/* 界面预览开关 */
+(function () {
+  const el = document.getElementById("swPreview");
+  applyPreviewOff();
+  if (!el) return;
+  el.addEventListener("change", () => {
+    S.previewOn = !!el.checked;
+    localStorage.setItem("dsh.preview", S.previewOn ? "1" : "0");
+    applyPreviewOff();
+    if (S.previewOn) startPreview();
+    toast(S.previewOn ? "界面预览：开" : "界面预览：关（识别照常，用 OBS 看画面）");
+  });
+})();
+
+
+/* 配置抽屉：点「闪光」数字 → 程序内闪光画廊（不再弹资源管理器） */
+(function () {
+  const box = document.getElementById("pStats");
+  if (!box) return;
+  box.addEventListener("click", (ev) => {
+    const el = ev.target.closest("[data-cap]");
+    if (!el) return;
+    const mon = S.current || activeProfile();
+    openShots(mon ? mon.name : "");
+  });
+})();
+
+/* 运行页：当前宝可梦卡 → 打开它的配置抽屉 */
+(function () {
+  const card = document.getElementById("curMonCard");
+  if (!card) return;
+  card.addEventListener("click", () => {
+    const p = activeProfile();
+    if (!p) { go("plan"); return; }
+    selectProfile(p.id);
+  });
+})();
+
+/* 启动唯一的轮询链 */
+startPolling();

@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html class="no-glow" lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>极巨大冒险 · 自动刷闪</title>
+<link rel="stylesheet" href="style.css">
+<script>
+  // 主题要在首帧之前定下来，否则会闪一下
+  try {
+    var _t = localStorage.getItem("gd_theme");
+    if (_t === "light" || _t === "dark") document.documentElement.dataset.theme = _t;
+  } catch (e) {}
+</script>
+</head>
+<body>
+
+<!-- ================= 顶栏 ================= -->
+<header class="top">
+  <div class="tleft">
+    <button class="brand" id="brand" type="button" title="回到运行页">
+      <span class="ball" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"/><path d="M2.8 12h18.4"/><circle cx="12" cy="12" r="3.1" fill="currentColor" stroke="none"/></svg>
+      </span>
+      <span class="bt"><b>极巨大冒险</b><i>AUTO</i><span class="ver" id="appVer"></span></span>
+    </button>
+    <button class="padbtn" id="btnPad" type="button" title="手动按键">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8h10a5 5 0 0 1 4.6 7l-.8 1.7a3 3 0 0 1-5 .7L14 15h-4l-1.8 2.4a3 3 0 0 1-5-.7L2.4 15A5 5 0 0 1 7 8Z"/><path d="M8 11v3M6.5 12.5h3"/><circle cx="16" cy="11.6" r=".9" fill="currentColor" stroke="none"/><circle cx="17.8" cy="13.2" r=".9" fill="currentColor" stroke="none"/></svg>
+    </button>
+    <button class="monbar" id="mon" type="button" title="打开宝可梦页">
+      <span class="tile" id="monAv">?</span>
+      <span class="mt"><b id="monName">未选方案</b><i id="monMeta">去宝可梦页选一只</i></span>
+      <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>
+    </button>
+  </div>
+
+  <div class="sbar" id="sbar">
+    <button class="schip state warn" id="chipState" type="button"><i></i><b>当前无法开始</b></button>
+    <button class="schip warn" id="chipCap" type="button"><i></i><b>采集</b></button>
+    <button class="schip neutral" id="chipPad" type="button"><i></i><b>控制</b></button>
+    <button class="schip ok" id="chipHost" type="button"><i></i><b>开房</b></button>
+  </div>
+
+  <div class="dockwrap">
+    <div class="dock" id="nav">
+      <i class="dglow" id="dglow"></i>
+      <button class="dtab on" data-page="run" type="button">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.1"/><path d="M6.6 5.4 10.9 8l-4.3 2.6z" fill="currentColor" stroke="none"/></svg><span>运行</span>
+      </button>
+      <button class="dtab" data-page="plan" type="button">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M1.8 8h12.4M8 1.8c2 1.8 2 10.6 0 12.4M8 1.8c-2 1.8-2 10.6 0 12.4"/><circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none"/></svg><span>宝可梦</span>
+      </button>
+      <button class="dtab" data-page="settings" type="button">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.8h3.2M8.4 4.8H14M2 11.2h5.4M10.6 11.2H14"/><circle cx="6.8" cy="4.8" r="1.9"/><circle cx="9" cy="11.2" r="1.9"/></svg><span>设置</span>
+      </button>
+    </div>
+  </div>
+
+  <button class="iconbtn" id="btnMini" type="button" title="小窗挂机模式">◱</button>
+  <button class="iconbtn" id="btnTools" type="button" title="工具">⋯</button>
+  <button class="iconbtn" id="btnTheme" type="button" title="切换深浅色">◐</button>
+</header>
+
+<div class="banner" id="banner" hidden>
+  <b id="bannerText">—</b>
+  <span class="sp"></span>
+  <button id="bannerFix" hidden type="button">修复</button>
+  <button id="bannerClose" type="button">知道了</button>
+</div>
+
+<main>
+  <!-- ================= 运行 ================= -->
+  <section class="view page on" id="page-run">
+    <div class="runv2">
+      <div class="runmain">
+
+        <!-- 进度主面板：替代原来的大视频区 -->
+        <div class="progcard">
+          <div class="pch">
+            <div class="pch-l">
+              <span class="lab">当前进度</span>
+              <div class="pstate" id="hudState">空闲</div>
+              <div class="pjudge" id="hudJudge">—</div>
+            </div>
+            <div class="pch-r">
+              <span class="lab">本趟用时</span>
+              <b class="ptime" id="hudTime">00:00</b>
+            </div>
+          </div>
+
+          <div class="psteps" id="prog">
+            <i data-step="0">前置准备</i><i data-step="1">第 1 批</i><i data-step="2">第 2 批</i>
+            <i data-step="3">第 3 批</i><i data-step="4">最终</i>
+          </div>
+
+          <div class="pnow">
+            <div class="pnow-h"><span class="lab pink">正在做</span><span class="pulse" id="nowPulse"></span></div>
+            <div class="pnow-v" id="nowText">空闲</div>
+            <p class="pnow-w" id="nowWhy">还没开始</p>
+            <p class="pnow-x" id="nowExtra">—</p>
+          </div>
+
+          <div class="pnext">
+            <span class="lab">下一步</span>
+            <div class="pnext-v" id="nextText">先在「宝可梦」里选一只</div>
+            <p id="nextWhy">采集 / 手柄就绪后，点下面的按钮开始</p>
+          </div>
+
+          <div class="pacts">
+            <button class="cta" id="btnPrimary" type="button" disabled><span>开始刷</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>
+            </button>
+            <button class="sub" id="btnSecondary" type="button">观察</button>
+          </div>
+
+          <div class="plog">
+            <div class="row"><span class="lab">实时日志</span><span class="lab" id="feedCount">最近 0 条</span></div>
+            <ul id="feed"></ul>
+            <button class="more" id="btnAllLogs" type="button">打开全部日志 →</button>
+          </div>
+        </div>
+
+        <!-- 视频预览：默认隐藏。设置 → 界面 里打开"画面预览"才显示。
+             保留所有 id，原有采集/预览逻辑无需改动。 -->
+        <div class="stage stageopt" id="stageBox" hidden>
+          <img class="bg" id="previewBg" alt="">
+          <img class="fg" id="preview" alt="">
+          <div class="nosignal" id="stageNoSignal">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v12H3zM8 20h8M12 17v3M4 20l16-16"/></svg>
+            <b>无信号</b><span>检查 HDMI 线，或确认 NS 已经亮屏</span>
+          </div>
+          <div class="live"><i></i><span id="liveText">等待开始</span></div>
+          <div class="dlgcap" id="dlgCap" hidden>
+            <b>对话</b><span id="dlgText">—</span><i id="dlgMeta"></i>
+          </div>
+          <button class="stage-x" id="btnStageClose" type="button" title="关掉画面">×</button>
+        </div>
+      </div>
+
+      <aside class="siderun">
+        <div class="card tripsum">
+          <div class="row"><span class="lab">这一趟</span><b class="pill" id="tripLabel">第 0 趟</b></div>
+          <div class="tripsub" id="tripSummary">选好宝可梦后开始</div>
+        </div>
+
+        <button class="card curmon" id="curMonCard" type="button" title="打开这只宝可梦的方案">
+          <span class="avatar" id="curMonAv">?</span>
+          <span class="cm-t"><b id="curMonName">未选宝可梦</b><span id="curMonMeta">点这里去挑一只</span></span>
+          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>
+        </button>
+
+        <div class="card statcard">
+          <div class="row"><span class="lab">累计</span><span class="lab" id="statFor">—</span></div>
+          <div class="nums">
+            <div><b class="num" id="statRuns">0</b><span>已刷趟数</span></div>
+            <div class="clickable" id="statShinyBox" title="查看所有闪光截图"><b class="num pink" id="statShiny">0</b><span>闪光 ↗</span></div>
+          </div>
+          <div class="whyline" id="statSub">本次已经跑了 0 趟</div>
+          <div class="whyline" id="statExtra">成功 0 · 失败 0 · 重开 0</div>
+          <div hidden><b id="statAvg">—</b></div>
+        </div>
+
+        <div class="card resumecard">
+          <div class="row"><span class="lab">从半路接上</span><i class="small muted">中途停了才用</i></div>
+          <div class="resumerow">
+            <select class="inp" id="resumeWave">
+              <option value="">从头开始（进洞）</option>
+              <option value="1">第 1 波</option>
+              <option value="2">第 2 波</option>
+              <option value="3">第 3 波</option>
+              <option value="final">最终战</option>
+            </select>
+            <button class="sub" id="btnResume" type="button">继续刷</button>
+          </div>
+        </div>
+
+        <div class="card swcard">
+          <label class="sw runsw"><input type="checkbox" id="runAutoRecover"><i></i> 出错自动重开游戏</label>
+          <label class="sw runsw"><input type="checkbox" id="runBossExit"><i></i> 关底闪退出程序</label>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ================= 宝可梦 ================= -->
+  <section class="view page" id="page-plan">
+    <div class="monspage">
+      <div class="monshead">
+        <div class="mh-l">
+          <h1>宝可梦</h1>
+          <p>点一只打开它的方案；同一只可以存多套预设，随时切换。</p>
+        </div>
+        <div class="mh-r">
+          <label class="search">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.4"/><path d="M10.4 10.4 14 14"/></svg>
+            <input id="monSearch" placeholder="搜索名字或图鉴号">
+          </label>
+          <div class="mh-filter" id="monFilter">
+            <b data-f="all" class="on">全部</b>
+            <b data-f="seeded">已配种子</b>
+            <b data-f="shiny">有闪光</b>
+            <b data-f="empty">未配</b>
+          </div>
+          <b class="pill" id="monCount">0 只</b>
+        </div>
+      </div>
+      <div class="monsgrid" id="mgrid"></div>
+    </div>
+  </section>
+
+  <!-- ================= 设置 ================= -->
+  <section class="view page" id="page-settings">
+    <div class="setpage">
+      <div class="sband">
+        <div class="sb ok"><i></i><b>采集</b><span id="bCap">—</span></div>
+        <div class="sb ok"><i></i><b>手柄</b><span id="bPad">—</span></div>
+        <div class="sb warn"><i></i><b>开房板</b><span id="bHost">—</span></div>
+        <div class="sb ok"><i></i><b>密钥</b><span id="bKeys">—</span></div>
+      </div>
+
+      <div class="setgroups">
+
+        <!-- 组 1：设备连接 -->
+        <details class="setgroup" open>
+          <summary>
+            <span class="sg-i"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M4 14h12"/><circle cx="8" cy="6" r="2"/><circle cx="12" cy="14" r="2"/></svg></span>
+            <span class="sg-t"><b>设备连接</b><i>画面从哪来、按键怎么发、房间怎么开</i></span>
+            <span class="sg-n" id="sgConnBadge">3 项</span>
+            <span class="chev">⌄</span>
+          </summary>
+          <div class="gcards">
+
+            <!-- 采集 -->
+            <div class="sc2 wcap" id="cardCap">
+              <div class="shd"><b>采集</b><i>画面从哪来</i><span class="st" id="capState"><i></i>—</span></div>
+              <div class="capbody">
+                <div class="kvs">
+                  <div class="kv"><span>设备</span><b id="capDev">—</b></div>
+                  <div class="kv"><span>帧率</span><b id="capFps">—</b></div>
+                  <div class="kv"><span>画面</span><b id="capSignal">—</b></div>
+                </div>
+                <label class="fl">采集源（改完自动重连）
+                  <span class="seg" id="capMode"><b data-v="virtualcam">OBS 虚拟摄像头</b><b data-v="card">采集卡</b></span>
+                </label>
+                <div class="why" id="capModeHint">OBS 里先点「启动虚拟摄像机」，工具直接读它。</div>
+                <div class="acts">
+                  <button class="cta sm" id="btnCapStart" type="button">启动采集</button>
+                  <button class="sub" id="btnCapRestart" type="button">重启采集</button>
+                  <button class="sub" id="btnCapSave" type="button">存一张图</button>
+                  <button class="sub" id="btnCapProbe" type="button">诊断设备</button>
+                  <button class="sub" id="btnCapFind" type="button">自动找设备</button>
+                </div>
+                <details class="adv"><summary>高级：设备序号 / 后端 / 窗口采集</summary>
+                  <div class="advbody">
+                    <label class="fl">采集源（仅自定义模式用）
+                      <span class="seg" id="capSource"><b data-v="device">采集卡</b><b data-v="av">PyAV</b><b data-v="window">OBS 窗口</b></span>
+                    </label>
+                    <label class="fl">设备名（PyAV 用，重启生效）<input class="inp" id="setCapDevice" value="HCL-UC300L"></label>
+                    <label class="fl">窗口标题包含（重启生效）<input class="inp" id="setCapWindow" value="OBS"></label>
+                    <label class="fl">直接选窗口
+                      <span class="win"><select class="inp" id="capWindowList"><option value="">（点右边刷新）</option></select>
+                      <button class="sub xs" id="btnWinList" type="button">刷新</button></span>
+                    </label>
+                    <label class="fl">设备序号（重启生效）<input class="inp" id="setCapIndex" type="number" min="0" value="0"></label>
+                    <label class="fl">分辨率（重启生效）<input class="inp" id="setCapSize" value="1920x1080"></label>
+                    <label class="fl">帧率（重启生效）<input class="inp" id="setCapFps" type="number" min="1" max="60" value="12"></label>
+                    <label class="fl">采集后端（重启生效）
+                      <span class="seg" id="capBackend"><b data-v="auto">自动</b><b data-v="dshow">DSHOW</b><b data-v="msmf">MSMF</b></span>
+                    </label>
+                  </div>
+                </details>
+              </div>
+            </div>
+
+            <!-- 手柄 -->
+            <div class="sc2" id="cardPad">
+              <div class="shd"><b>手柄</b><i>按键怎么发出去</i><span class="st" id="padState"><i></i>—</span></div>
+              <div class="kvs">
+                <div class="kv"><span>服务</span><b id="padSvc">—</b></div>
+                <div class="kv"><span>链路</span><b id="padLink">—</b></div>
+                <div class="kv"><span>状态</span><b id="padConn">—</b></div>
+                <div class="kv"><span>服务进程</span><b id="padSvcState">—</b></div>
+                <div class="kv"><span>烧录</span><b id="flashState">—</b></div>
+              </div>
+              <div class="acts">
+                <button class="sub" id="btnPadSvcStart" type="button">启动服务</button>
+                <button class="sub" id="btnPadSvcStop" type="button">停止服务</button>
+                <button class="sub" id="btnPadConnect" type="button">重新连接</button>
+                <button class="sub" id="btnPadTest" type="button">试按 A</button>
+                <button class="sub" id="btnFlashPad" type="button">烧录控制器固件</button>
+              </div>
+              <label class="sw"><input type="checkbox" id="padAutostart"><i></i> 开机自动启动手柄服务</label>
+              <details class="adv"><summary>烧录镜像路径 / 服务地址</summary>
+                <div class="advbody">
+                  <label class="fl">镜像文件<input class="inp" id="setFlashImage" placeholder="留空 = 官方备份固件"></label>
+                  <div class="why">烧录会先停手柄服务、烧完自动拉起。提示连不上时：按住板子 BOOT，再点一下 RST 后重试。</div>
+                  <label class="fl">地址<input class="inp" id="setPadHost" value="127.0.0.1"></label>
+                  <label class="fl">端口<input class="inp" id="setPadPort" type="number" value="47800"></label>
+                </div>
+              </details>
+            </div>
+
+            <!-- 开房 -->
+            <div class="sc2" id="cardHost">
+              <div class="shd"><b>开房</b><i>把极巨大冒险的房间拉起来</i><span class="st" id="hostState"><i></i>—</span></div>
+              <div class="kvs">
+                <div class="kv"><span>开房板</span><b id="hostBoard">—</b></div>
+                <div class="kv"><span>Switch 密钥</span><b id="hostKeys">—</b></div>
+              </div>
+              <label class="fl">开房方式
+                <span class="seg" id="hostMode"><b data-v="radio">板子（ESP32）</b><b data-v="lan">局域网 LAN</b></span>
+              </label>
+              <div class="acts">
+                <button class="cta sm" id="btnHostStart" type="button">按当前方案开房</button>
+                <button class="sub" id="btnHostStop" type="button">关闭房间</button>
+                <button class="sub" id="btnHostCheck" type="button">检查环境</button>
+                <button class="sub" id="btnKeysDir" type="button">打开密钥目录</button>
+                <button class="sub" id="btnHostProbe" type="button">诊断板子</button>
+              </div>
+              <label class="sw"><input type="checkbox" id="hostAuto" checked><i></i> 开始刷时自动开房</label>
+              <details class="adv"><summary>玩家名 / 离场秒 / 串口 / 密钥路径 / 附加参数</summary>
+                <div class="advbody">
+                  <label class="fl">玩家名<input class="inp" id="setHostName" value="POKELDN"></label>
+                  <label class="fl">开完离场（秒）<input class="inp" id="setHostLeave" type="number" step="0.5" value="5"></label>
+                  <label class="fl">游戏内昵称 <input class="inp" id="setMyName" placeholder="选租借时识别「XXX选择中」"></label>
+          <label class="fl">开房板串口<input class="inp" id="setHostRadio" placeholder="留空 = 自动"></label>
+                  <label class="fl">密钥路径<input class="inp" id="setHostKeys" placeholder="留空 = data\keys\prod.keys"></label>
+                  <label class="fl">附加参数<input class="inp" id="setHostExtra" placeholder="一般留空"></label>
+                </div>
+              </details>
+            </div>
+          </div>
+        </details>
+
+        <!-- 组 2：运行策略 -->
+        <details class="setgroup" open>
+          <summary>
+            <span class="sg-i"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.6 1.6"/></svg></span>
+            <span class="sg-t"><b>运行策略</b><i>进洞节奏、闪光检查、失败后的处理</i></span>
+            <span class="sg-n">2 张</span>
+            <span class="chev">⌄</span>
+          </summary>
+          <div class="gcards">
+
+            <div class="sc2" id="cardLair">
+              <div class="shd"><b>进洞这一段</b><i>识图推进，不写死键序</i></div>
+              <label class="fl">最多等（秒）<input class="inp" id="setLairTimeout" type="number" min="30" max="600" value="180"></label>
+              <label class="fl">机种 / 加载速度
+                <span class="seg" id="segSpeed"><b data-v="ns2">NS2（快）</b><b data-v="normal">通用</b><b data-v="ns1">NS1（慢）</b></span>
+              </label>
+              <div class="why">按键后的等待时间：NS1 读盘慢选「NS1」，NS2 选「NS2」。每趟开始时生效。</div>
+              <div class="why">结算完会在研究员面前一路按 A 推进对话；认出目标列表就按一次 ↑ 绕到「不指定」再 A；每次「要保存冒险记录吗」都自动按「是」。</div>
+            </div>
+
+            <div class="sc2" id="cardPolicy">
+              <div class="shd"><b>安全与失败</b><i>出闪、卡死、连续运行</i></div>
+              <label class="sw"><input type="checkbox" id="swShinyCheck"><i></i> 结算前检查闪光</label>
+              <label class="sw"><input type="checkbox" id="swAutoRecover"><i></i> 出错时自动重启游戏（HOME→关闭→重新打开）</label>
+              <label class="sw"><input type="checkbox" id="swBossExit"><i></i> 关底 BOSS 闪光 → 直接退出程序（最高优先）</label>
+              <label class="sw"><input type="checkbox" id="swGuard"><i></i> 过载 / 卡死保护（先暂停，持续过载再安全停止）</label>
+              <label class="fl">保护档位
+                <span class="seg" id="segGuard"><b data-v="strict">严格</b><b data-v="normal">标准</b><b data-v="loose">宽松</b></span>
+              </label>
+              <label class="sw"><input type="checkbox" id="swAutoRestart"><i></i> 自动重启程序（默认关；只重启程序，不自动继续任务）</label>
+              <label class="fl">连续运行多少小时后允许重启
+                <input class="inp" id="setAutoRestartHours" type="number" min="1" max="24" value="4">
+              </label>
+                </div>
+          </div>
+        </details>
+
+        <details class="setgroup">
+          <summary>
+            <span class="sg-i"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v10M6 8l4 4 4-4M3 14v3h14v-3"/></svg></span>
+            <span class="sg-t"><b>图片与更新</b><i>按需下载图片；安装版可在线更新</i></span>
+            <span class="chev">⌄</span>
+          </summary>
+          <div class="gcards">
+            <div class="sc2">
+              <div class="shd"><b>在线更新</b><i>仅安装版支持</i></div>
+              <div class="why" id="updateHint">安装版可检查并安装新版；便携版请手动下载。</div>
+              <div class="acts">
+                <button class="sub" id="btnUpdateCheck" type="button">检查更新</button>
+                <button class="sub" id="btnUpdateInstall" type="button" disabled>下载并安装</button>
+              </div>
+            </div>
+            <div class="sc2">
+              <div class="shd"><b>宝可梦图片</b><i>不随程序分发，按需下载</i></div>
+              <div class="why">图片来自 PokeAPI（非官方）；只在点按钮后联网，只下载本程序需要的编号。缺图时界面用名字首字占位。</div>
+              <div class="row"><span class="lab">本地缓存</span><b class="pill" id="spriteStat">0 / 0</b></div>
+              <div class="acts">
+                <button class="sub" id="btnSpriteDl" type="button">下载缺失图片</button>
+                <button class="sub" id="btnSpriteClear" type="button">清空缓存</button>
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <!-- 组 3：通知 -->
+        <details class="setgroup">
+          <summary>
+            <span class="sg-i"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 7h12v9H4z"/><path d="m4 8 6 4 6-4"/></svg></span>
+            <span class="sg-t"><b>通知</b><i>出闪时发邮件，不用守着</i></span>
+            <span class="sg-n" id="sgNotifyBadge">关</span>
+            <span class="chev">⌄</span>
+          </summary>
+          <div class="gcards">
+            <div class="sc2" id="cardNotify">
+              <div class="shd"><b>QQ 邮箱通知</b><i>只在需要时打扰你</i></div>
+              <label class="sw"><input type="checkbox" id="swNotify"><i></i> 出闪时发 QQ 邮箱通知</label>
+              <div class="notifygrid">
+                <label class="fl">发件邮箱 <input class="inp" id="notifyUser" placeholder="xxx@qq.com"></label>
+                <label class="fl">SMTP 授权码 <input class="inp" id="notifyAuth" type="password" placeholder="QQ邮箱→设置→账户→生成授权码"></label>
+                <label class="fl">收件邮箱 <input class="inp" id="notifyTo" placeholder="留空 = 发件邮箱"></label>
+                <label class="fl">SMTP <input class="inp" id="notifySmtp" value="smtp.qq.com"></label>
+                <label class="fl">端口 <input class="inp" id="notifyPort" type="number" value="465"></label>
+              </div>
+              <div class="swrow">
+                <label class="sw"><input type="checkbox" id="swNotifyBoss"><i></i> 关底闪</label>
+                <label class="sw"><input type="checkbox" id="swNotifyNormal"><i></i> 普通闪</label>
+                <label class="sw"><input type="checkbox" id="swNotifyIncomplete"><i></i> 检查未完成</label>
+              </div>
+              <div class="acts"><button class="sub" id="btnNotifyTest" type="button">发送测试邮件</button></div>
+            </div>
+          </div>
+        </details>
+
+        <!-- 组 4：界面与工具 -->
+        <details class="setgroup">
+          <summary>
+            <span class="sg-i"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="10" rx="2"/><path d="M7 17h6"/></svg></span>
+            <span class="sg-t"><b>界面与工具</b><i>主题、画面预览、调试与退出</i></span>
+            <span class="sg-n">少用</span>
+            <span class="chev">⌄</span>
+          </summary>
+          <div class="gcards">
+            <div class="sc2" id="cardMisc">
+              <div class="shd"><b>界面</b><i>只影响这台电脑上的显示</i></div>
+              <label class="sw"><input type="checkbox" id="swTheme"><i></i> 深色模式</label>
+              <label class="sw"><input type="checkbox" id="swDialogCap"><i></i> 对话采集（截图 + 日志）</label>
+              <label class="sw"><input type="checkbox" id="swPreview"><i></i> 运行页显示画面预览（用 OBS 看时关掉）</label>
+              <div class="acts">
+                <button class="sub" id="btnRefreshUi" type="button">刷新界面</button>
+                <button class="sub" id="btnLogDir" type="button">打开日志目录</button>
+                <button class="sub" id="btnDialogDir" type="button">对话记录</button>
+              </div>
+            </div>
+
+            <div class="sc2" id="cardDebug">
+              <div class="shd"><b>调试</b><i>排查识别与按键</i></div>
+              <div class="acts">
+                <button class="sub" id="btnVision" type="button">识别调试</button>
+                <button class="sub" id="btnKeys" type="button">手动按键</button>
+                <button class="sub" id="btnDebugRecover" type="button">调试：退出游戏并重开</button>
+                <button class="sub" id="btnAllLogs2" type="button">全部日志</button>
+                <button class="sub danger" id="btnQuit" type="button">退出程序</button>
+              </div>
+              <details class="adv"><summary>进阶：每步暂停 / 识别阈值</summary>
+                <div class="advbody">
+                  <label class="sw"><input type="checkbox" id="optStep"><i></i> 每步暂停</label>
+                  <div class="acts"><button class="sub" id="btnNextStep" type="button" disabled>下一步</button></div>
+                  <label class="fl">识别阈值<input class="inp" id="vTh" type="number" min="1" max="100" value="94"></label>
+                </div>
+              </details>
+            </div>
+          </div>
+        </details>
+
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ================= 宝可梦配置抽屉 ================= -->
+<div class="cfgmask" id="cfgMask" hidden></div>
+<aside class="cfgdrawer" id="cfgDrawer" hidden aria-hidden="true">
+  <div class="cfgh">
+    <span class="avatar lg" id="pAv">?</span>
+    <div class="cfgh-t">
+      <b id="pName">未选择</b>
+      <span id="pId">点一只宝可梦</span>
+      <div class="types" id="dTypes"></div>
+    </div>
+    <button class="curtag" id="btnSetCur" type="button" title="把这套设为当前上阵的方案">设为当前</button>
+    <div class="dsum" id="pStats"></div>
+    <button class="cfgx" id="btnCfgClose" type="button" aria-label="关闭">×</button>
+  </div>
+
+  <div class="presetbar">
+    <div class="pb-head">
+      <span class="lab">预设</span>
+      <i id="presetHint">同一只宝可梦可以存多套，切换后保存即生效</i>
+    </div>
+    <div class="pb-list" id="presetList"></div>
+    <div class="pb-acts">
+      <button class="sub xs" id="btnPresetNew" type="button">+ 新预设</button>
+      <button class="sub xs" id="btnPresetDup" type="button">复制</button>
+      <button class="sub xs" id="btnPresetDel" type="button">删除</button>
+      <span class="sp"></span>
+      <button class="sub xs" id="btnPresetImport" type="button">导入</button>
+      <button class="sub xs" id="btnPresetExport" type="button">导出</button>
+      <input type="file" id="presetFile" accept=".json,application/json" hidden>
+    </div>
+  </div>
+
+  <div class="dnav2" id="dNav">
+    <b data-go="basic" class="on">基本</b><b data-go="nodes">批次</b>
+    <b data-go="final">最终战</b><b data-go="notes">备注</b>
+  </div>
+
+  <div class="dbody" id="pBody">
+    <div class="empty">点一只宝可梦，这里会显示它的方案</div>
+  </div>
+  <div class="dsummary" id="planSummary" hidden></div>
+
+  <div class="cfgf">
+    <span class="small muted" id="planDirty"></span>
+    <span class="foot" id="planFoot">—</span>
+    <button class="sub xs" id="btnCopyPlan" type="button" disabled>复制为新预设</button>
+    <button class="cta xs" id="btnSavePlan" type="button" disabled>保存</button>
+  </div>
+</aside>
+
+<!-- ================= 闪光画廊 ================= -->
+<div class="shots" id="shots" hidden>
+  <div class="shotsh">
+    <div><b>闪光记录</b><span id="shotCount">0 张</span></div>
+    <div class="shf" id="shotFilter"></div>
+    <button class="cfgx" id="shotClose" type="button" aria-label="关闭">×</button>
+  </div>
+  <div class="shotgrid" id="shotGrid"></div>
+  <div class="shotempty" id="shotEmpty" hidden>
+    <b>还没有闪光截图</b>
+    <span>出闪时程序会把画面存到 运行/captures；也可以在这里点「打开文件夹」</span>
+    <button class="sub" id="btnShotDir" type="button">打开截图文件夹</button>
+  </div>
+</div>
+<div class="lightbox" id="lightbox" hidden>
+  <img id="lightImg" alt="">
+  <button class="lbx" id="lightClose" type="button" aria-label="关闭">×</button>
+</div>
+
+<div class="pop" id="pop"></div>
+
+<div class="dmask" id="dmask"></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="dhead2">
+    <b id="drawerTitle">识别调试</b>
+    <button id="drawerClose" type="button" aria-label="关闭">×</button>
+  </div>
+
+  <div class="dbody2" id="drawerVision">
+    <div class="visionwrap"><img id="vPrev" alt=""><canvas id="vCanvas"></canvas></div>
+    <div class="vhint" id="vHint">在画面上拖一个框 → 填名字 → 采样入库</div>
+    <div class="sform">
+      <label>标签名<input id="vName" placeholder="例如 研究员"></label>
+      <button class="cta sm" id="btnSample" type="button" disabled>采样入库</button>
+      <button class="sub" id="btnReloadLabels" type="button">重载标签</button>
+    </div>
+    <div class="ttl"><b>实时得分</b><span id="vCount">—</span></div>
+    <div id="vScores"></div>
+  </div>
+
+  <div class="dbody2" id="drawerKeys" hidden>
+    <div class="vhint">发出去的是真实手柄指令，按下即生效。</div>
+    <div class="pad" id="keys">
+      <div class="pad-top">
+        <div class="pad-group">
+          <button data-k="MINUS" class="pbtn" type="button">－<i>MINUS</i></button>
+          <button data-k="L" class="pbtn" type="button">L</button>
+          <button data-k="ZL" class="pbtn" type="button">ZL</button>
+        </div>
+        <div class="pad-group">
+          <button data-k="PLUS" class="pbtn" type="button">＋<i>PLUS</i></button>
+          <button data-k="R" class="pbtn" type="button">R</button>
+          <button data-k="ZR" class="pbtn" type="button">ZR</button>
+        </div>
+      </div>
+
+      <div class="pad-mid">
+        <div class="cluster">
+          <div class="cross">
+            <button data-k="UP" class="c-up" type="button">▲</button>
+            <button data-k="LEFT" class="c-left" type="button">◀</button>
+            <button data-k="LSTICK" class="c-core" type="button">L</button>
+            <button data-k="RIGHT" class="c-right" type="button">▶</button>
+            <button data-k="DOWN" class="c-down" type="button">▼</button>
+          </div>
+          <span class="clab">十字键 / 左摇杆</span>
+        </div>
+
+        <div class="center">
+          <button data-k="CAPTURE" class="round" type="button">截图</button>
+          <button data-k="HOME" class="round" type="button">HOME</button>
+        </div>
+
+        <div class="cluster">
+          <div class="abxy">
+            <button data-k="X" class="k-x" type="button">X</button>
+            <button data-k="Y" class="k-y" type="button">Y</button>
+            <button data-k="A" class="k-a" type="button">A</button>
+            <button data-k="B" class="k-b" type="button">B</button>
+          </div>
+          <span class="clab">ABXY</span>
+        </div>
+      </div>
+
+      <div class="pad-sticks">
+        <div class="stick" id="stickL" data-side="left">
+          <span class="knob"></span><i class="slab">左摇杆</i>
+        </div>
+        <div class="stick" id="stickR" data-side="right">
+          <span class="knob"></span><i class="slab">右摇杆</i>
+        </div>
+      </div>
+    </div>
+    <div class="vhint">没反应时先看右上角「控制」灯，再点设置里的「重新连接」。</div>
+  </div>
+
+  <div class="dbody2" id="drawerLogs" hidden>
+    <div class="srow">
+      <button class="sub" id="btnClearLogs" type="button">清空日志</button>
+      <button class="sub" id="btnLogDir2" type="button">打开日志目录</button>
+    </div>
+    <div class="loglist" id="logList"></div>
+  </div>
+</aside>
+
+<!-- ================= 小窗 ================= -->
+<div class="minipage mini-idle" id="miniPage" hidden>
+  <div class="mp2-head">
+    <span class="mp-pill" id="mpPill">不可开始</span>
+    <b class="mp-title">极巨大冒险</b>
+    <span class="mp-sp"></span>
+    <button class="mp-ico" id="mpPin" type="button" title="置顶" aria-label="置顶开关">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.2 13.8 6.5l-1.5 1.5-1-1-3.6 3.6.4 2.2-1.1 1.1L3.1 10l1.1-1.1 2.2.4L10 5.8l-1-1z"/></svg>
+    </button>
+    <button class="mp-ico" id="mpVtoggle" type="button" title="画面" aria-label="显示或隐藏画面">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.7" y="3.1" width="12.6" height="8.4" rx="1.8"/><path d="M5.9 13.9h4.2M8 11.5v2.4"/></svg>
+    </button>
+    <button class="mp-x" id="mpExit" type="button" title="回大窗口" aria-label="回到大窗口">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.2 2.6h4.2v4.2M6.8 13.4H2.6V9.2M13.4 2.6 9.6 6.4M2.6 13.4l3.8-3.8"/></svg>
+    </button>
+  </div>
+
+  <div class="mp2-hero">
+    <div class="mp2-ring">
+      <svg viewBox="0 0 120 120" aria-hidden="true">
+        <circle class="rg" cx="60" cy="60" r="52"></circle>
+        <circle class="rf" id="mpRing" cx="60" cy="60" r="52"></circle>
+      </svg>
+      <div class="rt"><b id="mpPct">0%</b><span>总进度</span></div>
+    </div>
+    <div class="mp2-hx">
+      <div class="mp2-state" id="mpState">空闲</div>
+      <div class="mp-live" id="mpLive">阶段：空闲</div>
+      <div class="mp2-times">
+        <span>本趟 <b id="mpTimeTop">00:00</b></span>
+        <span>总 <b id="mpTotalTop">00:00</b></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="mp-steps" id="mpProg">
+    <i data-step="0">前置</i><i data-step="1">第1批</i><i data-step="2">第2批</i>
+    <i data-step="3">第3批</i><i data-step="4">最终</i>
+  </div>
+
+  <div class="mp2-card now">
+    <span class="mp-k">正在做</span>
+    <b id="mpNext">点「开始」开始刷闪</b>
+    <span class="mp-sub" id="mpWait">下一步：进洞 → 选路 → 战斗 → 结算</span>
+  </div>
+
+  <div class="mp-meta">
+    <b id="mpTrip">这一趟：未开始</b>
+    <span class="mp-seed" id="mpSeed"></span>
+  </div>
+  <div class="mp-recog" id="mpRecog">识别：—</div>
+  <div class="mp-why" id="mpWhy" hidden>—</div>
+
+  <div class="mp-nums">
+    <div><b id="mpRuns">0</b><span>已刷趟数</span></div>
+    <div><b id="mpShiny">0</b><span>闪光</span></div>
+    <div><b id="mpWins">0</b><span>成功结算</span></div>
+    <div><b id="mpFails">0</b><span>失败结算</span></div>
+  </div>
+  <div class="mp-counts" id="mpCounts">成功 0 · 失败 0 · 重开 0</div>
+
+  <div class="mp-acts">
+    <button class="mp-btn big" id="mpRun" type="button">开始</button>
+    <button class="mp-btn ghost" id="mpStop" type="button">停止</button>
+    <button class="mp-btn ghost" id="mpKeys" type="button">手柄</button>
+  </div>
+
+  <details class="mp2-more" open>
+    <summary>就绪检查与开关</summary>
+    <div class="mp-ready" id="mpReady">
+      <span class="rdot" id="mpReadyDot"></span>
+      <b id="mpReadyText">检查中…</b>
+      <button id="mpRfCap" type="button" title="重连采集卡">采集</button>
+      <button id="mpRfPad" type="button" title="重连手柄服务">手柄</button>
+    </div>
+    <div class="mp-row">
+      <label class="sw mp-sw"><input type="checkbox" id="mpAutoRecover"> 出错自动重开</label>
+      <label class="sw mp-sw"><input type="checkbox" id="mpBossExit"> 关底闪退出</label>
+    </div>
+  </details>
+
+  <div class="mp-video" id="mpVideo">
+    <img id="mpFrame" alt="">
+    <div class="mp-vnone" id="mpVnone">无画面</div>
+  </div>
+
+  <div class="mp-mask" id="mpMask" hidden></div>
+  <div class="mp-sheet" id="mpSheet" hidden>
+    <div class="mp-sheet-h"><b>手柄</b><span style="display:flex;gap:6px">
+      <button id="mpBt" type="button">重启蓝牙</button>
+      <button id="mpSheetX" type="button">收起</button></span></div>
+    <div class="mp-shoulders">
+      <button type="button" data-tap="ZL">ZL</button>
+      <button type="button" data-tap="L">L</button>
+      <span></span>
+      <button type="button" data-tap="R">R</button>
+      <button type="button" data-tap="ZR">ZR</button>
+    </div>
+    <div class="mp-deck">
+      <div class="mp-dpad">
+        <button type="button" data-tap="UP" class="up">↑</button>
+        <button type="button" data-tap="LEFT" class="left">←</button>
+        <button type="button" data-tap="RIGHT" class="right">→</button>
+        <button type="button" data-tap="DOWN" class="down">↓</button>
+      </div>
+      <div class="mp-mid">
+        <button type="button" data-tap="PLUS">＋</button>
+        <button type="button" data-tap="CAPTURE">截图</button>
+        <button type="button" data-tap="MINUS">－</button>
+        <button type="button" data-tap="HOME">HOME</button>
+      </div>
+      <div class="mp-abxy">
+        <button type="button" data-tap="X" class="x">X</button>
+        <button type="button" data-tap="Y" class="y">Y</button>
+        <button type="button" data-tap="A" class="a">A</button>
+        <button type="button" data-tap="B" class="b">B</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="runbubble" id="runBubble" hidden></div>
+<div class="wiz" id="wiz" hidden>
+  <div class="wizcard">
+    <div class="wizhead">
+      <div><b>手柄连接向导</b><span>按顺序自动检查，失败会告诉你下一步</span></div>
+      <button id="wizClose" type="button" aria-label="关闭">✕</button>
+    </div>
+    <div class="wizlist" id="wizList"></div>
+    <div class="wizfoot" id="wizFoot"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
