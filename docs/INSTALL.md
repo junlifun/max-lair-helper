@@ -2,14 +2,14 @@
 
 ## 1. 安装版
 
-运行 `MaxLairHelper-0.1.8-Setup.exe`，按提示安装到当前用户目录（无需管理员权限）。
+运行 `极巨大冒险助手-安装版.exe`，按提示安装到当前用户目录（无需管理员权限）。
 
-- 程序：`%LOCALAPPDATA%\Programs\MaxLairHelper`
+- 程序：`%LOCALAPPDATA%\Programs\极巨大冒险助手`
 - 数据：`%LOCALAPPDATA%\MaxLairHelper`
 
 ### 卸载
 
-开始菜单 → `卸载 MaxLairHelper`，或 Windows 设置 → 应用 → 卸载。
+开始菜单 → `卸载 极巨大冒险助手`，或 Windows 设置 → 应用 → 卸载。
 
 卸载时会询问：
 
@@ -25,7 +25,7 @@ unins000.exe /VERYSILENT /DELETEUSERDATA
 
 ## 2. 便携版
 
-解压 `MaxLairHelper-0.1.8-portable.zip` 到任意目录，双击 `MaxLairHelper.exe`。
+解压 `极巨大冒险助手-便携版.zip` 到任意目录，双击 `极巨大冒险助手.exe`。
 
 - 程序与数据都在解压目录
 - 不支持在线更新；升级时保留 `data\` 目录

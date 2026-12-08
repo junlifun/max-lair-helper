@@ -2430,6 +2430,7 @@ document.addEventListener("keydown", (ev) => {
 
 bindSpriteButtons();
 bindUpdateButtons();
+bindLocalUpdate();
 refreshSpriteStatus().catch(() => {});
 refreshUpdateStatus().catch(() => {});
 
@@ -3073,6 +3074,38 @@ async function refreshUpdateStatus() {
   } catch (err) {
     hint.textContent = "读取更新状态失败";
   }
+}
+
+function bindLocalUpdate() {
+  const btn = document.getElementById("btnLocalUpdate");
+  const input = document.getElementById("localUpdateFile");
+  const hint = document.getElementById("localUpdateHint");
+  if (!btn || !input) return;
+  btn.addEventListener("click", () => input.click());
+  input.addEventListener("change", async () => {
+    const file = input.files && input.files[0];
+    input.value = "";
+    if (!file) return;
+    if (hint) hint.textContent = `正在上传并校验：${file.name}`;
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      const resp = await fetch("/api/update_manual", { method: "POST", body: fd });
+      const r = await resp.json();
+      if (!r || !r.ok) {
+        if (hint) hint.textContent = "校验失败：" + ((r && r.error) || "未知错误");
+        toast((r && r.error) || "更新包校验失败", true);
+        return;
+      }
+      if (hint) hint.textContent = `${r.message} 版本：${r.version || "未识别"}，大小：${Math.round((r.size || 0) / 1048576)} MB`;
+      if (!confirm("将退出程序并安装所选更新包，用户数据会保留。继续吗？")) return;
+      if (hint) hint.textContent = "正在安装，程序即将退出并重启…";
+      await fetch("/api/update_manual_install", { method: "POST" });
+    } catch (err) {
+      if (hint) hint.textContent = "本地更新失败：" + err.message;
+      toast("本地更新失败：" + err.message, true);
+    }
+  });
 }
 
 function bindUpdateButtons() {

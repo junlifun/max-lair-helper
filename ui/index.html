@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>极巨大冒险 · 自动刷闪</title>
+<title>极巨大冒险助手</title>
 <link rel="stylesheet" href="style.css">
 <script>
   // 主题要在首帧之前定下来，否则会闪一下
@@ -383,6 +383,11 @@
                 <button class="sub" id="btnUpdateCheck" type="button">检查更新</button>
                 <button class="sub" id="btnUpdateInstall" type="button" disabled>下载并安装</button>
               </div>
+              <div class="acts">
+                <button class="sub" id="btnLocalUpdate" type="button">选择本地更新包</button>
+                <input type="file" id="localUpdateFile" accept=".zip,.exe" style="display:none">
+              </div>
+              <div class="why" id="localUpdateHint">支持选择本地 ZIP 或 EXE；确认后退出程序，覆盖安装并重启，用户数据保留。</div>
             </div>
             <div class="sc2">
               <div class="shd"><b>宝可梦图片</b><i>不随程序分发，按需下载</i></div>

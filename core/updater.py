@@ -141,7 +141,9 @@ class Updater:
                 self._state.update({"status": "installing", "progress": 100})
             # 用系统 PowerShell 在程序退出后静默安装，再启动新版；
             # 不能由随包 Python 自己等安装，否则 runtime 里的 DLL 会被占用。
-            app = paths.app_dir() / "MaxLairHelper.exe"
+            app = paths.app_dir() / "极巨大冒险助手.exe"
+            if not app.is_file():
+                app = paths.app_dir() / "MaxLairHelper.exe"
             script = Path(os.environ.get("TEMP", str(Path.home()))) / "maxlair_update.ps1"
             script.write_text(
                 "$parentPid = " + str(os.getpid()) + "\n" +

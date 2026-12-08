@@ -1,9 +1,12 @@
-﻿#define MyAppName "MaxLairHelper"
+﻿#define MyAppName "极巨大冒险助手"
 #ifndef MyVersion
   #define MyVersion "0.1.1"
 #endif
+#ifndef OutputDir
+  #define OutputDir "..\release"
+#endif
 #define MyAppPublisher "MaxLairHelper contributors"
-#define MyAppExeName "MaxLairHelper.exe"
+#define MyAppExeName "极巨大冒险助手.exe"
 #define MyAppURL "https://github.com/junlifun/max-lair-helper"
 
 [Setup]
@@ -18,8 +21,8 @@ DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-OutputDir=..\release
-OutputBaseFilename={#MyAppName}-{#MyVersion}-Setup
+OutputDir={#OutputDir}
+OutputBaseFilename={#MyAppName}-安装版
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -27,6 +30,7 @@ ArchitecturesInstallIn64BitMode=x64
 UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
 VersionInfoVersion={#MyVersion}
+SetupIconFile=..\resources\app.ico
 CloseApplications=yes
 RestartApplications=no
 UsePreviousAppDir=yes
@@ -38,7 +42,7 @@ Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 Name: "desktopicon"; Description: "创建桌面快捷方式"; Flags: unchecked
 
 [Files]
-Source: "stage\{#MyAppName}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "stage\MaxLairHelper\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"

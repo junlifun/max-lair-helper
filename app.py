@@ -31,6 +31,7 @@ from core.capture import Capture
 from core.engine import Engine, StopRequested
 from core.guard import LoadGuard
 from core.launcher import HostLauncher
+from core.local_update import LocalUpdate
 from core.observer import Observer
 from core.pad import PadClient, build_report
 from core.padservice import PadService
@@ -75,6 +76,7 @@ class Api:
         self.lock = threading.RLock()
         self.sprites = SpriteManager(log=self.log)
         self.updater = Updater(APP_VERSION, log=self.log)
+        self.local_update = LocalUpdate()
         self._started_at = time.time()
         self._restart_planned = False
         _kill_stale_worker()
@@ -1725,6 +1727,7 @@ class Api:
 
 def create_app(api: Api) -> Flask:
     app = Flask(__name__, static_folder=None)
+    app.config["MAX_CONTENT_LENGTH"] = 450 * 1024 * 1024
 
     @app.after_request
     def _no_cache(resp):
@@ -1753,6 +1756,17 @@ def create_app(api: Api) -> Flask:
     @app.route("/<path:filename>")
     def static_files(filename: str):
         return send_from_directory(str(UI_DIR), filename)
+
+    @app.route("/api/update_manual", methods=["POST"])
+    def update_manual():
+        storage = request.files.get("file")
+        if storage is None or not storage.filename:
+            return jsonify({"ok": False, "error": "请选择一个 .zip 或 .exe 更新包"}), 400
+        return jsonify(api.local_update.stage(storage))
+
+    @app.route("/api/update_manual_install", methods=["POST"])
+    def update_manual_install():
+        return jsonify(api.local_update.install())
 
     @app.route("/api/sprite/<int:idx>.png")
     def sprite_png(idx: int):

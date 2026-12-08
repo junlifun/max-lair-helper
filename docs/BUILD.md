@@ -1,74 +1,62 @@
-# 构建与发布
+# 构建与本地更新
 
 ## 环境
 
 - Windows 10/11 x64
 - Python 3.13 x64（构建机）
-- [Inno Setup 6](https://jrsoftware.org/isinfo.php)（安装路径加入 PATH，或使用默认路径）
-- 网络（安装 Python 依赖、生成 launcher）
+- Inno Setup 6
+- PyInstaller（系统 Python 已安装）
 
-## 目录约定
-
-```text
-app.py                  主程序
-core/                   运行时模块
-ui/                     前端
-resources/              labels、默认神兽列表
-vendor/pokeldn/         开房/手柄运行时代码
-build/                  构建脚本
-build/stage/            构建暂存（不提交）
-release/                构建产物（不提交）
-```
-
-## 构建
-
-```powershell
-cd build
-.\build_release.ps1 -Version 0.1.0
-```
-
-产物：
+## 目录
 
 ```text
-release/MaxLairHelper-0.1.0-portable.zip
-release/MaxLairHelper-0.1.0-Setup.exe
-release/update.json
-release/SHA256SUMS.txt
+app.py / core / ui / vendor     程序
+resources/                      图标、labels、默认方案
+build/                          构建脚本
+build/stage/                    构建暂存（不提交）
 ```
 
-### 脚本做了什么
-
-1. 复制程序文件、`resources`、`vendor`、文档
-2. 复制 Python 3.13 运行时到 `runtime\`
-3. 把主程序与 pokeldn 依赖放进 `runtime\Lib\site-packages`
-4. 用 PyInstaller 编译 `launcher.py` → `MaxLairHelper.exe`
-5. 打 portable ZIP
-6. 用 Inno Setup 生成 Setup.exe
-7. 生成 `update.json` 和 SHA256
-
-## 版本号
-
-只改 `app.py` 的 `APP_VERSION`，构建脚本会做一致性检查。第一版固定 `0.1.0`。
-
-## 发布前检查
-
-- [ ] 仓库/发布包不包含 `data/`、`keys/`、`captures/`、`logs/`、`.venv/`
-- [ ] `APP_VERSION` 与产物名一致
-- [ ] 便携版在没有系统 Python 的机器上能启动
-- [ ] 安装版能检查更新、下载 Setup、静默安装、重启
-- [ ] 关底闪停手/不带走逻辑未变
-- [ ] SHA256 与 `update.json` 一致
-
-## 发布
+## 构建（日常）
 
 ```powershell
-git tag v0.1.0
-gh release create v0.1.0 `
-  release\MaxLairHelper-0.1.0-portable.zip `
-  release\MaxLairHelper-0.1.0-Setup.exe `
-  release\update.json `
-  release\SHA256SUMS.txt `
-  --title "v0.1.0" --notes-file ..\docs\RELEASE_NOTES.md
+cd D:\ai项目\大冒险自动化\max-lair-helper\build
+.\build_release.ps1 -Version 0.1.8
 ```
 
-> 第一次先发私有仓库；确认构建和测试后再转公开。
+第一次或运行时依赖变化时，才需要完整重建。  
+之后脚本会自动拿 `D:\ai项目\大冒险自动化\极巨大冒险助手-便携版.zip` 作为基础包，只覆盖程序文件，不再复制完整 Python 运行时。
+
+产物固定输出到：
+
+```text
+D:\ai项目\大冒险自动化\
+  极巨大冒险助手-便携版.zip
+  极巨大冒险助手-安装版.exe
+  极巨大冒险助手-程序更新.zip
+  SHA256SUMS.txt
+```
+
+只保留最新一份，文件名不带版本号。  
+`程序更新.zip` 只有约 1～2 MB，用于日常本地更新。
+
+## 本地手动更新
+
+安装版：
+
+```text
+设置 → 图片与更新 → 选择本地更新包
+```
+
+支持：
+
+- `.zip`：程序更新包或完整便携包
+- `.exe`：安装包
+
+确认后程序退出，覆盖程序文件并重启；用户数据在 `%LOCALAPPDATA%\MaxLairHelper`，不会覆盖。
+
+## 版本与发布
+
+- 日常构建**不升版本号、不推 GitHub**。
+- 所有未发布改动记录在 [`PENDING.md`](PENDING.md)。
+- 等确认发布时，汇总 PENDING、升一次版本、更新 RELEASE_NOTES，再推送 GitHub。
+- 在线更新继续保留，发布时另行生成带版本号的 Release 资产。
