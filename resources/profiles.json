@@ -1,0 +1,6350 @@
+{
+  "version": 3,
+  "profiles": [
+    {
+      "id": "sp144-a97f6c",
+      "species": 144,
+      "name": "急冻鸟",
+      "en": "Articuno",
+      "enabled": false,
+      "seed": "8733786CF07305D2",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 2,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 3,
+          "move_mode": "fixed",
+          "capture": "ball",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 3,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 4,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 3,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 1,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": "2026-12-01"
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-12-02 18:59:50"
+    },
+    {
+      "id": "sp145-4bb170",
+      "species": 145,
+      "name": "闪电鸟",
+      "en": "Zapdos",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-30 16:30:40"
+    },
+    {
+      "id": "sp146-c48a5b",
+      "species": 146,
+      "name": "火焰鸟",
+      "en": "Moltres",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp150-952798",
+      "species": 150,
+      "name": "超梦",
+      "en": "Mewtwo",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp243-8616df",
+      "species": 243,
+      "name": "雷公",
+      "en": "Raikou",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp244-1186d9",
+      "species": 244,
+      "name": "炎帝",
+      "en": "Entei",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp245-ecf4f1",
+      "species": 245,
+      "name": "水君",
+      "en": "Suicune",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp249-1eb62f",
+      "species": 249,
+      "name": "洛奇亚",
+      "en": "Lugia",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp250-67dc86",
+      "species": 250,
+      "name": "凤王",
+      "en": "Ho-Oh",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp380-2e179d",
+      "species": 380,
+      "name": "拉帝亚斯",
+      "en": "Latias",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp381-c29d47",
+      "species": 381,
+      "name": "拉帝欧斯",
+      "en": "Latios",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp382-bccf18",
+      "species": 382,
+      "name": "盖欧卡",
+      "en": "Kyogre",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp383-138f12",
+      "species": 383,
+      "name": "固拉多",
+      "en": "Groudon",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp384-961d6f",
+      "species": 384,
+      "name": "烈空坐",
+      "en": "Rayquaza",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp480-b90e1e",
+      "species": 480,
+      "name": "由克希",
+      "en": "Uxie",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp481-a6a398",
+      "species": 481,
+      "name": "艾姆利多",
+      "en": "Mesprit",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp482-827c64",
+      "species": 482,
+      "name": "亚克诺姆",
+      "en": "Azelf",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp483-b5c7f1",
+      "species": 483,
+      "name": "帝牙卢卡",
+      "en": "Dialga",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp484-802867",
+      "species": 484,
+      "name": "帕路奇亚",
+      "en": "Palkia",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp485-dd59bc",
+      "species": 485,
+      "name": "席多蓝恩",
+      "en": "Heatran",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp487-d48cf1",
+      "species": 487,
+      "name": "骑拉帝纳",
+      "en": "Giratina",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp488-19770b",
+      "species": 488,
+      "name": "克雷色利亚",
+      "en": "Cresselia",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp641-aeeb63",
+      "species": 641,
+      "name": "龙卷云",
+      "en": "Tornadus",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp642-463f46",
+      "species": 642,
+      "name": "雷电云",
+      "en": "Thundurus",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp643-493546",
+      "species": 643,
+      "name": "莱希拉姆",
+      "en": "Reshiram",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp644-1b5877",
+      "species": 644,
+      "name": "捷克罗姆",
+      "en": "Zekrom",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp645-d3c140",
+      "species": 645,
+      "name": "土地云",
+      "en": "Landorus",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp646-166d4c",
+      "species": 646,
+      "name": "酋雷姆",
+      "en": "Kyurem",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp716-e448e6",
+      "species": 716,
+      "name": "哲尔尼亚斯",
+      "en": "Xerneas",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp717-6ed144",
+      "species": 717,
+      "name": "伊裴尔塔尔",
+      "en": "Yveltal",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp718-36d819",
+      "species": 718,
+      "name": "基格尔德",
+      "en": "Zygarde",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp785-a515ed",
+      "species": 785,
+      "name": "卡璞・鸣鸣",
+      "en": "Tapu Koko",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "2026-12-08 10:32",
+      "notes": "",
+      "updated": "2026-12-08 18:32:01"
+    },
+    {
+      "id": "sp786-bca185",
+      "species": 786,
+      "name": "卡璞・蝶蝶",
+      "en": "Tapu Lele",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "2026-12-08 10:31",
+      "notes": "",
+      "updated": "2026-12-08 18:31:59"
+    },
+    {
+      "id": "sp787-feb0c4",
+      "species": 787,
+      "name": "卡璞・哞哞",
+      "en": "Tapu Bulu",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp788-4999e9",
+      "species": 788,
+      "name": "卡璞・鳍鳍",
+      "en": "Tapu Fini",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "2026-12-08 10:31",
+      "notes": "",
+      "updated": "2026-12-08 18:31:58"
+    },
+    {
+      "id": "sp791-6d49c9",
+      "species": 791,
+      "name": "索尔迦雷欧",
+      "en": "Solgaleo",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp792-67c9d6",
+      "species": 792,
+      "name": "露奈雅拉",
+      "en": "Lunala",
+      "enabled": false,
+      "seed": "8733786CF07305D2",
+      "rental": 2,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 105,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "ball",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "keep",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 873,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "ball",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 760,
+          "move": 3,
+          "move_mode": "fixed",
+          "capture": "ball",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": true,
+        "capture": "ball",
+        "ball_right": 7,
+        "ball_name": "月亮球"
+      },
+      "settle": {
+        "take": "shiny"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 244,
+        "shinies": 13,
+        "boss_shinies": 4,
+        "first_run": "2026-12-01"
+      },
+      "shiny_mark": "2026-12-08 04:27",
+      "notes": "",
+      "updated": "2026-12-08 12:27:24"
+    },
+    {
+      "id": "sp793-bdd7ab",
+      "species": 793,
+      "name": "虚吾伊德",
+      "en": "Nihilego",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp794-f38fe3",
+      "species": 794,
+      "name": "爆肌蚊",
+      "en": "Buzzwole",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 22:44:37"
+    },
+    {
+      "id": "sp795-71e1d0",
+      "species": 795,
+      "name": "费洛美螂",
+      "en": "Pheromosa",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp796-c45c6e",
+      "species": 796,
+      "name": "电束木",
+      "en": "Xurkitree",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp797-e0bde4",
+      "species": 797,
+      "name": "铁火辉夜",
+      "en": "Celesteela",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp798-e51e41",
+      "species": 798,
+      "name": "纸御剑",
+      "en": "Kartana",
+      "enabled": false,
+      "seed": "9A46B928CD0DB142",
+      "rental": 2,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 2,
+          "dynamax": true,
+          "encounter": 0,
+          "move": 3,
+          "move_mode": "fixed",
+          "capture": "ball",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 2,
+          "move_mode": "fixed",
+          "capture": "ball",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 2,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 4,
+          "move_mode": "fixed",
+          "capture": "ball",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "keep",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 2,
+        "move_mode": "fixed",
+        "dynamax": true,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "究极球"
+      },
+      "settle": {
+        "take": "shiny"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 38,
+        "shinies": 2,
+        "boss_shinies": 0,
+        "first_run": "2026-12-08"
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-12-08 12:49:59"
+    },
+    {
+      "id": "sp799-6fc2a3",
+      "species": 799,
+      "name": "恶食大王",
+      "en": "Guzzlord",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp800-6a6165",
+      "species": 800,
+      "name": "奈克洛兹玛",
+      "en": "Necrozma",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp805-02153b",
+      "species": 805,
+      "name": "垒磊石",
+      "en": "Stakataka",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    },
+    {
+      "id": "sp806-fea1e9",
+      "species": 806,
+      "name": "砰头小丑",
+      "en": "Blacephalon",
+      "enabled": false,
+      "seed": "",
+      "rental": 1,
+      "nodes": [
+        {
+          "index": 1,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 2,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        },
+        {
+          "index": 3,
+          "route": 1,
+          "dynamax": false,
+          "encounter": 0,
+          "move": 1,
+          "move_mode": "fixed",
+          "capture": "skip",
+          "ball_right": 0,
+          "swap_after": false,
+          "npc_researcher": "none",
+          "npc_bag": {
+            "mode": "none",
+            "priority": [
+              "生命宝珠",
+              "达人带",
+              "吃剩的东西",
+              "气势披带",
+              "弱点保险",
+              "进化奇石"
+            ],
+            "ban": [
+              "一般宝石",
+              "青草种子",
+              "薄雾种子",
+              "电气种子",
+              "精神种子",
+              "苹野果"
+            ]
+          },
+          "ball_name": "精灵球"
+        }
+      ],
+      "final": {
+        "move": 1,
+        "move_mode": "fixed",
+        "dynamax": false,
+        "capture": "ball",
+        "ball_right": 2,
+        "ball_name": "精灵球"
+      },
+      "settle": {
+        "take": "none"
+      },
+      "shiny": {
+        "road": "keep",
+        "legend": "stop"
+      },
+      "retry": {
+        "on_fail": true,
+        "max": 0
+      },
+      "stats": {
+        "runs": 0,
+        "shinies": 0,
+        "boss_shinies": 0,
+        "first_run": ""
+      },
+      "shiny_mark": "",
+      "notes": "",
+      "updated": "2026-11-29 18:16:22"
+    }
+  ]
+}

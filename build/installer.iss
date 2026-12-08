@@ -1,6 +1,6 @@
 ﻿#define MyAppName "MaxLairHelper"
 #ifndef MyVersion
-  #define MyVersion "0.1.0"
+  #define MyVersion "0.1.1"
 #endif
 #define MyAppPublisher "MaxLairHelper contributors"
 #define MyAppExeName "MaxLairHelper.exe"

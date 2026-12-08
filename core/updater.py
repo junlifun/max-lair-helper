@@ -33,6 +33,10 @@ def _ver(value: str) -> tuple[int, ...]:
     return tuple(out)
 
 
+def ps_quote(value: str) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
+
+
 class Updater:
     def __init__(self, current_version: str, log: Callable[..., Any] | None = None):
         self.current = str(current_version)
@@ -135,9 +139,29 @@ class Updater:
             part.replace(tmp)
             with self._lock:
                 self._state.update({"status": "installing", "progress": 100})
-            subprocess.Popen([str(tmp), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
-                             close_fds=True)
-            time.sleep(1.5)
+            # 用系统 PowerShell 在程序退出后静默安装，再启动新版；
+            # 不能由随包 Python 自己等安装，否则 runtime 里的 DLL 会被占用。
+            app = paths.app_dir() / "MaxLairHelper.exe"
+            script = Path(os.environ.get("TEMP", str(Path.home()))) / "maxlair_update.ps1"
+            script.write_text(
+                "$parentPid = " + str(os.getpid()) + "\n" +
+                "while (Get-Process -Id $parentPid -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 300 }\n" +
+                "Start-Process -FilePath " + ps_quote(str(tmp)) +
+                " -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS' -Wait\n" +
+                "if (Test-Path " + ps_quote(str(app)) + ") { Start-Process -FilePath " + ps_quote(str(app)) +
+                " -WorkingDirectory " + ps_quote(str(app.parent)) + " }\n" +
+                "Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\n",
+                encoding="utf-8-sig",
+            )
+            flags = 0
+            if os.name == "nt":
+                flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+            subprocess.Popen(
+                ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden",
+                 "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                close_fds=True, creationflags=flags,
+            )
+            time.sleep(1)
             os._exit(0)
         except Exception as exc:  # noqa: BLE001
             with self._lock:

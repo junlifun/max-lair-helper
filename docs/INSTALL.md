@@ -2,7 +2,7 @@
 
 ## 1. 安装版
 
-运行 `MaxLairHelper-0.1.0-Setup.exe`，按提示安装到当前用户目录（无需管理员权限）。
+运行 `MaxLairHelper-0.1.1-Setup.exe`，按提示安装到当前用户目录（无需管理员权限）。
 
 - 程序：`%LOCALAPPDATA%\Programs\MaxLairHelper`
 - 数据：`%LOCALAPPDATA%\MaxLairHelper`
@@ -25,7 +25,7 @@ unins000.exe /VERYSILENT /DELETEUSERDATA
 
 ## 2. 便携版
 
-解压 `MaxLairHelper-0.1.0-portable.zip` 到任意目录，双击 `MaxLairHelper.exe`。
+解压 `MaxLairHelper-0.1.1-portable.zip` 到任意目录，双击 `MaxLairHelper.exe`。
 
 - 程序与数据都在解压目录
 - 不支持在线更新；升级时保留 `data\` 目录

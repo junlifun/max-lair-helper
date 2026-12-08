@@ -158,3 +158,10 @@ def init() -> None:
             shutil.copy2(seed, legendaries_file())
         except OSError:
             pass
+    # 首次安装带上一份默认方案（含用户已调好的 seed/路线）；已有数据绝不覆盖
+    profile_seed = resources_dir() / "profiles.json"
+    if profile_seed.is_file() and not profiles_file().exists():
+        try:
+            shutil.copy2(profile_seed, profiles_file())
+        except OSError:
+            pass
