@@ -150,7 +150,7 @@ class Updater:
                 " -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS',('/DIR=' + " +
                 ps_quote(str(app.parent)) + ") -Wait\n" +
                 "$dir = " + ps_quote(str(app.parent)) + "\n" +
-                "$py = Join-Path $dir 'runtime\\pythonw.exe'\n" +
+                "$py = Join-Path (Join-Path $dir 'runtime') 'pythonw.exe'\n" +
                 "if (Test-Path $py) { Start-Process -FilePath $py -ArgumentList (Join-Path $dir 'app.py') -WorkingDirectory $dir }\n" +
                 "Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\n",
                 encoding="utf-8-sig",
