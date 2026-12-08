@@ -149,8 +149,6 @@ class Updater:
                 "Start-Process -FilePath " + ps_quote(str(tmp)) +
                 " -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS',('/DIR=' + " +
                 ps_quote(str(app.parent)) + ") -Wait\n" +
-                "if (Test-Path " + ps_quote(str(app)) + ") { Start-Process -FilePath " + ps_quote(str(app)) +
-                " -WorkingDirectory " + ps_quote(str(app.parent)) + " }\n" +
                 "Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\n",
                 encoding="utf-8-sig",
             )
