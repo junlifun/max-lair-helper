@@ -147,7 +147,8 @@ class Updater:
                 "$parentPid = " + str(os.getpid()) + "\n" +
                 "while (Get-Process -Id $parentPid -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 300 }\n" +
                 "Start-Process -FilePath " + ps_quote(str(tmp)) +
-                " -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS' -Wait\n" +
+                " -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS',('/DIR=' + " +
+                ps_quote(str(app.parent)) + ") -Wait\n" +
                 "if (Test-Path " + ps_quote(str(app)) + ") { Start-Process -FilePath " + ps_quote(str(app)) +
                 " -WorkingDirectory " + ps_quote(str(app.parent)) + " }\n" +
                 "Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\n",

@@ -47,7 +47,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.1.2"     # 启动日志和界面右上角都会显示
+APP_VERSION = "0.1.3"     # 启动日志和界面右上角都会显示
 PORT = int(os.environ.get("MAXLAIR_PORT", "18766"))
 
 

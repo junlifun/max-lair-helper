@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -158,10 +159,48 @@ def init() -> None:
             shutil.copy2(seed, legendaries_file())
         except OSError:
             pass
-    # 首次安装带上一份默认方案（含用户已调好的 seed/路线）；已有数据绝不覆盖
+    # 首次安装带上一份默认方案（含用户已调好的 seed/路线）。
+    # 已存在的真实用户数据绝不覆盖；只有“刚建出来的全空默认方案”才升级为预设。
     profile_seed = resources_dir() / "profiles.json"
-    if profile_seed.is_file() and not profiles_file().exists():
-        try:
-            shutil.copy2(profile_seed, profiles_file())
-        except OSError:
-            pass
+    if profile_seed.is_file():
+        marker = data_dir() / ".profiles_seeded"
+        if not profiles_file().exists():
+            try:
+                shutil.copy2(profile_seed, profiles_file())
+                marker.write_text("1", encoding="ascii")
+            except OSError:
+                pass
+        elif not marker.exists() and _profiles_are_blank(profiles_file()):
+            try:
+                shutil.copy2(profile_seed, profiles_file())
+                marker.write_text("1", encoding="ascii")
+            except OSError:
+                pass
+
+
+def _profiles_are_blank(path: Path) -> bool:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        rows = data.get("profiles") if isinstance(data, dict) else data
+    except (OSError, ValueError):
+        return False
+    if not isinstance(rows, list) or not rows:
+        return True
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("seed") or "").strip():
+            return False
+        st = row.get("stats") or {}
+        if int(st.get("runs") or 0) or int(st.get("shinies") or 0):
+            return False
+        if str(row.get("notes") or "").strip():
+            return False
+        for node in (row.get("nodes") or []):
+            if not isinstance(node, dict):
+                continue
+            if int(node.get("route") or 1) != 1 or str(node.get("capture") or "skip") != "skip":
+                return False
+            if int(node.get("encounter") or 0) or int(node.get("ball_right") or 0):
+                return False
+    return True
