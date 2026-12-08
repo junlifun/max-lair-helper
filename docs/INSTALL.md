@@ -6,7 +6,22 @@
 
 - 程序：`%LOCALAPPDATA%\Programs\MaxLairHelper`
 - 数据：`%LOCALAPPDATA%\MaxLairHelper`
-- 卸载时默认保留数据；如需彻底清理，手动删除数据目录。
+
+### 卸载
+
+开始菜单 → `卸载 MaxLairHelper`，或 Windows 设置 → 应用 → 卸载。
+
+卸载时会询问：
+
+- **是**：保留设置、方案、截图、日志、图片缓存（推荐）
+- **否**：删除全部用户数据（包括密钥，不可恢复）
+- **取消**：停止卸载
+
+静默卸载默认保留数据；高级用法：
+
+```powershell
+unins000.exe /VERYSILENT /DELETEUSERDATA
+```
 
 ## 2. 便携版
 

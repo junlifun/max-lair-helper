@@ -37,6 +37,8 @@ Windows 上的《宝可梦 剑/盾》极巨大冒险自动化助手：采集卡�
 
 安装版数据保存在 `%LOCALAPPDATA%\MaxLairHelper`；便携版数据保存在程序目录的 `data\` 下。
 
+卸载安装版时可选择**保留**或**删除**用户数据（默认保留，删除前会二次确认）。
+
 ## 首次使用
 
 1. 把 `prod.keys`、`title.keys` 放到 `%LOCALAPPDATA%\MaxLairHelper\keys\`（便携版：`data\keys\`）。

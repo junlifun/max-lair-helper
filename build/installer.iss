@@ -4,12 +4,16 @@
 #endif
 #define MyAppPublisher "MaxLairHelper contributors"
 #define MyAppExeName "MaxLairHelper.exe"
+#define MyAppURL "https://github.com/junlifun/max-lair-helper"
 
 [Setup]
 AppId={{7D2E4B9A-3C71-4F0E-9B1A-6C5D8E2F4A10}
 AppName={#MyAppName}
 AppVersion={#MyVersion}
 AppPublisher={#MyAppPublisher}
+AppPublisherURL={#MyAppURL}
+AppSupportURL={#MyAppURL}
+AppUpdatesURL={#MyAppURL}/releases
 DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
@@ -21,8 +25,11 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64
 UninstallDisplayName={#MyAppName}
+UninstallDisplayIcon={app}\{#MyAppExeName}
+VersionInfoVersion={#MyVersion}
 CloseApplications=yes
 RestartApplications=no
+UsePreviousAppDir=yes
 
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
@@ -35,12 +42,65 @@ Source: "stage\{#MyAppName}\*"; DestDir: "{app}"; Flags: ignoreversion recursesu
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
+Name: "{group}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+var
+  DeleteUserData: Boolean;
+
+function InitializeUninstall(): Boolean;
+var
+  Answer: Integer;
+begin
+  DeleteUserData := False;
+
+  { 静默卸载默认保留数据；/DELETEUSERDATA 才静默删除。 }
+  if UninstallSilent then
+  begin
+    DeleteUserData := Pos('/DELETEUSERDATA', Uppercase(GetCmdTail)) > 0;
+    Result := True;
+    Exit;
+  end;
+
+  Answer := MsgBox(
+    '卸载程序会删除 MaxLairHelper 的程序文件。' + #13#10 + #13#10 +
+    '是否同时删除用户数据？' + #13#10 +
+    '是：保留设置、方案、截图、日志、图片缓存（推荐）' + #13#10 +
+    '否：删除全部用户数据（设置、方案、截图、日志、密钥、图片缓存）' + #13#10 +
+    '取消：停止卸载',
+    mbConfirmation, MB_YESNOCANCEL);
+
+  if Answer = IDCANCEL then
+  begin
+    Result := False;
+    Exit;
+  end;
+
+  if Answer = IDNO then
+  begin
+    if MsgBox(
+      '确定删除全部用户数据？' + #13#10 + #13#10 +
+      '包括方案、截图、日志、密钥、图片缓存。' + #13#10 +
+      '删除后无法恢复。',
+      mbConfirmation, MB_YESNO) = IDYES then
+      DeleteUserData := True
+    else
+      DeleteUserData := False;
+  end;
+
+  Result := True;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usPostUninstall) and DeleteUserData then
+    DelTree(ExpandConstant('{localappdata}\MaxLairHelper'), True, True, True);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
