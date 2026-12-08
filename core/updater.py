@@ -157,12 +157,14 @@ class Updater:
             flags = 0
             if os.name == "nt":
                 flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+            # 通过 cmd start 再脱离一层，避免父进程退出时子进程还没被调度
             subprocess.Popen(
-                ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden",
-                 "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                ["cmd.exe", "/c", "start", "", "/min", "powershell.exe",
+                 "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass",
+                 "-File", str(script)],
                 close_fds=True, creationflags=flags,
             )
-            time.sleep(1)
+            time.sleep(3)
             os._exit(0)
         except Exception as exc:  # noqa: BLE001
             with self._lock:

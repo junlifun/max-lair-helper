@@ -32,8 +32,8 @@ Windows 上的《宝可梦 剑/盾》极巨大冒险自动化助手：采集卡�
 
 ## 下载与安装
 
-- 安装版：`MaxLairHelper-0.1.3-Setup.exe`（推荐，支持在线更新）
-- 便携版：`MaxLairHelper-0.1.3-portable.zip`（解压即用，不支持在线更新）
+- 安装版：`MaxLairHelper-0.1.4-Setup.exe`（推荐，支持在线更新）
+- 便携版：`MaxLairHelper-0.1.4-portable.zip`（解压即用，不支持在线更新）
 
 安装版数据保存在 `%LOCALAPPDATA%\MaxLairHelper`；便携版数据保存在程序目录的 `data\` 下。
 
