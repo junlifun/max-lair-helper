@@ -3101,3 +3101,76 @@ html[data-theme="dark"] .pb-chip .pc-cur{background:rgba(63,174,99,.2);color:#7E
 
 /* 进度数字只显示整数百分比，防止长文本溢出圆环 */
 .mp2-ring .rt b{font-size:22px;max-width:84px;overflow:hidden;white-space:nowrap}
+
+
+/* ============================================================
+   设置中心：右上角齿轮 → 独立弹窗 + 顶部 Tab
+   ============================================================ */
+body.settings-open{ overflow:hidden; }
+.settings-overlay{
+  position:fixed; inset:0; z-index:160; display:flex; align-items:center; justify-content:center;
+  padding:clamp(10px,2.4vw,28px); background:rgba(10,12,16,.52);
+  backdrop-filter:blur(5px); -webkit-backdrop-filter:blur(5px);
+}
+.settings-overlay[hidden]{ display:none !important; }
+.settings-dialog{
+  width:min(1040px,94vw); height:min(790px,88vh); display:flex; flex-direction:column;
+  background:var(--card); color:var(--ink); border-radius:18px; overflow:hidden;
+  box-shadow:0 30px 90px rgba(5,8,12,.35), inset 0 0 0 1px var(--line);
+  animation:settingsIn .22s var(--ease) both;
+}
+@keyframes settingsIn{ from{ opacity:.25; transform:translateY(10px) scale(.985); } to{ opacity:1; transform:none; } }
+.settings-head{
+  flex:0 0 auto; display:flex; align-items:flex-start; gap:16px; padding:18px 22px 14px;
+  border-bottom:1px solid var(--line);
+}
+.settings-title{ display:flex; flex-direction:column; gap:3px; min-width:0; }
+.settings-title b{ font-size:clamp(17px,1.25vw,22px); font-weight:900; letter-spacing:.5px; }
+.settings-title span{ font-size:11px; color:var(--ink3); }
+.settings-x{
+  margin-left:auto; width:32px; height:32px; flex:0 0 auto; border:0; border-radius:9px;
+  background:transparent; color:var(--ink3); font-size:22px; line-height:1; cursor:pointer;
+}
+.settings-x:hover{ background:var(--card2); color:var(--ink); }
+.settings-tabs{
+  flex:0 0 auto; display:flex; align-items:center; gap:4px; padding:10px 18px;
+  overflow-x:auto; border-bottom:1px solid var(--line); scrollbar-width:none;
+}
+.settings-tabs::-webkit-scrollbar{ display:none; }
+.stab{
+  flex:0 0 auto; height:34px; padding:0 14px; border:0; border-radius:9px; cursor:pointer;
+  background:transparent; color:var(--ink3); font-size:12px; font-weight:800; white-space:nowrap;
+  transition:background 140ms var(--ease), color 140ms var(--ease);
+}
+.stab:hover{ background:var(--card2); color:var(--ink); }
+.stab.on{ background:var(--accent-ink); color:#fff; }
+html[data-theme="dark"] .stab.on{ background:#EDF1F7; color:#12161C; }
+.settings-body{ flex:1; min-height:0; overflow:auto; padding:16px 20px 24px; }
+.settings-body .setpage{ overflow:visible; padding-bottom:0; }
+.settings-body .sband{ margin-bottom:14px; }
+.settings-body .setgroup[hidden]{ display:none !important; }
+.settings-body .setgroup{ box-shadow:inset 0 0 0 1px var(--line), 0 8px 22px rgba(8,10,14,.05); }
+@media (max-width:700px){
+  .settings-dialog{ width:100%; height:92vh; border-radius:14px; }
+  .settings-head{ padding:14px 14px 10px; }
+  .settings-tabs{ padding:8px 10px; }
+  .settings-body{ padding:12px 10px 18px; }
+  .stab{ padding:0 10px; font-size:11px; }
+}
+
+/* 顶部切换恢复白色滑块（深浅色都白底深字） */
+.dglow{
+  opacity:1 !important; background:#F7F8FA !important;
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.72) !important;
+}
+.dglow::after{ background:var(--accent) !important; }
+.dtab.on{ background:transparent !important; color:#12161C !important; box-shadow:none !important; }
+.dtab.on svg{ color:#12161C !important; opacity:1; }
+.dtab:not(.on):hover{ background:transparent !important; color:#E7ECF3 !important; }
+
+.iconbtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+/* 选中 Tab 自身也给白底，避免滑块测量时机导致白框缺一截 */
+.dtab.on{
+  background:#F7F8FA !important; color:#12161C !important;
+  box-shadow:none !important;
+}

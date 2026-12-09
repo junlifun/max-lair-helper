@@ -1714,9 +1714,10 @@ class Api:
         return {"items": items, "count": len(items)}
 
     def folder(self, which: str = "labels") -> dict[str, Any]:
-        targets = {"labels": paths.labels_dir(), "captures": paths.captures_dir(),
+        targets = {"app": paths.app_dir(), "data": paths.data_dir(),
+                   "labels": paths.labels_dir(), "captures": paths.captures_dir(),
                    "logs": paths.logs_dir(), "keys": paths.keys_dir(),
-                   "dialog": paths.dialog_dir()}
+                   "dialog": paths.dialog_dir(), "cache": paths.cache_dir()}
         path = targets.get(str(which))
         if path is None:
             return {"ok": False}

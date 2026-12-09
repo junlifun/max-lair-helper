@@ -259,7 +259,8 @@ function spriteImg(id, label, cls = "px") {
 /* ---------------- 页面切换 ---------------- */
 function go(page) {
   if (page === "mons") page = "plan";
-  if (!["run", "plan", "settings"].includes(page)) page = "run";
+  if (page === "settings") { openSettings(); return; }
+  if (!["run", "plan"].includes(page)) page = "run";
   S.page = page;
   $$(".page").forEach((p) => p.classList.toggle("on", p.id === "page-" + page));
   $$("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.page === page));
@@ -267,7 +268,6 @@ function go(page) {
   if (location.hash !== "#" + hash) history.replaceState(null, "", "#" + hash);
   moveDockGlow();
   renderRunBubble(S.state || {});
-  if (page === "settings") fillSettings();
   if (page === "plan") {
     // 宝可梦页：先刷新图鉴墙；配置抽屉只在用户点卡片时打开
     renderMons();
@@ -798,10 +798,44 @@ function renderPopBody() {
     `<div class="prow"><span>${esc(k)}</span><b class="${cls || ""}">${esc(v)}</b></div>`).join("");
 }
 
-$("#btnTools").addEventListener("click", (ev) => {
+function openSettings(tab) {
+  const modal = $("#page-settings");
+  if (!modal) return;
+  modal.hidden = false;
+  document.body.classList.add("settings-open");
+  fillSettings().catch(() => {});
+  showSettingsTab(tab || localStorage.getItem("dsh.settingsTab") || "device");
+}
+
+function closeSettings() {
+  const modal = $("#page-settings");
+  if (!modal) return;
+  modal.hidden = true;
+  document.body.classList.remove("settings-open");
+}
+
+function showSettingsTab(name) {
+  const allowed = ["device", "flow", "notify", "update", "interface", "debug"];
+  if (!allowed.includes(name)) name = "device";
+  $$("#settingsTabs .stab").forEach((b) => b.classList.toggle("on", b.dataset.stab === name));
+  $$("#page-settings .setgroup").forEach((g) => { g.hidden = g.dataset.stab !== name; });
+  localStorage.setItem("dsh.settingsTab", name);
+}
+
+$("#btnSettings").addEventListener("click", (ev) => {
   ev.stopPropagation();
-  if (POP.kind === "tools" && $("#pop").classList.contains("show")) { closePop(); return; }
-  openPop("tools", ev.currentTarget);
+  openSettings();
+});
+$("#btnSettingsClose").addEventListener("click", closeSettings);
+$("#settingsTabs").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-stab]");
+  if (b) showSettingsTab(b.dataset.stab);
+});
+$("#page-settings").addEventListener("click", (ev) => {
+  if (ev.target.id === "page-settings") closeSettings();
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && !$("#page-settings").hidden) closeSettings();
 });
 
 $("#pop").addEventListener("click", async (ev) => {
@@ -2577,8 +2611,13 @@ $("#keys").addEventListener("click", async (ev) => {
 (function main() {
   const h = (location.hash || "").replace("#", "");
   if (h === "mons") S.page = "plan";
-  else if (["run", "plan", "settings"].includes(h)) S.page = h;
+  else if (h === "settings" || h.startsWith("settings/")) S.page = "settings";
+  else if (["run", "plan"].includes(h)) S.page = h;
   go(S.page);
+  if (S.page === "settings" && h.startsWith("settings/")) {
+    const tab = h.split("/")[1];
+    setTimeout(() => { try { showSettingsTab(tab); } catch (e) {} }, 40);
+  }
   loadProfiles(true);
   refreshState();
   startPreview();
@@ -3381,6 +3420,52 @@ bind("#btnDialogDir", async () => {
     selectProfile(p.id);
   });
 })();
+
+/* 把旧“界面与工具”里的调试卡移入设置中心的调试 Tab */
+(function () {
+  const card = document.getElementById("cardDebug");
+  const host = document.getElementById("debugCards");
+  if (card && host && card.parentElement !== host) host.appendChild(card);
+})();
+
+/* 新增的调试/目录按钮 */
+bind("#btnToolCap", () => api("capture_restart").then(() => toast("正在重连采集卡，可能要约 20 秒")).catch((e) => toast(e.message, true)));
+bind("#btnToolPad", async () => {
+  try { await api("pad_service_stop"); await api("pad_service_start"); toast("手柄服务重启中，几秒后看「控制」灯"); }
+  catch (e) { toast(e.message, true); }
+});
+bind("#btnToolBoard", async () => {
+  if (!confirm("软复位板子：会断开蓝牙约 4 秒并自动重连，确定？")) return;
+  try {
+    const r = await api("board_soft_reset");
+    toast(r.ok ? "板子已重置并重连" : (r.error || "重置失败"), !r.ok);
+  } catch (e) { toast(e.message, true); }
+});
+bind("#btnAppDir", () => api("folder", ["app"]).catch((e) => toast(e.message, true)));
+bind("#btnDataDir", () => api("folder", ["data"]).catch((e) => toast(e.message, true)));
+bind("#btnShotDir", () => api("folder", ["captures"]).catch((e) => toast(e.message, true)));
+bind("#btnCopyDiag", async () => {
+  try {
+    const s = S.state || {};
+    const txt = JSON.stringify({
+      version: s.version,
+      engine: s.engine,
+      capture: s.capture,
+      pad: s.pad,
+      host: s.host,
+      board: s.board,
+      userAgent: navigator.userAgent,
+    }, null, 2);
+    await navigator.clipboard.writeText(txt);
+    toast("诊断信息已复制");
+  } catch (e) { toast("复制失败：" + e.message, true); }
+});
+
+/* 顶部白框：等字体/布局稳定后再量一次，避免宽度只算出一截 */
+[0, 80, 220, 500].forEach((ms) => setTimeout(() => {
+  try { moveDockGlow(); } catch (e) {}
+}, ms));
+window.addEventListener("load", () => setTimeout(() => { try { moveDockGlow(); } catch (e) {} }, 30));
 
 /* 启动唯一的轮询链 */
 startPolling();

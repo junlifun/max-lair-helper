@@ -50,14 +50,13 @@
       <button class="dtab" data-page="plan" type="button">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M1.8 8h12.4M8 1.8c2 1.8 2 10.6 0 12.4M8 1.8c-2 1.8-2 10.6 0 12.4"/><circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none"/></svg><span>宝可梦</span>
       </button>
-      <button class="dtab" data-page="settings" type="button">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.8h3.2M8.4 4.8H14M2 11.2h5.4M10.6 11.2H14"/><circle cx="6.8" cy="4.8" r="1.9"/><circle cx="9" cy="11.2" r="1.9"/></svg><span>设置</span>
-      </button>
     </div>
   </div>
 
   <button class="iconbtn" id="btnMini" type="button" title="小窗挂机模式">◱</button>
-  <button class="iconbtn" id="btnTools" type="button" title="工具">⋯</button>
+  <button class="iconbtn" id="btnSettings" type="button" title="设置">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8.7 2.8h2.6l.4 1.8 1.6.7 1.5-1.1 1.8 1.8-1.1 1.5.7 1.6 1.8.4v2.6l-1.8.4-.7 1.6 1.1 1.5-1.8 1.8-1.5-1.1-1.6.7-.4 1.8H8.7l-.4-1.8-1.6-.7-1.5 1.1-1.8-1.8 1.1-1.5-.7-1.6-1.8-.4V8.7l1.8-.4.7-1.6L3.4 5.2l1.8-1.8 1.5 1.1 1.6-.7z"/><circle cx="10" cy="10" r="2.6"/></svg>
+  </button>
   <button class="iconbtn" id="btnTheme" type="button" title="切换深浅色">◐</button>
 </header>
 
@@ -208,10 +207,24 @@
     </div>
   </section>
 
-  <!-- ================= 设置 ================= -->
-  <section class="view page" id="page-settings">
-    <div class="setpage">
-      <div class="sband">
+  <!-- ================= 设置中心 ================= -->
+  <div class="settings-overlay" id="page-settings" hidden>
+    <div class="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="settings-head">
+        <div class="settings-title"><b id="settingsTitle">设置中心</b><span>设备、策略、通知、更新与调试</span></div>
+        <button class="settings-x" id="btnSettingsClose" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="settings-tabs" id="settingsTabs">
+        <button class="stab on" data-stab="device" type="button">设备连接</button>
+        <button class="stab" data-stab="flow" type="button">运行策略</button>
+        <button class="stab" data-stab="notify" type="button">通知</button>
+        <button class="stab" data-stab="update" type="button">图片与更新</button>
+        <button class="stab" data-stab="interface" type="button">界面</button>
+        <button class="stab" data-stab="debug" type="button">调试与工具</button>
+      </div>
+      <div class="settings-body">
+        <div class="setpage">
+          <div class="sband">
         <div class="sb ok"><i></i><b>采集</b><span id="bCap">—</span></div>
         <div class="sb ok"><i></i><b>手柄</b><span id="bPad">—</span></div>
         <div class="sb warn"><i></i><b>开房板</b><span id="bHost">—</span></div>
@@ -221,7 +234,7 @@
       <div class="setgroups">
 
         <!-- 组 1：设备连接 -->
-        <details class="setgroup" open>
+        <details class="setgroup" open data-stab="device">
           <summary>
             <span class="sg-i"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M4 14h12"/><circle cx="8" cy="6" r="2"/><circle cx="12" cy="14" r="2"/></svg></span>
             <span class="sg-t"><b>设备连接</b><i>画面从哪来、按键怎么发、房间怎么开</i></span>
@@ -333,7 +346,7 @@
         </details>
 
         <!-- 组 2：运行策略 -->
-        <details class="setgroup" open>
+        <details class="setgroup" open data-stab="flow">
           <summary>
             <span class="sg-i"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.6 1.6"/></svg></span>
             <span class="sg-t"><b>运行策略</b><i>进洞节奏、闪光检查、失败后的处理</i></span>
@@ -369,7 +382,7 @@
           </div>
         </details>
 
-        <details class="setgroup">
+        <details class="setgroup" data-stab="update">
           <summary>
             <span class="sg-i"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v10M6 8l4 4 4-4M3 14v3h14v-3"/></svg></span>
             <span class="sg-t"><b>图片与更新</b><i>按需下载图片；安装版可在线更新</i></span>
@@ -402,7 +415,7 @@
         </details>
 
         <!-- 组 3：通知 -->
-        <details class="setgroup">
+        <details class="setgroup" data-stab="notify">
           <summary>
             <span class="sg-i"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 7h12v9H4z"/><path d="m4 8 6 4 6-4"/></svg></span>
             <span class="sg-t"><b>通知</b><i>出闪时发邮件，不用守着</i></span>
@@ -431,10 +444,10 @@
         </details>
 
         <!-- 组 4：界面与工具 -->
-        <details class="setgroup">
+        <details class="setgroup" data-stab="interface">
           <summary>
             <span class="sg-i"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="10" rx="2"/><path d="M7 17h6"/></svg></span>
-            <span class="sg-t"><b>界面与工具</b><i>主题、画面预览、调试与退出</i></span>
+            <span class="sg-t"><b>界面</b><i>主题、画面预览与显示</i></span>
             <span class="sg-n">少用</span>
             <span class="chev">⌄</span>
           </summary>
@@ -471,9 +484,33 @@
           </div>
         </details>
 
+        <details class="setgroup" data-stab="debug" open>
+          <summary>
+            <span class="sg-i"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12v10H4z"/><path d="m7 9 2 2-2 2M11 13h2"/></svg></span>
+            <span class="sg-t"><b>调试与工具</b><i>连接、目录、识别与退出</i></span>
+            <span class="chev">⌄</span>
+          </summary>
+          <div class="gcards" id="debugCards">
+            <div class="sc2" id="cardDebugTools">
+              <div class="shd"><b>连接与目录</b><i>原来右上角三点菜单里的功能</i></div>
+              <div class="acts">
+                <button class="sub" id="btnToolCap" type="button">重连采集卡</button>
+                <button class="sub" id="btnToolPad" type="button">重启手柄服务</button>
+                <button class="sub" id="btnToolBoard" type="button">重启板子（软）</button>
+                <button class="sub" id="btnAppDir" type="button">程序目录</button>
+                <button class="sub" id="btnDataDir" type="button">数据目录</button>
+                <button class="sub" id="btnShotDir" type="button">截图目录</button>
+                <button class="sub" id="btnCopyDiag" type="button">复制诊断信息</button>
+              </div>
+            </div>
+          </div>
+        </details>
+
       </div>
     </div>
-  </section>
+      </div>
+    </div>
+  </div>
 </main>
 
 <!-- ================= 宝可梦配置抽屉 ================= -->
