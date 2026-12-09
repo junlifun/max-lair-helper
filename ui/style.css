@@ -3179,3 +3179,118 @@ html[data-theme="dark"] .stab.on{ background:#EDF1F7; color:#12161C; }
 #page-settings .setgroup > summary .chev{ display:none; }
 #page-settings .setgroup:not([hidden]){ animation:settingsPanelIn .16s ease both; }
 @keyframes settingsPanelIn{ from{ opacity:.35; transform:translateY(3px); } to{ opacity:1; transform:none; } }
+
+/* ============================================================
+   设置中心可读性 2.0：参考“大字号设置页”的排版
+   ============================================================ */
+.settings-dialog{
+  width:min(1180px,95vw); height:min(900px,92vh); border-radius:20px;
+}
+.settings-head{ padding:22px 28px 16px; }
+.settings-title{ gap:5px; }
+.settings-title b{ font-size:clamp(24px,1.75vw,30px); letter-spacing:.2px; }
+.settings-title span{ font-size:13.5px; line-height:1.5; }
+.settings-x{ width:38px; height:38px; border-radius:11px; font-size:27px; }
+.settings-tabs{ gap:8px; padding:10px 26px 12px; }
+.stab{
+  height:44px; padding:0 20px; border-radius:11px; font-size:14.5px;
+  font-weight:800; letter-spacing:.2px;
+}
+.settings-body{ padding:24px 30px 34px; }
+.settings-body .sband{ margin-bottom:20px; gap:10px; }
+.settings-body .sband .sb{ min-height:42px; padding:8px 13px; font-size:13px; }
+.settings-body .sband .sb b{ font-size:13px; }
+.settings-body .sband .sb span{ font-size:12.5px; }
+
+#page-settings .setgroup{
+  background:transparent; border-radius:0; box-shadow:none; overflow:visible;
+  border-top:1px solid var(--line); padding-top:20px; margin-top:2px;
+}
+#page-settings .setgroup:first-of-type{ border-top:0; padding-top:0; }
+#page-settings .setgroup > summary{
+  padding:0 0 16px; background:transparent !important; border:0; gap:13px;
+}
+#page-settings .setgroup > summary:hover{ background:transparent !important; }
+#page-settings .sg-i{
+  width:34px; height:34px; flex:0 0 34px; border-radius:10px;
+  background:var(--card2); display:grid; place-items:center;
+}
+#page-settings .sg-i svg{ width:19px; height:19px; }
+#page-settings .sg-t{ gap:3px; }
+#page-settings .sg-t b{ font-size:clamp(20px,1.45vw,24px); font-weight:900; letter-spacing:.2px; }
+#page-settings .sg-t i{ font-size:13.5px; line-height:1.55; }
+#page-settings .sg-n{ font-size:12px; color:var(--ink3); }
+#page-settings .setgroup .chev{ display:none; }
+
+#page-settings .gcards{
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));
+  gap:16px; padding:0 0 24px;
+}
+#page-settings .gcards > .sc2{
+  padding:22px 22px 20px; border-radius:15px; background:var(--card);
+  box-shadow:inset 0 0 0 1px var(--line),0 10px 26px rgba(8,10,14,.055);
+}
+#page-settings .gcards .shd{ gap:10px; margin-bottom:13px; }
+#page-settings .gcards .shd b{ font-size:clamp(17px,1.25vw,20px); font-weight:900; }
+#page-settings .gcards .shd i{ font-size:12.5px; letter-spacing:.8px; }
+#page-settings .gcards .shd .st{ font-size:12px; }
+
+#page-settings .fl{ font-size:13.5px; gap:7px; margin-top:13px; line-height:1.55; }
+#page-settings .inp{ height:40px; border-radius:10px; font-size:14px; padding:0 12px; }
+#page-settings .why{ font-size:13px; line-height:1.7; margin-top:9px; color:var(--ink3); }
+#page-settings .setgroup .sc2 .why{ font-size:13px; }
+#page-settings .sw{ font-size:14px; padding:8px 0; gap:10px; }
+#page-settings .setgroup .sc2 .sw{ font-size:14px; }
+#page-settings .setgroup .sc2 .acts{ gap:9px; margin-top:13px; }
+#page-settings .setgroup .sc2 .acts .sub,
+#page-settings .setgroup .sc2 .acts .cta.sm{
+  height:40px; font-size:13.5px; padding:0 16px; border-radius:10px;
+}
+#page-settings .setgroup .sc2 .acts .cta.sm{ font-size:14px; }
+#page-settings .setgroup .sc2 .kvs{ gap:2px 26px; margin-bottom:4px; }
+#page-settings .setgroup .sc2 .kvs .kv{ font-size:13.5px; padding:8px 0; }
+#page-settings .setgroup .sc2 .kvs .kv span{ color:var(--ink3); }
+#page-settings .setgroup .sc2 .seg b{
+  font-size:13.5px; height:34px; padding:0 15px; border-radius:9px;
+}
+#page-settings .setgroup .sc2 .adv{ margin-top:12px; padding-top:12px; }
+#page-settings .setgroup .sc2 .adv summary{ font-size:13px; }
+#page-settings .setgroup .sc2 .advbody label{ font-size:13px; gap:6px; }
+#page-settings .setgroup .sc2 .steps span{ height:28px; font-size:12px; }
+#page-settings .setgroup .sc2 .vhint{ font-size:12.5px; }
+
+/* 让设置之外的常用小字也更好读 */
+.log li{ font-size:12.2px; line-height:1.55; }
+.log li time{ font-size:10.5px; }
+.next p{ font-size:12px; }
+.side p{ font-size:12px; }
+.tmini{ font-size:11.5px; }
+.hcard .hsub{ font-size:11.5px; }
+
+@media (max-width:760px){
+  .settings-head{ padding:16px 16px 12px; }
+  .settings-title b{ font-size:22px; }
+  .settings-tabs{ padding:8px 12px; gap:4px; }
+  .stab{ height:40px; padding:0 13px; font-size:13px; }
+  .settings-body{ padding:16px 14px 24px; }
+  #page-settings .gcards{ grid-template-columns:1fr; gap:12px; }
+  #page-settings .gcards > .sc2{ padding:17px; }
+  #page-settings .sg-t b{ font-size:19px; }
+}
+
+/* 主界面常用小字再放大一档，避免 2K 屏上费眼 */
+.lab{ font-size:11.5px; }
+.pill{ height:26px; font-size:11.5px; }
+.hcard .k{ font-size:10.5px; }
+.hcard .hsub{ font-size:12px; }
+.tmini{ font-size:12px; }
+.log li{ font-size:12.5px; line-height:1.6; }
+.log li time{ font-size:10.5px; }
+.why{ font-size:12px; line-height:1.6; }
+.fl{ font-size:11.5px; }
+.inp{ font-size:13px; }
+.f{ font-size:12px; }
+.kv{ font-size:12.5px; }
+.side b{ font-size:12.5px; }
+.side p{ font-size:12px; }
+.next p{ font-size:12px; }
