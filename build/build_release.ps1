@@ -1,6 +1,6 @@
 ﻿# -*- coding: utf-8 -*-
 param(
-  [string]$Version = "0.1.8",
+  [string]$Version = "0.2.0",
   [string]$PythonExe = "",
   [switch]$PortableOnly,
   [string]$BasePackage = "",
