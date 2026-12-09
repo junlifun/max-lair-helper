@@ -1,6 +1,7 @@
 ﻿# -*- coding: utf-8 -*-
 param(
-  [string]$Version = "0.2.0",
+  [string]$Version = "0.2.1",
+  [string]$RuntimeId = "py313",
   [string]$PythonExe = "",
   [switch]$PortableOnly,
   [string]$BasePackage = "",
@@ -104,6 +105,11 @@ if ($BasePackage) {
     Remove-Item (Join-Path $destSite "__editable__.ldn-*.pth") -Force -ErrorAction SilentlyContinue
     Remove-Item (Join-Path $destSite "__editable___ldn_*_finder.py") -Force -ErrorAction SilentlyContinue
   }
+}
+
+$Runtime = Join-Path $Stage "runtime"
+if (Test-Path $Runtime) {
+  Set-Content -LiteralPath (Join-Path $Runtime ".runtime-id") -Value $RuntimeId -Encoding ascii
 }
 
 Write-Host "覆盖最新程序文件..."

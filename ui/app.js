@@ -3143,13 +3143,16 @@ async function refreshUpdateStatus() {
       return;
     }
     if (r.status === "available") {
-      hint.textContent = `发现新版本 v${r.latest}（当前 v${r.current}）`;
+      const mb = r.size ? (r.size / 1048576).toFixed(1) + " MB" : "";
+      const kind = r.mode === "incremental" ? "增量" : "完整";
+      hint.textContent = `发现新版本 v${r.latest}（当前 v${r.current}）· ${kind}更新${mb ? " · " + mb : ""}`;
       if (btn) btn.disabled = false;
     } else if (r.status === "up_to_date") {
       hint.textContent = `当前已是最新版本（v${r.current}）`;
       if (btn) btn.disabled = true;
     } else if (r.status === "downloading") {
-      hint.textContent = `正在下载更新… ${r.progress ?? 0}%`;
+      const kind = r.mode === "incremental" ? "增量" : "完整";
+      hint.textContent = `正在下载${kind}更新… ${r.progress ?? 0}%`;
       if (btn) btn.disabled = true;
       setTimeout(refreshUpdateStatus, 1200);
     } else if (r.status === "error") {
