@@ -37,7 +37,23 @@ const BATCH_NAME = ["第一批", "第二批", "第三批"];
 const batchLine = (n) => `${RIGHT_LABEL[n.route - 1]} · 第 ${n.move} 招 · ${n.capture === "ball" ? (n.swap_after ? "抓·换" : "抓·不换") : "不抓"}`;
 
 /* ---------------- 基础 ---------------- */
+const TEST_FAKE_APIS = new Set([
+  "capture_start", "capture_stop", "capture_restart", "capture_probe",
+  "pad_service_start", "pad_service_stop", "pad_connect", "pad_disconnect",
+  "pad_restart_bluetooth", "pad_press", "pad_flash", "board_soft_reset", "board_flash",
+  "host_start", "host_stop", "host_restart", "engine_start", "engine_stop",
+  "debug_recover", "observe",
+]);
+
 async function api(name, body) {
+  if (S.mockHardware) {
+    if (name === "preview") return { jpeg: null, signal: false, capture: {}, test_mode: true };
+    if (TEST_FAKE_APIS.has(name)) {
+      toast("测试模式：已模拟「" + name + "」，没有连接真实硬件");
+      if (name === "observe") return { ok: true, page: "测试模式", label: "测试模式（无硬件）", why: "按钮有反应，但不连接采集卡/手柄/开房板", next: "仅用于看 UI" };
+      return { ok: true, test_mode: true, note: "测试模式模拟" };
+    }
+  }
   // 加超时：某个请求卡住（后端某一刻阻塞）时，轮询链不能跟着一起死。
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 15000);
@@ -303,8 +319,14 @@ async function refreshState() {
     S.state = s;
     S.testMode = !!s.test_mode;
     S.colorTest = !!s.color_test;
+    S.mockHardware = !!s.mock_hardware;
     const colorBtn = document.getElementById("btnColorTest");
     if (colorBtn) colorBtn.hidden = !S.testMode;
+    const testBadge = document.getElementById("testBadge");
+    if (testBadge) {
+      testBadge.hidden = !S.testMode;
+      testBadge.textContent = S.colorTest ? "测色模式" : (S.mockHardware ? "测试模式 · 无硬件" : "源码模式");
+    }
     if (S.colorTest && !S._colorAuto) {
       S._colorAuto = true;
       setTimeout(() => { openColorTest().catch(() => {}); }, 500);

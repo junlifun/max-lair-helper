@@ -64,6 +64,11 @@ def _color_test_mode() -> bool:
     return _source_test_mode() and os.environ.get("MAXLAIR_COLOR_TEST") == "1"
 
 
+def _mock_hardware_mode() -> bool:
+    """源码测试模式：不碰采集卡、手柄、开房板，按钮由前端模拟。"""
+    return _source_test_mode() and os.environ.get("MAXLAIR_MOCK_HARDWARE") == "1"
+
+
 def _kill_stale_worker() -> None:
     """上次没退干净的采集子进程会占着共享内存，导致这次创建同名 shm 失败。
 
@@ -518,6 +523,9 @@ class Api:
 
     def _pad_boot(self) -> None:
         """开机自动拉起手柄服务并连板子。服务已经有人开了就直接复用。"""
+        if _mock_hardware_mode():
+            self.log("info", "源码测试模式：不连接手柄/开房板")
+            return
         cfg = self.settings.get("pad") or {}
         if not cfg.get("autostart", True):
             self.log("info", "手柄服务未设置自动启动（设置页可以打开）")
@@ -714,6 +722,7 @@ class Api:
             "flash": dict(self._flash),
             "test_mode": _source_test_mode(),
             "color_test": _color_test_mode(),
+            "mock_hardware": _mock_hardware_mode(),
         }
 
     def preview(self, width: int = 1100) -> dict[str, Any]:
@@ -769,6 +778,10 @@ class Api:
 
     def _capture_boot(self) -> None:
         """后台打开采集卡（DSHOW 2 秒 / MSMF 20 秒），不阻塞接口。"""
+        if _mock_hardware_mode():
+            self._cap_starting = False
+            self.log("info", "源码测试模式：不打开采集卡")
+            return
         self._apply_capture()
         try:
             ok = self.capture.start()

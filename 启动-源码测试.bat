@@ -2,6 +2,7 @@
 setlocal
 cd /d "%~dp0"
 set "MAXLAIR_TEST_UI=1"
+set "MAXLAIR_MOCK_HARDWARE=1"
 set "MAXLAIR_PORT=18790"
 set "MAXLAIR_DATA_DIR=%~dp0test-data"
 if not exist "%MAXLAIR_DATA_DIR%" mkdir "%MAXLAIR_DATA_DIR%"
