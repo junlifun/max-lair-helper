@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import ctypes
 import json
 import logging
 import os
@@ -1726,6 +1727,43 @@ class Api:
         return {"ok": True, "path": str(path)}
 
 
+def _apply_window_icon(window) -> None:
+    """让标题栏/任务栏使用项目图标，而不是随包 pythonw 的 Python 图标。"""
+    import ctypes
+    import time as _time
+    ico = paths.resources_dir() / "app.ico"
+    if not ico.is_file():
+        return
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    WM_SETICON = 0x0080
+    IMAGE_ICON = 1
+    LR_LOADFROMFILE = 0x0010
+    handles = []
+    try:
+        hwnd = 0
+        for _ in range(20):
+            native = getattr(window, "native", None)
+            if native is not None:
+                try:
+                    hwnd = int(native.Handle)
+                except Exception:
+                    hwnd = 0
+            if hwnd:
+                break
+            _time.sleep(0.15)
+        if not hwnd:
+            return
+        for size, which in ((16, 0), (32, 1)):
+            h = user32.LoadImageW(None, str(ico), IMAGE_ICON, size, size, LR_LOADFROMFILE)
+            if h:
+                handles.append(h)
+                user32.SendMessageW(hwnd, WM_SETICON, which, h)
+        # 句柄要在窗口生命周期内保持有效，挂到 window 上阻止回收
+        window._dsh_icon_handles = handles
+    except Exception:
+        pass
+
+
 def create_app(api: Api) -> Flask:
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 450 * 1024 * 1024
@@ -2018,7 +2056,8 @@ def main() -> None:
         print("=" * 58, flush=True)
 
         webview.start(gui="edgechromium", debug=False, private_mode=False,
-                      storage_path=str(paths.webview_dir()))
+                      storage_path=str(paths.webview_dir()),
+                      func=_apply_window_icon, args=(window,))
         api = state.get("api")
         if api is not None:
             api._shutdown("窗口已关闭")
@@ -2076,7 +2115,8 @@ def main() -> None:
                               min_size=(1180, 760))
         # edgechromium = 系统 WebView2，和 Edge 同内核；private_mode=False 让主题设置能记住
         webview.start(gui="edgechromium", debug=False, private_mode=False,
-                      storage_path=str(paths.webview_dir()))
+                      storage_path=str(paths.webview_dir()),
+                      func=_apply_window_icon, args=(window,))
         api._shutdown("窗口已关闭")      # start() 返回 = 窗口关了，停后台再退出
     except Exception as exc:  # noqa: BLE001 - 没有 WebView2 就退回 Edge 窗口
         print(f"[warn] 独立窗口启动失败，改用 Edge 窗口：{exc}", flush=True)
