@@ -301,6 +301,14 @@ async function refreshState() {
   try {
     const s = await api("state");
     S.state = s;
+    S.testMode = !!s.test_mode;
+    S.colorTest = !!s.color_test;
+    const colorBtn = document.getElementById("btnColorTest");
+    if (colorBtn) colorBtn.hidden = !S.testMode;
+    if (S.colorTest && !S._colorAuto) {
+      S._colorAuto = true;
+      setTimeout(() => { openColorTest().catch(() => {}); }, 500);
+    }
     renderChrome(s);
     renderRun(s);
     renderSettingsStatus(s);
@@ -3467,6 +3475,87 @@ bind("#btnCopyDiag", async () => {
   try { moveDockGlow(); } catch (e) {}
 }, ms));
 window.addEventListener("load", () => setTimeout(() => { try { moveDockGlow(); } catch (e) {} }, 30));
+
+/* ---------------- 源码测色工具 ---------------- */
+function colorHex(n) { return n.toString(16).padStart(2, "0"); }
+
+async function refreshColorShot() {
+  const img = document.getElementById("colorProbeImg");
+  const hint = document.getElementById("colorProbeHint");
+  if (!img) return;
+  if (hint) hint.textContent = "正在读取采集画面…";
+  try {
+    const r = await api("preview", [1000]);
+    if (r && r.jpeg) {
+      img.src = "data:image/jpeg;base64," + r.jpeg;
+      if (hint) hint.textContent = r.signal ? "点击画面任意位置取色" : "采集卡没有信号，检查输入后再试";
+    } else if (hint) hint.textContent = "没有画面：先检查采集卡/OBS";
+  } catch (e) {
+    if (hint) hint.textContent = "读取画面失败：" + e.message;
+  }
+}
+
+function fillColorPalette() {
+  const box = document.getElementById("colorPalette");
+  if (!box) return;
+  const names = ["--paper", "--card", "--card2", "--ink", "--ink2", "--ink3", "--line",
+                 "--accent", "--accent-ink", "--pink", "--green", "--blue", "--amber"];
+  const cs = getComputedStyle(document.documentElement);
+  box.innerHTML = names.map((n) => {
+    const v = cs.getPropertyValue(n).trim();
+    return `<div class="cp"><i style="background:${v || "transparent"}"></i><span>${n}<br>${v || "—"}</span></div>`;
+  }).join("");
+}
+
+async function openColorTest() {
+  if (!S.testMode) return;
+  const modal = document.getElementById("colorTest");
+  if (!modal) return;
+  modal.hidden = false;
+  fillColorPalette();
+  await refreshColorShot();
+}
+
+function closeColorTest() {
+  const modal = document.getElementById("colorTest");
+  if (modal) modal.hidden = true;
+}
+
+function bindColorTool() {
+  const btn = document.getElementById("btnColorTest");
+  if (btn) btn.addEventListener("click", () => openColorTest().catch(() => {}));
+  const close = document.getElementById("btnColorClose");
+  if (close) close.addEventListener("click", closeColorTest);
+  const refresh = document.getElementById("btnColorRefresh");
+  if (refresh) refresh.addEventListener("click", () => refreshColorShot().catch(() => {}));
+  const modal = document.getElementById("colorTest");
+  if (modal) modal.addEventListener("click", (ev) => { if (ev.target === modal) closeColorTest(); });
+  const img = document.getElementById("colorProbeImg");
+  if (img) img.addEventListener("click", (ev) => {
+    const canvas = document.getElementById("colorCanvas");
+    if (!canvas || !img.naturalWidth) return;
+    const rect = img.getBoundingClientRect();
+    const x = Math.max(0, Math.min(img.naturalWidth - 1, Math.floor((ev.clientX - rect.left) * img.naturalWidth / rect.width)));
+    const y = Math.max(0, Math.min(img.naturalHeight - 1, Math.floor((ev.clientY - rect.top) * img.naturalHeight / rect.height)));
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(x, y, 1, 1).data;
+    const hex = "#" + colorHex(d[0]) + colorHex(d[1]) + colorHex(d[2]);
+    const sw = document.getElementById("colorSwatch");
+    const hx = document.getElementById("colorHex");
+    const rgb = document.getElementById("colorRgb");
+    if (sw) sw.style.background = hex;
+    if (hx) hx.textContent = hex.toUpperCase();
+    if (rgb) rgb.textContent = `rgb(${d[0]}, ${d[1]}, ${d[2]}) · (${x}, ${y})`;
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && modal && !modal.hidden) closeColorTest();
+  });
+}
+
+bindColorTool();
 
 /* 启动唯一的轮询链 */
 startPolling();

@@ -44,3 +44,4 @@ Thumbs.db
 ui/_backup_*/
 ui/index.v2.bak
 build/base-package.zip
+test-data/

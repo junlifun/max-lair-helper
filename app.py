@@ -53,6 +53,17 @@ APP_VERSION = "0.1.8"     # 启动日志和界面右上角都会显示
 PORT = int(os.environ.get("MAXLAIR_PORT", "18766"))
 
 
+def _source_test_mode() -> bool:
+    """源码测试模式：必须显式开启，且程序目录没有 runtime。"""
+    if os.environ.get("MAXLAIR_TEST_UI") != "1":
+        return False
+    return not (paths.app_dir() / "runtime").is_dir()
+
+
+def _color_test_mode() -> bool:
+    return _source_test_mode() and os.environ.get("MAXLAIR_COLOR_TEST") == "1"
+
+
 def _kill_stale_worker() -> None:
     """上次没退干净的采集子进程会占着共享内存，导致这次创建同名 shm 失败。
 
@@ -701,6 +712,8 @@ class Api:
             "labels": len(self.templates.names()),
             "stats": self._stat_payload(),
             "flash": dict(self._flash),
+            "test_mode": _source_test_mode(),
+            "color_test": _color_test_mode(),
         }
 
     def preview(self, width: int = 1100) -> dict[str, Any]:
