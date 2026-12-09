@@ -60,10 +60,6 @@ def _source_test_mode() -> bool:
     return not (paths.app_dir() / "runtime").is_dir()
 
 
-def _color_test_mode() -> bool:
-    return _source_test_mode() and os.environ.get("MAXLAIR_COLOR_TEST") == "1"
-
-
 def _mock_hardware_mode() -> bool:
     """源码测试模式：不碰采集卡、手柄、开房板，按钮由前端模拟。"""
     return _source_test_mode() and os.environ.get("MAXLAIR_MOCK_HARDWARE") == "1"
@@ -721,7 +717,6 @@ class Api:
             "stats": self._stat_payload(),
             "flash": dict(self._flash),
             "test_mode": _source_test_mode(),
-            "color_test": _color_test_mode(),
             "mock_hardware": _mock_hardware_mode(),
         }
 

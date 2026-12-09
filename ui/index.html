@@ -502,7 +502,6 @@
                 <button class="sub" id="btnDataDir" type="button">数据目录</button>
                 <button class="sub" id="btnShotDir" type="button">截图目录</button>
                 <button class="sub" id="btnCopyDiag" type="button">复制诊断信息</button>
-                <button class="sub" id="btnColorTest" type="button" hidden>测色工具</button>
               </div>
             </div>
           </div>
@@ -513,30 +512,6 @@
       </div>
     </div>
   </div>
-  <div class="color-overlay" id="colorTest" hidden>
-    <div class="color-dialog" role="dialog" aria-modal="true">
-      <div class="color-head">
-        <div><b>测色工具</b><span>源码测试模式 · 点击画面取色</span></div>
-        <button class="settings-x" id="btnColorClose" type="button" aria-label="关闭">×</button>
-      </div>
-      <div class="color-body">
-        <div class="color-shot">
-          <img id="colorProbeImg" alt="当前采集画面">
-          <canvas id="colorCanvas" hidden></canvas>
-          <div class="color-hint" id="colorProbeHint">点击画面任意位置取色；没有画面时先检查采集卡。</div>
-        </div>
-        <div class="color-side">
-          <div class="color-result">
-            <i id="colorSwatch"></i>
-            <div><b id="colorHex">—</b><code id="colorRgb">—</code></div>
-          </div>
-          <button class="sub" id="btnColorRefresh" type="button">刷新画面</button>
-          <div class="color-palette" id="colorPalette"></div>
-        </div>
-      </div>
-    </div>
-  </div>
-
 </main>
 
 <!-- ================= 宝可梦配置抽屉 ================= -->
