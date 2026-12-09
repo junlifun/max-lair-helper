@@ -56,6 +56,34 @@ Filename: "{app}\{#MyAppExeName}"; Description: "启动 {#MyAppName}"; Flags: no
 var
   DeleteUserData: Boolean;
 
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Locator, Service, Processes, Process: Variant;
+  I: Integer;
+  Target, Cmd: String;
+begin
+  Result := '';
+  Target := ExpandConstant('{app}');
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('', 'root\CIMV2');
+    Processes := Service.ExecQuery(
+      'SELECT CommandLine FROM Win32_Process WHERE Name="pythonw.exe" OR Name="python.exe"');
+    for I := 0 to Processes.Count - 1 do
+    begin
+      Process := Processes.Item(I);
+      Cmd := Process.CommandLine;
+      if (Cmd <> '') and (Pos(Target, Cmd) > 0) then
+      begin
+        Result := '目标目录里的程序正在运行。请先退出极巨大冒险助手，再安装到这个目录。';
+        Exit;
+      end;
+    end;
+  except
+    { WMI 不可用时继续，让安装器按原流程处理 }
+  end;
+end;
+
 function InitializeUninstall(): Boolean;
 var
   Answer: Integer;

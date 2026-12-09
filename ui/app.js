@@ -804,6 +804,7 @@ function openSettings(tab) {
   modal.hidden = false;
   document.body.classList.add("settings-open");
   fillSettings().catch(() => {});
+  $$("#page-settings .setgroup").forEach((g) => { g.open = true; });
   showSettingsTab(tab || localStorage.getItem("dsh.settingsTab") || "device");
 }
 
