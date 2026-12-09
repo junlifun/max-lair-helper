@@ -36,8 +36,12 @@ if ($appVersion -ne $Version) { Fail "版本不一致：app.py=$appVersion，构
 
 New-Item -ItemType Directory -Path $ReleaseDir -Force | Out-Null
 if (-not $BasePackage) {
-  $candidate = Join-Path $ReleaseDir "$DisplayName-便携版.zip"
-  if (Test-Path $candidate) {
+  $candidate = Join-Path $ReleaseDir "$DisplayName-$Version-便携版.zip"
+  if (-not (Test-Path $candidate)) {
+    $candidate = Get-ChildItem $ReleaseDir -File -Filter "$DisplayName-*-便携版.zip" -ErrorAction SilentlyContinue |
+      Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+  }
+  if ($candidate -and (Test-Path $candidate)) {
     $BasePackage = Join-Path $BuildDir "base-package.zip"
     Copy-Item $candidate $BasePackage -Force
     Write-Host "使用上一版本地便携包作为基础：$candidate"
@@ -153,8 +157,13 @@ if (-not $PortableOnly) {
 Write-Host "生成本地最新包..."
 & $PythonExe (Join-Path $BuildDir "make_artifacts.py") --version $Version --stage $Stage --release $ReleaseDir --root $Root --display-name $DisplayName --fixed --no-manifest
 if ($LASTEXITCODE -ne 0) { Fail "make_artifacts.py 失败" }
-& $PythonExe (Join-Path $BuildDir "make_app_package.py") --stage $Stage --release $ReleaseDir --display-name $DisplayName
+& $PythonExe (Join-Path $BuildDir "make_app_package.py") --stage $Stage --release $ReleaseDir --display-name $DisplayName --version $Version
 if ($LASTEXITCODE -ne 0) { Fail "make_app_package.py 失败" }
+$appZip = Join-Path $ReleaseDir "$DisplayName-$Version-程序更新.zip"
+if (Test-Path $appZip) {
+  $appHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $appZip).Hash.ToLower()
+  Add-Content -Encoding utf8 (Join-Path $ReleaseDir "SHA256SUMS.txt") "$appHash  $(Split-Path $appZip -Leaf)"
+}
 
 Write-Host ""
 Write-Host "完成："

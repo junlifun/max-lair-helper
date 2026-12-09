@@ -64,13 +64,13 @@ def main() -> None:
         raise SystemExit("stage 不完整，拒绝打包：\n" + "\n".join(missing))
 
     if a.fixed:
-        zip_path = release / f"{a.display_name}-便携版.zip"
+        zip_path = release / f"{a.display_name}-{a.version}-便携版.zip"
     else:
         zip_path = release / f"{a.display_name}-{a.version}-portable.zip"
     make_zip(stage, zip_path, a.display_name)
 
     if a.fixed:
-        setup = release / f"{a.display_name}-安装版.exe"
+        setup = release / f"{a.display_name}-{a.version}-安装版.exe"
     else:
         setup = release / f"{a.display_name}-{a.version}-Setup.exe"
 

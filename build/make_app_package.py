@@ -16,11 +16,12 @@ def main() -> None:
     ap.add_argument("--stage", required=True)
     ap.add_argument("--release", required=True)
     ap.add_argument("--display-name", default="极巨大冒险助手")
+    ap.add_argument("--version", required=True)
     a = ap.parse_args()
     stage = Path(a.stage)
     release = Path(a.release)
     release.mkdir(parents=True, exist_ok=True)
-    out = release / f"{a.display_name}-程序更新.zip"
+    out = release / f"{a.display_name}-{a.version}-程序更新.zip"
     if out.exists():
         out.unlink()
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=5) as zf:
