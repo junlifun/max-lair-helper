@@ -49,7 +49,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.2.1"     # 启动日志和界面右上角都会显示
+APP_VERSION = "0.2.2"     # 启动日志和界面右上角都会显示
 PORT = int(os.environ.get("MAXLAIR_PORT", "18766"))
 
 
@@ -1749,40 +1749,82 @@ class Api:
 
 
 def _apply_window_icon(window) -> None:
-    """让标题栏/任务栏使用项目图标，而不是随包 pythonw 的 Python 图标。"""
+    """让标题栏/任务栏使用项目图标，而不是随包 pythonw 的 Python 图标。
+
+    注意：pywebview 的 func 线程在窗口创建前就启动，而 WinForms 会在
+    初始化末尾再设置一次 Python 图标。这里必须等窗口 shown 后再设置，
+    并重复一次，避免被覆盖。
+    """
     import ctypes
+    import ctypes.wintypes as wintypes
     import time as _time
+
     ico = paths.resources_dir() / "app.ico"
     if not ico.is_file():
         return
+    try:
+        ev = getattr(getattr(window, "events", None), "shown", None)
+        if ev is not None:
+            ev.wait(10)
+    except Exception:
+        pass
+
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     WM_SETICON = 0x0080
     IMAGE_ICON = 1
     LR_LOADFROMFILE = 0x0010
+    GCLP_HICON = -14
+    GCLP_HICONSM = -34
+    user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                                  ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    user32.LoadImageW.restype = wintypes.HANDLE
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
+                                    wintypes.WPARAM, wintypes.LPARAM]
+    user32.SendMessageW.restype = wintypes.LPARAM
+    try:
+        user32.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+        user32.SetClassLongPtrW.restype = ctypes.c_void_p
+    except Exception:
+        pass
+
     handles = []
     try:
-        hwnd = 0
-        for _ in range(20):
+        small = user32.LoadImageW(None, str(ico), IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+        big = user32.LoadImageW(None, str(ico), IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
+        if small:
+            handles.append(small)
+        if big:
+            handles.append(big)
+        for _ in range(8):
             native = getattr(window, "native", None)
+            hwnd = 0
             if native is not None:
                 try:
-                    hwnd = int(native.Handle)
+                    # pythonnet 的 Handle 是 System.IntPtr，不能直接 int()；
+                    # 之前这里抛异常被吞掉，导致图标一直没设置。
+                    h = native.Handle
+                    hwnd = int(h.ToInt64()) if hasattr(h, "ToInt64") else int(h)
                 except Exception:
                     hwnd = 0
             if hwnd:
-                break
-            _time.sleep(0.15)
-        if not hwnd:
-            return
-        for size, which in ((16, 0), (32, 1)):
-            h = user32.LoadImageW(None, str(ico), IMAGE_ICON, size, size, LR_LOADFROMFILE)
-            if h:
-                handles.append(h)
-                user32.SendMessageW(hwnd, WM_SETICON, which, h)
-        # 句柄要在窗口生命周期内保持有效，挂到 window 上阻止回收
+                if small:
+                    user32.SendMessageW(hwnd, WM_SETICON, 0, small)
+                if big:
+                    user32.SendMessageW(hwnd, WM_SETICON, 1, big)
+                try:
+                    if small:
+                        user32.SetClassLongPtrW(hwnd, GCLP_HICONSM, small)
+                    if big:
+                        user32.SetClassLongPtrW(hwnd, GCLP_HICON, big)
+                except Exception:
+                    pass
+                _time.sleep(0.45)
+            else:
+                _time.sleep(0.25)
         window._dsh_icon_handles = handles
     except Exception:
         pass
+
 
 
 def create_app(api: Api) -> Flask:
