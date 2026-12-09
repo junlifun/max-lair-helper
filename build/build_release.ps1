@@ -4,7 +4,7 @@ param(
   [string]$PythonExe = "",
   [switch]$PortableOnly,
   [string]$BasePackage = "",
-  [string]$OutputDir = "D:\ai项目\大冒险自动化"
+  [string]$OutputDir = "D:\ai项目\大冒险自动化\00_发布"
 )
 
 $ErrorActionPreference = "Stop"
