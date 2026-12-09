@@ -34,7 +34,7 @@ const MOVE_LABEL = ["第 1 招", "第 2 招", "第 3 招", "第 4 招"];
 const RIGHT_LABEL = ["第 1 条", "第 2 条", "第 3 条"];
 const BALL_OPTS = Array.from({ length: 9 }, (_, i) => [String(i), String(i)]);
 const BATCH_NAME = ["第一批", "第二批", "第三批"];
-const batchLine = (n) => `${RIGHT_LABEL[n.route - 1]} · 第 ${n.move} 招 · ${n.capture === "ball" ? (n.swap_after ? "抓·换" : "抓·不换") : "不抓"}`;
+const batchLine = (n) => `${RIGHT_LABEL[n.route - 1]} · 第 ${n.move} 招 · ${n.capture === "ball" ? (n.swap_after ? "抓·换(手动)" : "抓·不换") : "不抓"}`;
 
 /* ---------------- 基础 ---------------- */
 const TEST_FAKE_APIS = new Set([
@@ -330,6 +330,10 @@ async function refreshState() {
     applyRunLock(s);
     renderRunBubble(s);
     loadProfilesIfNeeded(s);
+    if (!S._profilesPollAt || Date.now() - S._profilesPollAt > 4000) {
+      S._profilesPollAt = Date.now();
+      loadProfiles(false);
+    }
   } catch (err) {
     /* 后端没起来时别刷屏 */
   }
@@ -1211,7 +1215,7 @@ async function loadProfiles(force) {
       localStorage.setItem("gd_active", S.currentId);
     }
     renderMons();
-    renderPlan();
+    if (!S.dirty) renderPlan();
   } catch (err) { /* ignore */ }
 }
 
@@ -1559,19 +1563,40 @@ if ($("#btnPresetExport")) {
 S.shots = [];
 S.shotFilter = "";
 
+async function refreshShots(silent = true) {
+  try {
+    const r = await api("shots");
+    const items = r.items || [];
+    const sig = items.map((x) => `${x.url}|${x.mtime}|${x.size}`).join("\n");
+    if (sig !== S.shotsSig) {
+      S.shotsSig = sig;
+      S.shots = items;
+      renderShots();
+    }
+  } catch (e) {
+    if (!silent) toast("读取截图失败：" + e.message, true);
+  }
+}
+
 async function openShots(mon) {
   const box = $("#shots");
   if (!box) return;
   box.hidden = false;
   S.shotFilter = mon || "";
-  try {
-    const r = await api("shots");
-    S.shots = r.items || [];
-  } catch (e) {
-    S.shots = [];
-    toast("读取截图失败：" + e.message, true);
+  await refreshShots(false);
+  if (!S.shotsTimer) {
+    S.shotsTimer = setInterval(() => refreshShots(true), 2000);
   }
-  renderShots();
+}
+
+function shotsDirId() {
+  if (!S.shotFilter) return "";
+  const p = (S.profiles || []).find((x) => x.name === S.shotFilter);
+  return p ? p.id : "";
+}
+
+function openShotsDir() {
+  api("captures", [shotsDirId()]).catch((e) => toast(e.message, true));
 }
 
 function renderShots() {
@@ -1596,14 +1621,14 @@ function renderShots() {
 function closeShots() {
   const box = $("#shots");
   if (box) box.hidden = true;
+  if (S.shotsTimer) { clearInterval(S.shotsTimer); S.shotsTimer = 0; }
   const lb = $("#lightbox");
   if (lb) lb.hidden = true;
 }
 
 if ($("#shotClose")) $("#shotClose").addEventListener("click", closeShots);
-if ($("#btnShotDir")) {
-  $("#btnShotDir").addEventListener("click", () => { api("captures", [""]).catch((e) => toast(e.message, true)); });
-}
+if ($("#btnShotDir")) $("#btnShotDir").addEventListener("click", openShotsDir);
+if ($("#btnShotOpenDir")) $("#btnShotOpenDir").addEventListener("click", openShotsDir);
 if ($("#shotFilter")) {
   $("#shotFilter").addEventListener("click", (ev) => {
     const b = ev.target.closest("b[data-m]");
@@ -1652,7 +1677,7 @@ const NODE_ROWS = [
   { k: "招式", f: "move", opts: [[1, "1"], [2, "2"], [3, "3"], [4, "4"]] },
   { k: "极巨", f: "dynamax", opts: [[true, "用"], [false, "不用"]] },
   { k: "打完", f: "capture", opts: [["skip", "不抓"], ["ball", "抓"]] },
-  { k: "抓后", f: "swap_after", opts: [[false, "不换"], [true, "换"]] },
+  { k: "抓后", f: "swap_after", opts: [[false, "不换"], [true, "换(手动)"]] },
   { k: "研究员", f: "npc_researcher", opts: [["none", "无"], ["keep", "不换"], ["swap", "换"]] },
   { k: "背包客", f: "bag_mode", opts: [["none", "无"], ["skip", "空手"], ["pick", "清单"]], get: (n) => (n.npc_bag || {}).mode || "none" },
 ];
@@ -1792,7 +1817,7 @@ function renderPlan() {
       <div class="f"><span>极巨化</span><span class="ctl">${segHTML("dynamax", [[false, "不用"], [true, "用"]], n.dynamax, `data-batch="${i}"`)}</span></div>
       <div class="f"><span>捕捉</span><span class="ctl">${segHTML("capture", [["skip", "跳过"], ["ball", "丢球"]], n.capture, `data-batch="${i}"`)}</span></div>
       <div class="ballrow"><span class="bl">用球</span>${ballChip(n.ball_name, n.capture !== "ball", "batch", i)}</div>
-      <div class="f"><span>抓后</span><span class="ctl">${segHTML("swap_after", [[false, "不换"], [true, "换"]], n.swap_after, `data-batch="${i}"`)}</span></div>
+      <div class="f"><span>抓后</span><span class="ctl">${segHTML("swap_after", [[false, "不换"], [true, "换(手动)"]], n.swap_after, `data-batch="${i}"`)}</span></div>
       <div class="f"><span>研究员</span><span class="ctl">${segHTML("npc_researcher", [["none", "无"], ["keep", "不换"], ["swap", "换"]], n.npc_researcher, `data-batch="${i}"`)}</span></div>
       <div class="f"><span>背包客</span><span class="ctl">${segHTML("bag_mode", [["none", "无"], ["skip", "空手"], ["pick", "清单"]], (n.npc_bag || {}).mode || "none", `data-batch="${i}"`)}</span></div>
     </div>`;

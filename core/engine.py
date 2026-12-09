@@ -257,7 +257,8 @@ class Engine:
             "phase": self.phase,
             "stage_step": int(self.step) if self.running else -1,
             "step_elapsed": round(time.time() - self.step_started, 1) if self.running and self.step_started else 0.0,
-            "progress": round(float(getattr(self, "progress", 0.0)), 1),
+            # 进度按“当前阶段已过时间”实时算，而不是只等下一次按键才更新
+            "progress": round(self._progress_pct(), 1) if self.running else round(float(getattr(self, "progress", 0.0)), 1),
             "detail": self.detail,
             "step": self.step_index,
             "trips": self.trips,
@@ -2826,16 +2827,13 @@ class Engine:
         # 用户实测：这一页「不交换」= 按 B 直接取消；「交换」= 按 A。
         # 两处都不需要方向键/摇杆，按 B 也不会误选「替换同行」。
         if swap:
-            # 看着按：确认高亮在「替换同行」才 A；不在就移回来
-            for _ in range(3):
-                if self._swap_sel() == 1:
-                    break
-                self.press("UP", note="光标移回「替换同行」", wait_ms=300)
-            if self._swap_sel() == 1:
-                self.press("A", note="换上场（A 确认）", wait_ms=1200)
-            else:
-                self.log("warn", "看不出替换高亮 → 按 B 取消（这一趟不换）")
-                self.press("B", note="不确定，B 取消", wait_ms=1000)
+            # 铁律：绝不自动在队伍页选人。默认光标通常是第一只，
+            # 一按 A 就会换错；这里停在替换页，让人自己选。
+            self.last_error = ("需要换人：工具不会自动选择队伍里的宝可梦，"
+                               "已停在替换页；请手动换好后点「继续刷」")
+            self.log("error", self.last_error)
+            self._dump_frame("swap_manual")
+            raise StopRequested
         else:
             # 用户实测：这一页「不交换」= 按 B 直接取消，不需要方向键。
             # B 同时也不会选中「替换同行」，最安全。

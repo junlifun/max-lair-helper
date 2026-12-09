@@ -57,7 +57,7 @@ def _node(index: int) -> dict[str, Any]:
         "move_mode": "fixed",      # fixed 固定槽位 / effective 按「效果绝佳、有效果」自动挑
         "capture": "skip",         # 打完是否捕捉
         "ball_right": 0,           # 捕捉后按几次右键选球，0 = 列表里第一颗
-        "swap_after": False,       # 捕捉后是否把这只换上场
+        "swap_after": False,       # 捕捉后是否提醒手动换人（不自动选队伍）
         "npc_researcher": "none",  # 遇到研究员：none 没预设 / swap 换 / keep 不换
         "npc_bag": {
             "mode": "none",        # 遇到背包客：none 没预设 / pick 按清单挑 / skip 空手走
@@ -278,6 +278,7 @@ class ProfileStore:
             if runs and not st.get("first_run"):
                 st["first_run"] = time.strftime("%Y-%m-%d")
             row["stats"] = st
+            row["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
             hit = row
             break
         if hit is None:
