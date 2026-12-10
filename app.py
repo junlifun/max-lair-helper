@@ -49,7 +49,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.2.10"     # 启动日志和界面右上角都会显示
+APP_VERSION = "0.2.11"     # 启动日志和界面右上角都会显示
 PORT = int(os.environ.get("MAXLAIR_PORT", "18766"))
 
 
@@ -1439,6 +1439,107 @@ class Api:
 
     def profiles(self) -> dict[str, Any]:
         return {"profiles": self.store.load(), "species": species_table()}
+
+    # ---------- 公开路线库（只读；上传由维护者手动提交） ----------
+    ROUTES_BASE = "https://raw.githubusercontent.com/junlifun/max-lair-helper/main/routes"
+
+    @staticmethod
+    def _route_json(url: str, limit: int = 2 * 1024 * 1024) -> dict[str, Any]:
+        import json as _json
+        import urllib.request as _urllib
+        req = _urllib.Request(url, headers={"User-Agent": "MaxLairHelper-RouteLib/1.0"})
+        with _urllib.urlopen(req, timeout=12) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"HTTP {resp.status}")
+            raw = resp.read(limit + 1)
+        if len(raw) > limit:
+            raise RuntimeError("路线文件过大")
+        data = _json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise RuntimeError("路线文件格式不对")
+        return data
+
+    def routes_index(self) -> dict[str, Any]:
+        """读取公开路线清单；只下载，不上传、不改用户配置。"""
+        try:
+            data = self._route_json(self.ROUTES_BASE + "/index.json")
+            rows = data.get("routes") if isinstance(data.get("routes"), list) else []
+            out = []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                fid = str(row.get("file") or "").strip()
+                if not fid or not fid.endswith(".json") or ".." in fid.split("/"):
+                    continue
+                out.append({
+                    "id": str(row.get("id") or fid),
+                    "name": str(row.get("name") or "未命名路线"),
+                    "species": int(row.get("species") or 0),
+                    "boss": str(row.get("boss") or row.get("name") or ""),
+                    "seed": str(row.get("seed") or ""),
+                    "author": str(row.get("author") or ""),
+                    "updated": str(row.get("updated") or ""),
+                    "file": fid,
+                })
+            return {"ok": True, "routes": out, "updated": str(data.get("updated") or "")}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"读取路线库失败：{exc}", "routes": []}
+
+    def routes_fetch(self, filename: str) -> dict[str, Any]:
+        """读取单个路线文件；只允许 routes/ 下的 .json。"""
+        name = str(filename or "").strip()
+        parts = name.replace("\\", "/").split("/")
+        if not name.endswith(".json") or ".." in parts or name.startswith("/"):
+            return {"ok": False, "error": "路线文件名不合法"}
+        try:
+            data = self._route_json(self.ROUTES_BASE + "/" + name)
+            return {"ok": True, "route": data, "file": name}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"读取路线失败：{exc}"}
+
+    def routes_import(self, routes: list[dict[str, Any]]) -> dict[str, Any]:
+        """把路线库里的路线作为新预设加入，不覆盖现有 profiles.json。"""
+        import shutil
+        import time as _time
+        import uuid
+        from core.profiles import normalize, species_table as _species_table
+
+        if not isinstance(routes, list) or not routes:
+            return {"ok": False, "error": "没有选择路线"}
+        known = {int(s["id"]) for s in _species_table()}
+        rows = self.store.load()
+        existing = {str(r.get("id") or "") for r in rows}
+        try:
+            backup_dir = paths.data_dir() / "backups"
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            if self.store.path.exists():
+                shutil.copy2(self.store.path,
+                             backup_dir / f"profiles-{_time.strftime('%Y%m%d-%H%M%S')}.json")
+        except OSError:
+            pass
+        added = 0
+        for raw in routes[:50]:
+            if not isinstance(raw, dict):
+                continue
+            species = int(raw.get("species") or 0)
+            if species not in known:
+                continue
+            item = normalize(raw)
+            item["id"] = f"sp{species}-route-{uuid.uuid4().hex[:6]}"
+            while item["id"] in existing:
+                item["id"] = f"sp{species}-route-{uuid.uuid4().hex[:6]}"
+            existing.add(item["id"])
+            item["name"] = str(raw.get("name") or item["name"])
+            item["enabled"] = False
+            item["stats"] = {"runs": 0, "shinies": 0, "boss_shinies": 0, "first_run": ""}
+            item["shiny_mark"] = ""
+            item["notes"] = ("路线库" + (f" · {raw.get('author')}" if raw.get("author") else "")).strip()
+            item["updated"] = _time.strftime("%Y-%m-%d %H:%M:%S")
+            rows.append(item)
+            added += 1
+        if added:
+            self.store.save_all(rows)
+        return {"ok": True, "added": added, "profiles": rows}
 
     def profile_save(self, profile: dict[str, Any]) -> dict[str, Any]:
         rows = self.store.upsert(profile)

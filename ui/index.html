@@ -201,6 +201,7 @@
             <b data-f="shiny">有闪光</b>
             <b data-f="empty">未配</b>
           </div>
+          <button class="sub xs" id="btnRouteLib" type="button">路线库</button>
           <b class="pill" id="monCount">0 只</b>
         </div>
       </div>
@@ -582,6 +583,27 @@
 <div class="lightbox" id="lightbox" hidden>
   <img id="lightImg" alt="">
   <button class="lbx" id="lightClose" type="button" aria-label="关闭">×</button>
+</div>
+
+<div class="route-overlay" id="routeLib" hidden>
+  <div class="route-dialog" role="dialog" aria-modal="true" aria-labelledby="routeTitle">
+    <div class="route-head">
+      <div><b id="routeTitle">路线库</b><span>公开 seed 路线 · 只下载，不上传</span></div>
+      <button class="settings-x" id="btnRouteClose" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="route-tools">
+      <span id="routeStatus">正在读取…</span>
+      <button class="sub xs" id="btnRouteRefresh" type="button">刷新</button>
+    </div>
+    <div class="route-body">
+      <div class="route-list" id="routeList"></div>
+      <div class="route-detail" id="routeDetail"><div class="route-empty">选择左侧路线查看详情</div></div>
+    </div>
+    <div class="route-foot">
+      <span id="routeSel">0 条已选</span>
+      <button class="cta xs" id="btnRouteImport" type="button" disabled>导入选中路线</button>
+    </div>
+  </div>
 </div>
 
 <div class="pop" id="pop"></div>

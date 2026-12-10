@@ -1200,6 +1200,172 @@ function renderObserve(o) {
   $("#nextWhy").textContent = o.cached ? "画面没变 · 复用上次判断" : (o.ms ? `判页耗时 ${o.ms}ms` : "");
 }
 
+/* ---------------- 公开路线库（只读下载） ---------------- */
+S.routeItems = [];
+S.routeSel = new Set();
+S.routeCurrent = "";
+S.routeCache = {};
+
+async function openRouteLib() {
+  const modal = document.getElementById("routeLib");
+  if (!modal) return;
+  modal.hidden = false;
+  await refreshRouteLib();
+}
+
+function closeRouteLib() {
+  const modal = document.getElementById("routeLib");
+  if (modal) modal.hidden = true;
+}
+
+async function refreshRouteLib() {
+  const status = document.getElementById("routeStatus");
+  const list = document.getElementById("routeList");
+  if (status) status.textContent = "正在读取路线库…";
+  if (list) list.innerHTML = "";
+  S.routeItems = [];
+  S.routeSel.clear();
+  S.routeCache = {};
+  S.routeCurrent = "";
+  renderRouteDetail(null);
+  try {
+    const r = await api("routes_index");
+    S.routeItems = r.routes || [];
+    if (status) status.textContent = r.routes && r.routes.length
+      ? `共 ${r.routes.length} 条路线` : "路线库暂时为空";
+  } catch (e) {
+    if (status) status.textContent = "读取失败：" + e.message;
+  }
+  renderRouteList();
+  renderRouteSel();
+}
+
+function renderRouteList() {
+  const list = document.getElementById("routeList");
+  if (!list) return;
+  if (!S.routeItems.length) {
+    list.innerHTML = `<div class="route-empty">没有可下载的路线。<br>路线库是只读的，上传由维护者处理。</div>`;
+    return;
+  }
+  list.innerHTML = S.routeItems.map((x) => `
+    <div class="route-item${S.routeCurrent === x.id ? " on" : ""}" data-rid="${esc(x.id)}">
+      <input type="checkbox" data-rid="${esc(x.id)}" ${S.routeSel.has(x.id) ? "checked" : ""}>
+      <div class="ri-main">
+        <b>${esc(x.boss || x.name)}</b>
+        <span>${esc(x.name)}${x.author ? " · " + esc(x.author) : ""}</span>
+        <div class="ri-seed">seed ${esc(x.seed || "—")}</div>
+      </div>
+    </div>`).join("");
+}
+
+function renderRouteSel() {
+  const el = document.getElementById("routeSel");
+  const btn = document.getElementById("btnRouteImport");
+  if (el) el.textContent = `${S.routeSel.size} 条已选`;
+  if (btn) btn.disabled = !S.routeSel.size;
+}
+
+function renderRouteDetail(data) {
+  const box = document.getElementById("routeDetail");
+  if (!box) return;
+  if (!data) {
+    box.innerHTML = `<div class="route-empty">选择左侧路线查看详情<br><small>下载只合并路线，不覆盖你的 profiles.json</small></div>`;
+    return;
+  }
+  const raw = Array.isArray(data.routes) ? data.routes : [data];
+  const route = raw[0] || {};
+  const nodes = Array.isArray(route.nodes) ? route.nodes : [];
+  const nodeHtml = nodes.map((n, i) => `
+    <div class="route-node"><b>第 ${i + 1} 批</b>
+      选路 ${Number(n.route) || 1} · 招式 ${Number(n.move) || 1} · ${n.dynamax ? "极巨" : "不极巨"} · ${n.capture === "ball" ? "捕捉" : "不抓"}
+    </div>`).join("") || `<div class="route-node">没有批次数据</div>`;
+  box.innerHTML = `
+    <h3>${esc(route.name || "路线")}</h3>
+    <div class="route-kv">
+      <span>宝可梦</span><b>#${esc(route.species || "—")} ${esc(route.name || "")}</b>
+      <span>seed</span><b>${esc(route.seed || "随 机")}</b>
+      <span>初始租借</span><b>第 ${Number(route.rental) || 1} 只</b>
+      <span>作者</span><b>${esc(route.author || "—")}</b>
+    </div>
+    <h4>三批路线</h4>
+    <div class="route-nodes">${nodeHtml}</div>
+    <h4>导入说明</h4>
+    <div class="route-node">导入后会作为新的预设加入，默认停用；不会覆盖现有 seed/路线和统计。导入前会自动备份 profiles.json。</div>`;
+}
+
+async function previewRoute(item) {
+  if (!item) return;
+  S.routeCurrent = item.id;
+  renderRouteList();
+  const box = document.getElementById("routeDetail");
+  if (box) box.innerHTML = `<div class="route-empty">正在读取路线详情…</div>`;
+  try {
+    let data = S.routeCache[item.file];
+    if (!data) {
+      const r = await api("routes_fetch", [item.file]);
+      data = r.route;
+      S.routeCache[item.file] = data;
+    }
+    renderRouteDetail(data);
+  } catch (e) {
+    if (box) box.innerHTML = `<div class="route-empty">读取失败：${esc(e.message)}</div>`;
+  }
+}
+
+async function importSelectedRoutes() {
+  const items = S.routeItems.filter((x) => S.routeSel.has(x.id));
+  if (!items.length) return;
+  if (!confirm(`将导入 ${items.length} 条路线作为新预设。\n不会覆盖现有 seed/路线，导入前会备份 profiles.json。继续吗？`)) return;
+  const all = [];
+  for (const item of items) {
+    try {
+      let data = S.routeCache[item.file];
+      if (!data) {
+        const r = await api("routes_fetch", [item.file]);
+        data = r.route;
+        S.routeCache[item.file] = data;
+      }
+      all.push(...(Array.isArray(data.routes) ? data.routes : [data]));
+    } catch (e) {
+      toast(`读取 ${item.name} 失败：${e.message}`, true);
+    }
+  }
+  if (!all.length) return;
+  try {
+    const r = await api("routes_import", [all]);
+    toast(`已导入 ${r.added ?? all.length} 条路线，可在预设里查看`);
+    closeRouteLib();
+    await loadProfiles(true);
+  } catch (e) {
+    toast("导入路线失败：" + e.message, true);
+  }
+}
+
+function bindRouteLib() {
+  const btn = document.getElementById("btnRouteLib");
+  if (btn) btn.addEventListener("click", () => openRouteLib().catch((e) => toast(e.message, true)));
+  const close = document.getElementById("btnRouteClose");
+  if (close) close.addEventListener("click", closeRouteLib);
+  const refresh = document.getElementById("btnRouteRefresh");
+  if (refresh) refresh.addEventListener("click", () => refreshRouteLib().catch((e) => toast(e.message, true)));
+  const modal = document.getElementById("routeLib");
+  if (modal) modal.addEventListener("click", (ev) => { if (ev.target === modal) closeRouteLib(); });
+  const list = document.getElementById("routeList");
+  if (list) list.addEventListener("click", (ev) => {
+    const check = ev.target.closest("input[type=checkbox]");
+    if (check) {
+      const id = check.dataset.rid;
+      if (check.checked) S.routeSel.add(id); else S.routeSel.delete(id);
+      renderRouteSel();
+      return;
+    }
+    const item = ev.target.closest(".route-item");
+    if (item) previewRoute(S.routeItems.find((x) => x.id === item.dataset.rid)).catch(() => {});
+  });
+  const imp = document.getElementById("btnRouteImport");
+  if (imp) imp.addEventListener("click", () => importSelectedRoutes().catch((e) => toast(e.message, true)));
+}
+
 /* ---------------- 宝可梦页 ---------------- */
 let _profilesSig = "";
 async function loadProfiles(force) {
@@ -3519,6 +3685,8 @@ bind("#btnCopyDiag", async () => {
   try { moveDockGlow(); } catch (e) {}
 }, ms));
 window.addEventListener("load", () => setTimeout(() => { try { moveDockGlow(); } catch (e) {} }, 30));
+
+bindRouteLib();
 
 /* 启动唯一的轮询链 */
 startPolling();
