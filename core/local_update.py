@@ -112,10 +112,12 @@ class LocalUpdate:
                 " -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS',('/DIR=' + $dir) -Wait",
             ]
         else:
-            tmp = "%TEMP%\\maxlair_manual_" + uuid.uuid4().hex[:8]
+            # 不能在 PowerShell 单引号里写 %TEMP%；它不会展开，会生成一个
+            # 名为 "%TEMP%" 的目录，随后解压/复制失败。
+            tmp_name = "maxlair_manual_" + uuid.uuid4().hex[:8]
             root = str(info.get("root") or "")
             lines += [
-                "$tmp = " + ps_quote(tmp),
+                "$tmp = Join-Path $env:TEMP " + ps_quote(tmp_name),
                 "Expand-Archive -LiteralPath " + ps_quote(str(package)) + " -DestinationPath $tmp -Force",
                 "$src = Join-Path $tmp " + ps_quote(root.rstrip("/")) if root else "$src = $tmp",
                 "Copy-Item (Join-Path $src '*') $dir -Recurse -Force",

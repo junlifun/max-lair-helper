@@ -53,6 +53,9 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 Filename: "{app}\{#MyAppExeName}"; Description: "启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+function FindWindowW(lpClassName, lpWindowName: String): THandle;
+  external 'FindWindowW@user32.dll stdcall';
+
 var
   DeleteUserData: Boolean;
 
@@ -64,6 +67,13 @@ var
 begin
   Result := '';
   Target := ExpandConstant('{app}');
+  { 最可靠的一层：按窗口标题直接确认程序是否还开着。
+    WMI 的 CommandLine 在某些机器上会被安全软件限制，不能只靠它。 }
+  if FindWindowW('', '极巨大冒险助手') <> 0 then
+  begin
+    Result := '极巨大冒险助手还开着。请先退出程序，再安装。';
+    Exit;
+  end;
   try
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Service := Locator.ConnectServer('', 'root\CIMV2');
