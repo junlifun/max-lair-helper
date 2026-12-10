@@ -2379,6 +2379,7 @@ class Engine:
         # 极巨化按钮在招式列表左侧。2026-12-05 改：**每回合都检查**。
         # 原来第一回合没充满能量时记一次「这场不极巨」，后面回合就再也不试了；
         # 正确行为是这回合没能量就正常出招，下回合充满时再按 LEFT+A。
+        just_dynamaxed = False
         if node.get("dynamax") and not self._dynamaxed:
             dm_key, dm_score = self._hit(("极巨准备",))
             if dm_key:
@@ -2395,6 +2396,7 @@ class Engine:
                     self.log("warn", f"极巨化未生效（第 {attempt + 1} 次，可能能量不足/已用过）")
                 if activated:
                     self._dynamaxed = True
+                    just_dynamaxed = True
                     self.log("see", "极巨化已确认，继续选招")
                     # 极巨化会重排招式面板，之前的招式记忆全部作废
                     self._move_sig = None
@@ -2419,15 +2421,20 @@ class Engine:
         # 不循环，4 再按 ↓ 仍停在 4，随后 A 就选错招。
         # 现在逐格移动、每按一次都重新读光标，方向由目标位置决定；
         # 认不出/没移动就停下，绝不带着不确定的光标按 A。
-        if not self._move_to_slot(slot):
-            # 不停止整趟：退回指令栏，下一次循环重新开菜单再选。
-            self.log("warn", f"本次没能确认第 {slot} 招，按 B 退回指令栏重选（不按 A）")
-            self._dump_frame("move_select_retry")
-            self.press("B", note="退回指令栏，重新选招", wait_ms=700)
-            return
-        self._move_sig = (int(node.get("index") or 0), slot)
-        self._sleep(250)
-        self.press("A", note=f"使出第 {slot} 招", wait_ms=600)
+        if just_dynamaxed:
+            # 极巨化后招式面板刚重排，属性文字可能读不出来。
+            # 不要再等四行/反复 OCR，直接回招式区按目标步数选，然后按 A。
+            self._select_after_dynamax(slot)
+        else:
+            if not self._move_to_slot(slot):
+                # 不停止整趟：退回指令栏，下一次循环重新开菜单再选。
+                self.log("warn", f"本次没能确认第 {slot} 招，按 B 退回指令栏重选（不按 A）")
+                self._dump_frame("move_select_retry")
+                self.press("B", note="退回指令栏，重新选招", wait_ms=700)
+                return
+            self._move_sig = (int(node.get("index") or 0), slot)
+            self._sleep(250)
+            self.press("A", note=f"使出第 {slot} 招", wait_ms=600)
         self.say(f"战斗中：使出第 {slot} 招…")
         # 出招后若弹出「选择目标」，顶部 BOSS 名字和中间已选目标名字会同时出现。
         # 两者一致 = 光标在敌方，按一次 A 确认；不一致绝不按方向键（怕打到队友），直接停。
@@ -2564,6 +2571,28 @@ class Engine:
             else:
                 last, same = 0, 0
         return 0
+
+    def _select_after_dynamax(self, target: int) -> None:
+        """极巨化后快速选招：不再等属性文字，RIGHT 回列表，再按目标位置走。"""
+        self._sleep(350)
+        cur = self._move_cursor_slot()
+        if not cur:
+            self.log("see", "极巨化后光标不在招式行 → 按 RIGHT 回到招式列表")
+            self.press("RIGHT", note="退出极巨化，回到招式列表", wait_ms=450)
+            self._sleep(250)
+            cur = self._move_cursor_slot()
+        if cur:
+            self.log("see", f"极巨化后招式光标第 {cur} 招（目标第 {target} 招）")
+            cur = self._step_move(target, cur)
+        else:
+            # 仍读不出光标：先连续 ↑ 回顶，再按目标行数 ↓。
+            self.log("warn", "极巨化后仍读不出光标，回顶后按固定步数选择目标招式")
+            for _ in range(4):
+                self.press("UP", note="招式光标回顶", wait_ms=180)
+            for _ in range(max(0, target - 1)):
+                self.press("DOWN", note=f"从第一招下到第 {target} 招", wait_ms=220)
+        self._sleep(180)
+        self.press("A", note=f"使出第 {target} 招（极巨化后）", wait_ms=600)
 
     def _move_menu_ready(self) -> bool:
         """四行招式是否都已经出现（属性文字至少读到 3 行）。
