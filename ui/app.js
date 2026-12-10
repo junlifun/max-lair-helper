@@ -1678,8 +1678,8 @@ const NODE_ROWS = [
   { k: "极巨", f: "dynamax", opts: [[true, "用"], [false, "不用"]] },
   { k: "打完", f: "capture", opts: [["skip", "不抓"], ["ball", "抓"]] },
   { k: "抓后", f: "swap_after", opts: [[false, "不换"], [true, "换(手动)"]] },
-  { k: "研究员", f: "npc_researcher", opts: [["none", "无"], ["keep", "不换"], ["swap", "换"]] },
-  { k: "背包客", f: "bag_mode", opts: [["none", "无"], ["skip", "空手"], ["pick", "清单"]], get: (n) => (n.npc_bag || {}).mode || "none" },
+  { k: "战后研究员", f: "npc_researcher", opts: [["none", "无"], ["keep", "不换"], ["swap", "换"]] },
+  { k: "战后背包客", f: "bag_mode", opts: [["none", "无"], ["skip", "空手"], ["pick", "清单"]], get: (n) => (n.npc_bag || {}).mode || "none" },
 ];
 
 function segHTML(field, opts, value, extra) {
@@ -1818,8 +1818,8 @@ function renderPlan() {
       <div class="f"><span>捕捉</span><span class="ctl">${segHTML("capture", [["skip", "跳过"], ["ball", "丢球"]], n.capture, `data-batch="${i}"`)}</span></div>
       <div class="ballrow"><span class="bl">用球</span>${ballChip(n.ball_name, n.capture !== "ball", "batch", i)}</div>
       <div class="f"><span>抓后</span><span class="ctl">${segHTML("swap_after", [[false, "不换"], [true, "换(手动)"]], n.swap_after, `data-batch="${i}"`)}</span></div>
-      <div class="f"><span>研究员</span><span class="ctl">${segHTML("npc_researcher", [["none", "无"], ["keep", "不换"], ["swap", "换"]], n.npc_researcher, `data-batch="${i}"`)}</span></div>
-      <div class="f"><span>背包客</span><span class="ctl">${segHTML("bag_mode", [["none", "无"], ["skip", "空手"], ["pick", "清单"]], (n.npc_bag || {}).mode || "none", `data-batch="${i}"`)}</span></div>
+      <div class="f"><span>战后研究员</span><span class="ctl">${segHTML("npc_researcher", [["none", "无"], ["keep", "不换"], ["swap", "换"]], n.npc_researcher, `data-batch="${i}"`)}</span></div>
+      <div class="f"><span>战后背包客</span><span class="ctl">${segHTML("bag_mode", [["none", "无"], ["skip", "空手"], ["pick", "清单"]], (n.npc_bag || {}).mode || "none", `data-batch="${i}"`)}</span></div>
     </div>`;
 
   $("#pBody").innerHTML =

@@ -1086,16 +1086,18 @@ class Engine:
             self._door_missed = True
             return False
         self._pick_rental(profile)
-        for node in profile.get("nodes") or []:
-            if not self._stage_node(node):
-                return False
-        # 第三批打完不用选路，直接走向 BOSS：这段路上可能遇到 NPC/树果
         nodes = profile.get("nodes") or []
-        if nodes:
-            last = nodes[-1]
-            res = str(last.get("npc_researcher") or "none")
-            bag = str((last.get("npc_bag") or {}).get("mode") or "none")
-            self._stage_event(last, 8 if (res == "none" and bag == "none") else 25)
+        previous = None
+        for node in nodes:
+            # 事件属于“上一批打完后、这一次选路后”的路上，不能在战斗前处理。
+            if not self._stage_node(node, previous):
+                return False
+            previous = node
+        # 第三批打完不用选路，直接走向 BOSS：这段路上可能遇到上一批设置的事件
+        if previous is not None:
+            res = str(previous.get("npc_researcher") or "none")
+            bag = str((previous.get("npc_bag") or {}).get("mode") or "none")
+            self._stage_event(previous, 8 if (res == "none" and bag == "none") else 25)
         return self._stage_final(profile)
 
     # ---------- ⓪ 结算后 → 研究员对话 → 进洞 → 匹配界面 ----------
@@ -1918,8 +1920,9 @@ class Engine:
             self._stage_capture(node, True)                # 已在捕捉页
             return self._stage_settle(profile)
 
+        previous = nodes[idx - 2] if idx >= 2 else None
         if scene == "route":
-            if not self._stage_node(node):                 # 正常：选路 → 事件 → 战斗 → 捕捉
+            if not self._stage_node(node, previous):        # 选路 → 上一批事件 → 战斗 → 捕捉
                 return False
         elif scene == "battle":
             if not self._stage_battle(node, idx, False):
@@ -1928,25 +1931,33 @@ class Engine:
         elif scene == "capture":
             self._stage_capture(node, False)
         # 之后就是正常的一趟：剩下的波次 + 最终战 + 结算
+        previous = node
         for nxt in nodes[idx:]:
-            if not self._stage_node(nxt):
+            if not self._stage_node(nxt, previous):
                 return False
+            previous = nxt
+        if previous is not None and str(previous.get("index") or "") != "4":
+            res = str(previous.get("npc_researcher") or "none")
+            bag = str((previous.get("npc_bag") or {}).get("mode") or "none")
+            self._stage_event(previous, 8 if (res == "none" and bag == "none") else 25)
         return self._stage_final(profile)
 
-    def _stage_node(self, node: dict[str, Any]) -> bool:
+    def _stage_node(self, node: dict[str, Any], previous: dict[str, Any] | None = None) -> bool:
         index = int(node.get("index") or 1)
         self._move_sig = None        # 新路线：第一场战斗需要重新导航到目标招式
         self.state = f"第 {index} 批"
         if not self._stage_route(node):
             return False
-        # 选完路走在路上才可能遇到 NPC/树果，所以事件在「选路之后、战斗之前」
-        res = str(node.get("npc_researcher") or "none")
-        bag = str((node.get("npc_bag") or {}).get("mode") or "none")
-        fast = res == "none" and bag == "none"
-        if fast:
-            self.log("info", "【⑥ 事件】这批没配研究员/背包客 → 选完路直接准备战斗")
-            self.say("选路完成，准备战斗…")
-        self._stage_event(node, 8 if fast else 25)
+        # 用户实测：事件不在本批战斗前，而是在上一批打完后、本次选路后。
+        # 第 1 批最初选路不会遇到事件，所以 previous 为空时直接开打。
+        if previous is not None:
+            res = str(previous.get("npc_researcher") or "none")
+            bag = str((previous.get("npc_bag") or {}).get("mode") or "none")
+            fast = res == "none" and bag == "none"
+            if fast:
+                self.log("info", f"【⑥ 事件】第 {previous.get('index') or '?'} 批没配研究员/背包客 → 选完路直接准备战斗")
+                self.say("选路完成，准备战斗…")
+            self._stage_event(previous, 8 if fast else 25)
         if not self._stage_battle(node, index, False):
             return False
         self._stage_capture(node, False)
@@ -1972,18 +1983,6 @@ class Engine:
             hit = self._ocr_here("route_prompt", ("要走哪条路", "哪条路"))
             if hit:
                 break
-            # 路线上可能先冒出 NPC 事件（研究员/背包客/树果），就地处理完再等选路
-            ev = self._ocr_here("event_panel", ("遇到了研究员", "遇到了背包客",
-                                                "有树果掉在地上", "交换成", "你希望交换"))
-            if ev:
-                self.log("see", f"选路前先遇到事件「{ev}」→ 先处理")
-                if ev in ("遇到了研究员", "交换成", "你希望交换"):
-                    self._event_researcher(node)
-                elif ev == "遇到了背包客":
-                    self._event_bag(node)
-                else:
-                    self._event_berry()
-                continue
             # 对话推进：只认"加油/再接再厉"这类文字，别的一律不动
             if self._ocr_here("event_panel", ("继续加油", "再接再厉", "加油")):
                 self.press("A", note="推进对话", wait_ms=900)
@@ -2155,8 +2154,20 @@ class Engine:
         """背包客：5 个携带道具挑 1 个，清单里一个都没有就 B 退出。"""
         bag = node.get("npc_bag") or {}
         mode = str(bag.get("mode") or "skip")
-        if not self._wait_text("bag_title", ("携带一个道具", "你可以让宝可梦"), 20, press="A", gap=1.0):
-            self.log("warn", "没等到背包客的道具列表")
+        # 不要用 press="A" 一边等一边按：标题 OCR 慢半拍时，A 会直接选中
+        # 当前道具，哪怕配置是“空手”。这里只在确认是背包客对话时推进。
+        found = ""
+        for _ in range(5):
+            found = self._wait_text("bag_title", ("携带一个道具", "你可以让宝可梦"),
+                                    2.0, press=None)
+            if found:
+                break
+            if self._ocr_here("event_panel", ("遇到了背包客", "背包客")):
+                self.press("A", note="推进背包客对话", wait_ms=1000)
+            else:
+                self._sleep(350)
+        if not found:
+            self.log("warn", "没等到背包客的道具列表（没有按 A，避免误选道具）")
             return
         if mode != "pick":
             self.log("info", "背包客：空手走")
@@ -2337,14 +2348,18 @@ class Engine:
                     if self._cmd_sel() == 1:
                         break
             self.press("A", note="打开招式菜单", wait_ms=700)
-            end = time.time() + 1.8
+            # 用户实测：菜单刚打开时四行还在动画，太早按 A 会选中错误招式。
+            # 必须等到四行招式都出现（属性文字可读）再继续。
+            end = time.time() + 4.0
             while time.time() < end:
                 self._check()
-                if self._move_cursor_slot() or self._hit(("极巨准备",))[0]:
+                if self._move_menu_ready():
                     opened = True
+                    self.log("see", "四行招式已全部出现，开始确认光标")
                     break
-                self._sleep(120)
+                self._sleep(180)
             if opened:
+                self._sleep(350)
                 break
             if not self._ocr_here("battle_escape", ("逃走",)):
                 self.log("warn", "指令栏不在了，但招式光标认不出（可能是宝可梦/队伍页）→ 按 B 退回")
@@ -2391,12 +2406,13 @@ class Engine:
         # 现在逐格移动、每按一次都重新读光标，方向由目标位置决定；
         # 认不出/没移动就停下，绝不带着不确定的光标按 A。
         if not self._move_to_slot(slot):
-            self.last_error = (f"没能确认/移动到第 {slot} 招（未按 A，避免选错招式），"
-                               "已停下，请手动选招后再继续")
-            self.log("error", self.last_error)
-            self._dump_frame("move_select_fail")
-            raise StopRequested
+            # 不停止整趟：退回指令栏，下一次循环重新开菜单再选。
+            self.log("warn", f"本次没能确认第 {slot} 招，按 B 退回指令栏重选（不按 A）")
+            self._dump_frame("move_select_retry")
+            self.press("B", note="退回指令栏，重新选招", wait_ms=700)
+            return
         self._move_sig = (int(node.get("index") or 0), slot)
+        self._sleep(250)
         self.press("A", note=f"使出第 {slot} 招", wait_ms=600)
         self.say(f"战斗中：使出第 {slot} 招…")
         # 出招后若弹出「选择目标」，顶部 BOSS 名字和中间已选目标名字会同时出现。
@@ -2534,31 +2550,40 @@ class Engine:
                 last, same = 0, 0
         return 0
 
-    def _move_to_slot(self, target: int) -> bool:
-        """用“看一步、走一步、再确认”的方式移动到目标招式。
+    def _move_menu_ready(self) -> bool:
+        """四行招式是否都已经出现（属性文字至少读到 3 行）。
 
-        面板到底不循环，所以不能算 (target-current)%4 后一路按↓。
-        低于当前光标用↑（当前一定 >1，不会碰到极巨化按钮），高于用↓。
-        每一步都必须看到光标真的变了；最后一次还要连续确认两帧。
+        菜单展开动画没结束时，光标位置和行数都不可靠；这里宁可多等 200ms，
+        也不在只出现两行时按方向键/A。
         """
-        target = int(target)
-        if target < 1 or target > 4:
-            self.log("error", f"目标招式号异常：{target}")
+        frame = self._frame()
+        if frame is None:
             return False
-        cur = self._stable_move_cursor()
-        if not cur:
-            self.log("warn", "招式菜单已打开，但连续多次读不出光标位置 → 不按 A")
-            return False
-        self.log("see", f"招式光标确认在第 {cur} 招（目标第 {target} 招）")
+        seen = 0
+        for rect in MOVE_ATTR_SLOTS:
+            try:
+                if len(self.ocr.text(frame, rect).strip()) >= 1:
+                    seen += 1
+            except Exception:  # noqa: BLE001
+                pass
+        return seen >= 3
+
+    def _reset_move_top(self) -> None:
+        """光标未知时的兜底：连按 ↑ 回到第一招。"""
+        for _ in range(4):
+            self.press("UP", note="招式光标回顶", wait_ms=180)
+        self._sleep(300)
+
+    def _step_move(self, target: int, cur: int) -> int:
+        """从 cur 一步一步走到 target，每步都看光标；返回最终看到的格子。"""
         guard = 0
         while cur != target:
             guard += 1
             if guard > 5:
-                self.log("warn", f"移动招式光标超过 5 步仍未到第 {target} 招 → 停下")
-                return False
+                return cur
             direction = "DOWN" if target > cur else "UP"
             before = cur
-            self.press(direction, note=f"招式光标 {before}→{target}", wait_ms=260)
+            self.press(direction, note=f"招式光标 {before}→{target}", wait_ms=240)
             cur = 0
             for _ in range(5):
                 self._sleep(100)
@@ -2567,14 +2592,48 @@ class Engine:
                     cur = got
                     break
             if not cur:
-                self.log("warn", f"按 {direction} 后光标没有变化（仍在第 {before} 招）→ 停下")
-                return False
-        final = self._stable_move_cursor()
-        if final != target:
-            self.log("warn", f"移动后光标确认失败（期望 {target}，读到 {final or '未知'}）→ 停下")
+                return before
+        return cur
+
+    def _move_to_slot(self, target: int) -> bool:
+        """确认四行已出现后移动到目标招式。
+
+        正常情况用光标逐格走；认不出光标时用“连续 ↑ 回顶，再按目标行数 ↓”
+        兜底，而不是直接停下。最后能读到光标就再确认，读不到则按已完成的
+        固定步数出招（面板到底不循环，固定步数是确定的）。
+        """
+        target = int(target)
+        if target < 1 or target > 4:
             return False
-        self.log("see", f"招式光标已确认停在第 {target} 招")
-        return True
+        if not self._move_menu_ready():
+            self.log("warn", "四行招式还没全部出现，先不选")
+            return False
+        for attempt in range(2):
+            cur = self._stable_move_cursor()
+            if cur:
+                self.log("see", f"招式光标确认在第 {cur} 招（目标第 {target} 招）")
+                cur = self._step_move(target, cur)
+                if cur == target:
+                    final = self._stable_move_cursor()
+                    if not final or final == target:
+                        self.log("see", f"招式光标已确认停在第 {target} 招")
+                        return True
+                self.log("warn", f"逐格移动后光标={cur or '未知'}，用回顶兜底重试")
+            # 认不出/走错：连续 ↑ 回顶，再按目标行数 ↓
+            self._reset_move_top()
+            for _ in range(target - 1):
+                self.press("DOWN", note=f"从第一招下到第 {target} 招", wait_ms=220)
+            self._sleep(300)
+            final = self._stable_move_cursor()
+            if not final:
+                self.log("warn", "回顶后仍读不出光标，但已按固定步数移动；按第 "
+                                 f"{target} 招执行")
+                return True
+            if final == target:
+                self.log("see", f"回顶兜底后光标确认在第 {target} 招")
+                return True
+            self.log("warn", f"回顶兜底后光标={final}（目标 {target}），再试一次")
+        return False
 
     def _move_cursor_slot(self) -> int:
         """当前招式光标停在第几招（1..4）；认不出返回 0。
