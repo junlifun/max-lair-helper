@@ -2491,7 +2491,7 @@ class Engine:
 
     # 招式行左端「白色圆弧箭头」：选中的那一行才有（5-2 参考图实测
     # 选中行白像素 0.06，其余 0.000）。1920 空间 x=1290..1345，Y 取 4 行中心。
-    _MOVE_CURSOR_X = (1290, 1345)
+    _MOVE_CURSOR_X = (1250, 1320)
 
     _CMD_BANDS = ((735, 825), (840, 930), (960, 1050))
 
@@ -2638,8 +2638,8 @@ class Engine:
     def _move_cursor_slot(self) -> int:
         """当前招式光标停在第几招（1..4）；认不出返回 0。
 
-        极巨化后招式面板会重排、游戏也会记住上次选的招，所以不能靠
-        「上次选过第 N 招」推断——必须每次都看画面上那个白色箭头。
+        不能数白色像素：第四招可能是白底招式条，白底会被误判成光标。
+        光标是左侧深色实心「>」箭头（带白描边），所以看 **深色像素**。
         """
         frame = self._frame()
         if frame is None:
@@ -2651,13 +2651,13 @@ class Engine:
         best, best_slot = 0.0, 0
         for slot, (rx, ry, rw, rh) in enumerate(MOVE_ATTR_SLOTS, 1):
             yc = (ry + rh / 2.0) * ky
-            roi = frame[max(0, int(yc - 18 * ky)):int(yc + 18 * ky), xs]
+            roi = frame[max(0, int(yc - 28 * ky)):int(yc + 28 * ky), xs]
             if roi.size == 0:
                 continue
-            white = float((roi.min(axis=2) > 225).mean())
-            if white > best:
-                best, best_slot = white, slot
-        return best_slot if best >= 0.02 else 0
+            dark = float((roi.max(axis=2) < 75).mean())
+            if dark > best:
+                best, best_slot = dark, slot
+        return best_slot if best >= 0.15 else 0
 
     def _best_move_slot(self) -> int:
         """按招名下方的属性词挑：效果绝佳 > 有效果 > 无属性词（中性）。
