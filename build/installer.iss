@@ -31,7 +31,7 @@ UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
 VersionInfoVersion={#MyVersion}
 SetupIconFile=..\resources\app.ico
-CloseApplications=yes
+CloseApplications=no
 RestartApplications=no
 UsePreviousAppDir=yes
 
@@ -58,6 +58,55 @@ function FindWindowW(lpClassName, lpWindowName: String): THandle;
 
 var
   DeleteUserData: Boolean;
+
+function TargetDirRunning(): Boolean;
+var
+  Locator, Service, Processes, Process: Variant;
+  I: Integer;
+  Target, Cmd: String;
+begin
+  Result := False;
+  Target := ExpandConstant('{app}');
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('', 'root\CIMV2');
+    Processes := Service.ExecQuery(
+      'SELECT CommandLine FROM Win32_Process WHERE Name="pythonw.exe" OR Name="python.exe"');
+    for I := 0 to Processes.Count - 1 do
+    begin
+      Process := Processes.Item(I);
+      Cmd := Process.CommandLine;
+      if (Cmd <> '') and (Pos(Target, Cmd) > 0) then
+      begin
+        Result := True;
+        Exit;
+      end;
+    end;
+  except
+    { WMI 不可用就只靠窗口标题 }
+  end;
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  Result := True;
+  if FindWindowW('', '极巨大冒险助手') <> 0 then
+  begin
+    MsgBox('检测到「极巨大冒险助手」正在运行。' + #13#10 + #13#10 +
+           '请先退出程序，再运行安装包。' + #13#10 +
+           '这样不会再出现“正在关闭应用程序”后回滚到旧版。',
+           mbError, MB_OK);
+    Result := False;
+    Exit;
+  end;
+  if TargetDirRunning() then
+  begin
+    MsgBox('目标目录里的极巨大冒险助手还在运行。' + #13#10 + #13#10 +
+           '请先在任务管理器结束它，再安装。',
+           mbError, MB_OK);
+    Result := False;
+  end;
+end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
