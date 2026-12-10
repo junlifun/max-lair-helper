@@ -2531,53 +2531,37 @@ class Engine:
         return bool(self._ocr_here("battle_target_info", ("效果",)))
 
     def _confirm_target(self) -> None:
-        """出招后的目标页：认出这一页 → 按一下 A 把技能放出去。
-
-        识别不看名字是否相同，而是看目标框里的「有效果/效果不好」
-        （这一页独有；战斗指令栏/轮播页都没有）。
-        """
-        # 长招式动画 / 变身动画可能让目标页晚出现，给 6 秒
-        end = time.time() + 6.0
+        """出招后的目标页：认出这一页 → 立即按 A，不再等名字 OCR。"""
+        # 目标框里的「效果」是这一页独有的锚点。只查这一个 ROI，
+        # 不再同时读顶部/目标名字（那会多花 1~2 秒）。
+        end = time.time() + 3.0
         seen = False
         while time.time() < end:
             self._check()
             if self._target_page_here():
                 seen = True
                 break
+            if self._ocr_here("battle_cmd", ("战斗", "助威", "是否捕捉", "冒险失败")):
+                self.log("info", "没看到目标选择页 → 这招是自动锁定，不补按 A")
+                return
+            self._sleep(80)
+        if not seen:
+            # 只在 3 秒完全没认出时做一次名字兜底，避免目标页字体/描边
+            # 让「效果」OCR 漏读；正常识别路径不会多花这两次 OCR。
             if self._target_state() == "match":
                 seen = True
-                break
-            self._sleep(150)
-        if seen:
-            top = self._read_roi_text("battle_top_name")
-            tgt = self._read_roi_text("battle_target_name")
-            self.log("see", f"目标页已出现（顶部={top!r} 目标={tgt!r}）→ 按 A 放技能")
-            self.press("A", note="确认目标", wait_ms=600)
-            if self._ocr_gone("battle_target_info", ("效果",), 1.6):
-                self.log("see", "技能已放出（目标页消失）")
-                return
-            self.log("warn", "目标页还在（按键可能被吞）→ 再按一次 A，不按方向键")
-            self.press("A", note="确认目标", wait_ms=600)
-            if self._ocr_gone("battle_target_info", ("效果",), 1.6):
-                self.log("see", "技能已放出（目标页消失）")
             else:
-                self.log("warn", "目标页仍在，交给回合结束判断")
+                self.log("info", "没看到目标选择页 → 按自动锁定处理，不补按 A")
+                return
+        self.log("see", "目标页已识别 → 立即按 A 放技能")
+        self.press("A", note="确认目标", wait_ms=150)
+        # 只做一次很短的回看；目标页消失就直接结束，不再固定等 1.6 秒。
+        self._sleep(100)
+        if not self._target_page_here():
+            self.log("see", "技能已放出（目标页消失）")
             return
-
-        self.log("info", "没看到目标选择页 → 按「自动锁定」处理，不补按 A")
-        end = time.time() + 6.0
-        while time.time() < end:
-            self._check()
-            if self._ocr_here("battle_cmd", ("战斗", "助威", "是否捕捉", "冒险失败")):
-                self.log("see", "已经回到指令栏 → 这招是自动锁定的，不补按")
-                return
-            if self._target_page_here():
-                self.log("see", "延迟出现目标页 → 按 A 放技能")
-                self.press("A", note="确认目标", wait_ms=600)
-                return
-            self._sleep(200)
-        self.log("warn", "既没有目标页也没有指令栏 → 补按一次 A（防 OCR 漏读卡死）")
-        self.press("A", note="兜底确认", wait_ms=600)
+        self.log("warn", "按 A 后目标页还在 → 再按一次 A，不按方向键")
+        self.press("A", note="确认目标（重试）", wait_ms=150)
 
     # 招式行左端「白色圆弧箭头」：选中的那一行才有（5-2 参考图实测
     # 选中行白像素 0.06，其余 0.000）。1920 空间 x=1290..1345，Y 取 4 行中心。
@@ -3426,7 +3410,7 @@ class Engine:
             return True
         return False
 
-    def _leave_settle(self) -> bool:
+    def _leave_settle(self, boss_only: bool = False) -> bool:
         """不带走，退出结算。游戏里的键序就是 **B → 弹「是/否」→ A 选「是」**。
 
         2026-12-05 重写：
@@ -3455,8 +3439,17 @@ class Engine:
             if not self._await(self._leave_ask_here, 2.0):
                 self.log("warn", f"没等到「确定吗」确认框（第 {attempt + 1} 次）→ 不按 A")
                 continue
-            self.log("see", "确认框已出现 → 按 A 选「是」，不带回")
-            self.press("A", note="确认「是」（不带回）", wait_ms=900)
+            if boss_only:
+                # 单只关底：确认框必须连续两次都能认到，才允许按 A。
+                # 列表上绝不按 A；这里只按确认框上的“是”。
+                self._sleep(150)
+                if not self._leave_ask_here():
+                    self.log("warn", "单只关底：确认框第二次识别消失 → 不按 A，重新 B")
+                    continue
+                self.log("see", "单只关底：确认框二次识别通过 → A 选「是」，不带回")
+            else:
+                self.log("see", "确认框已出现 → 按 A 选「是」，不带回")
+            self.press("A", note="确认「是」（不带回）", wait_ms=250)
             # A 之后只等、只认画面，绝不按 B。动画 + 采集延迟可能到 5~8 秒，
             # 给足 12 秒；每 150ms 试一次三屏判据，认到立刻收手（v20261205d）。
             if self._await(self._settle_leave_done, 12.0):
@@ -4103,8 +4096,12 @@ class Engine:
             return True
 
         # 不带走：光标移到非关底 → B → A（只按一次，验证不过就停下）
+        boss_only = bool(self._trip_catches and len(self._trip_catches) == 1
+                         and (self._trip_catches[-1] or {}).get("boss"))
+        if boss_only:
+            self.log("warn", "【⑧ 单只关底】列表里只有关底 BOSS → 不移动光标，只走 B 确认流程")
         self.say("结算：不带走，退出中…")
-        if not self._leave_settle():
+        if not self._leave_settle(boss_only=boss_only):
             # 还在结算列表 = 可能有关底闪，不允许自动关游戏恢复
             self._safety_stop = True
             self.last_error = self.last_error or "结算页没退出，已停下（避免误按带走）"
