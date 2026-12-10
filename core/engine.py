@@ -2339,27 +2339,31 @@ class Engine:
         self.say("战斗开始：打开招式菜单…")
         opened = False
         for attempt in range(3):
-            # 用户确认：指令栏上按「逃走/宝可梦」没有实际影响，不用担心；
-            # 只要在按 A 之前尽量把光标移回「战斗」。看不出高亮也照常按 A。
-            sel = self._cmd_sel()
-            if sel is not None and sel != 1:
-                for _ in range(3):
-                    self.press("UP", note="指令栏光标移回「战斗」", wait_ms=260)
-                    if self._cmd_sel() == 1:
-                        break
+            # 指令栏第一项就是「战斗」。不管高亮检测是否可靠，先按
+            # UP 三次把它顶到第一项，再 A；避免误开「宝可梦/逃走」。
+            for _ in range(3):
+                self.press("UP", note="指令栏光标移回「战斗」", wait_ms=220)
             self.press("A", note="打开招式菜单", wait_ms=700)
             # 用户实测：菜单刚打开时四行还在动画，太早按 A 会选中错误招式。
             # 必须等到四行招式都出现（属性文字可读）再继续。
-            # 变身 / Mega / 极巨化 / 长开场动画都可能让四行招式晚出现；
-            # 给 8 秒，不要动画还没结束就判“菜单没打开”。
-            end = time.time() + 8.0
-            while time.time() < end:
-                self._check()
-                if self._move_menu_ready():
+            # 变身 / Mega / 极巨化 / 长开场动画都可能让四行招式晚出现。
+            if self._dynamaxed:
+                # 极巨化状态下的 Max 招式没有普通属性文字；不要用四行 OCR
+                # 判断菜单是否打开。A 之后指令栏消失就按已打开处理。
+                self._sleep(800)
+                if not self._ocr_here("battle_escape", ("逃走",)):
                     opened = True
-                    self.log("see", "四行招式已全部出现，开始确认光标")
+                    self.log("see", "极巨化招式菜单已打开")
                     break
-                self._sleep(180)
+            else:
+                end = time.time() + 8.0
+                while time.time() < end:
+                    self._check()
+                    if self._move_menu_ready():
+                        opened = True
+                        self.log("see", "四行招式已全部出现，开始确认光标")
+                        break
+                    self._sleep(180)
             if opened:
                 self._sleep(350)
                 break
@@ -2421,9 +2425,9 @@ class Engine:
         # 不循环，4 再按 ↓ 仍停在 4，随后 A 就选错招。
         # 现在逐格移动、每按一次都重新读光标，方向由目标位置决定；
         # 认不出/没移动就停下，绝不带着不确定的光标按 A。
-        if just_dynamaxed:
-            # 极巨化后招式面板刚重排，属性文字可能读不出来。
-            # 不要再等四行/反复 OCR，直接回招式区按目标步数选，然后按 A。
+        if just_dynamaxed or self._dynamaxed:
+            # 极巨化状态下的 Max 招式布局与普通招式不同，不依赖四行文字/光标，
+            # 先回顶再按目标行数 ↓，然后 A。
             self._select_after_dynamax(slot)
         else:
             if not self._move_to_slot(slot):
@@ -2573,26 +2577,16 @@ class Engine:
         return 0
 
     def _select_after_dynamax(self, target: int) -> None:
-        """极巨化后快速选招：不再等属性文字，RIGHT 回列表，再按目标位置走。"""
-        self._sleep(350)
-        cur = self._move_cursor_slot()
-        if not cur:
-            self.log("see", "极巨化后光标不在招式行 → 按 RIGHT 回到招式列表")
-            self.press("RIGHT", note="退出极巨化，回到招式列表", wait_ms=450)
-            self._sleep(250)
-            cur = self._move_cursor_slot()
-        if cur:
-            self.log("see", f"极巨化后招式光标第 {cur} 招（目标第 {target} 招）")
-            cur = self._step_move(target, cur)
-        else:
-            # 仍读不出光标：先连续 ↑ 回顶，再按目标行数 ↓。
-            self.log("warn", "极巨化后仍读不出光标，回顶后按固定步数选择目标招式")
-            for _ in range(4):
-                self.press("UP", note="招式光标回顶", wait_ms=180)
-            for _ in range(max(0, target - 1)):
-                self.press("DOWN", note=f"从第一招下到第 {target} 招", wait_ms=220)
-        self._sleep(180)
-        self.press("A", note=f"使出第 {target} 招（极巨化后）", wait_ms=600)
+        """极巨化后的 Max 招式：不依赖 OCR，回顶后按目标行数 ↓ 再 A。"""
+        self._sleep(800)
+        # 指令栏已经确认开菜单；先连续 ↑ 回到第一招，再按目标行数 ↓。
+        for _ in range(4):
+            self.press("UP", note="极巨化招式回顶", wait_ms=260)
+        for _ in range(max(0, int(target) - 1)):
+            self.press("DOWN", note=f"极巨化后下到第 {target} 招", wait_ms=260)
+        self._sleep(250)
+        self.press("A", note=f"使出第 {target} 招（极巨化）", wait_ms=600)
+
 
     def _move_menu_ready(self) -> bool:
         """四行招式是否都已经出现（属性文字至少读到 3 行）。
