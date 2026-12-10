@@ -45,7 +45,7 @@ def main() -> None:
     ap.add_argument("--asset-dir", default="")
     ap.add_argument("--display-name", default="极巨大冒险助手")
     ap.add_argument("--from", dest="from_versions", default="",
-                    help="逗号分隔，最多 3 个可增量的旧版本，例如 0.2.0,0.1.8,0.1.7")
+                    help="逗号分隔的可增量旧版本，例如 0.3.13,0.3.12,0.3.11")
     ap.add_argument("--runtime", default="py313")
     ap.add_argument("--repo", default="junlifun/max-lair-helper")
     ap.add_argument("--no-incremental", action="store_true")
@@ -68,8 +68,8 @@ def main() -> None:
                     "sha256": sha256(dst), "url": f"{base}/{name}"}
 
     froms = [x.strip().lstrip("v") for x in a.from_versions.split(",") if x.strip()]
-    if len(froms) > 3:
-        raise SystemExit("增量最多支持最近 3 个版本")
+    if len(froms) > 10:
+        raise SystemExit("增量最多支持 10 个旧版本")
     data: dict = {
         "schema": 1,
         "version": version,
