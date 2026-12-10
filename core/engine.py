@@ -2339,10 +2339,17 @@ class Engine:
         self.say("战斗开始：打开招式菜单…")
         opened = False
         for attempt in range(3):
-            # 指令栏第一项就是「战斗」。不管高亮检测是否可靠，先按
-            # UP 三次把它顶到第一项，再 A；避免误开「宝可梦/逃走」。
+            # 指令栏只按实际高亮移动，不做盲按。
+            sel = self._cmd_sel()
             for _ in range(3):
-                self.press("UP", note="指令栏光标移回「战斗」", wait_ms=220)
+                if sel == 1:
+                    break
+                self.press("UP", note="指令栏光标移回「战斗」", wait_ms=240)
+                self._sleep(220)
+                sel = self._cmd_sel()
+            if sel != 1:
+                self.log("warn", f"指令栏高亮={sel or '未知'}，按 A 前再确认一次")
+                self._sleep(300)
             self.press("A", note="打开招式菜单", wait_ms=700)
             # 用户实测：菜单刚打开时四行还在动画，太早按 A 会选中错误招式。
             # 必须等到四行招式都出现（属性文字可读）再继续。
@@ -2383,7 +2390,6 @@ class Engine:
         # 极巨化按钮在招式列表左侧。2026-12-05 改：**每回合都检查**。
         # 原来第一回合没充满能量时记一次「这场不极巨」，后面回合就再也不试了；
         # 正确行为是这回合没能量就正常出招，下回合充满时再按 LEFT+A。
-        just_dynamaxed = False
         if node.get("dynamax") and not self._dynamaxed:
             dm_key, dm_score = self._hit(("极巨准备",))
             if dm_key:
@@ -2400,7 +2406,6 @@ class Engine:
                     self.log("warn", f"极巨化未生效（第 {attempt + 1} 次，可能能量不足/已用过）")
                 if activated:
                     self._dynamaxed = True
-                    just_dynamaxed = True
                     self.log("see", "极巨化已确认，继续选招")
                     # 极巨化会重排招式面板，之前的招式记忆全部作废
                     self._move_sig = None
@@ -2425,20 +2430,15 @@ class Engine:
         # 不循环，4 再按 ↓ 仍停在 4，随后 A 就选错招。
         # 现在逐格移动、每按一次都重新读光标，方向由目标位置决定；
         # 认不出/没移动就停下，绝不带着不确定的光标按 A。
-        if just_dynamaxed or self._dynamaxed:
-            # 极巨化状态下的 Max 招式布局与普通招式不同，不依赖四行文字/光标，
-            # 先回顶再按目标行数 ↓，然后 A。
-            self._select_after_dynamax(slot)
-        else:
-            if not self._move_to_slot(slot):
-                # 不停止整趟：退回指令栏，下一次循环重新开菜单再选。
-                self.log("warn", f"本次没能确认第 {slot} 招，按 B 退回指令栏重选（不按 A）")
-                self._dump_frame("move_select_retry")
-                self.press("B", note="退回指令栏，重新选招", wait_ms=700)
-                return
-            self._move_sig = (int(node.get("index") or 0), slot)
-            self._sleep(250)
-            self.press("A", note=f"使出第 {slot} 招", wait_ms=600)
+        if not self._move_to_slot(slot):
+            # 不停止整趟：退回指令栏，下一次循环重新开菜单再选。
+            self.log("warn", f"本次没能确认第 {slot} 招，按 B 退回指令栏重选（不按 A）")
+            self._dump_frame("move_select_retry")
+            self.press("B", note="退回指令栏，重新选招", wait_ms=700)
+            return
+        self._move_sig = (int(node.get("index") or 0), slot)
+        self._sleep(250)
+        self.press("A", note=f"使出第 {slot} 招", wait_ms=600)
         self.say(f"战斗中：使出第 {slot} 招…")
         # 出招后若弹出「选择目标」，顶部 BOSS 名字和中间已选目标名字会同时出现。
         # 两者一致 = 光标在敌方，按一次 A 确认；不一致绝不按方向键（怕打到队友），直接停。
@@ -2517,7 +2517,11 @@ class Engine:
 
     # 招式行左端「白色圆弧箭头」：选中的那一行才有（5-2 参考图实测
     # 选中行白像素 0.06，其余 0.000）。1920 空间 x=1290..1345，Y 取 4 行中心。
-    _MOVE_CURSOR_X = (1250, 1320)
+    # 光标箭头在 1920 宽度里的横向范围（约 64%~70%）。
+    # 只取百分比，不依赖技能属性颜色。
+    _MOVE_CURSOR_X = (0.64, 0.70)
+    _MOVE_CURSOR_NORMAL_Y = (0.653, 0.750, 0.840, 0.930)
+    _MOVE_CURSOR_MAX_Y = (0.646, 0.729, 0.826, 0.924)
 
     _CMD_BANDS = ((735, 825), (840, 930), (960, 1050))
 
@@ -2575,17 +2579,6 @@ class Engine:
             else:
                 last, same = 0, 0
         return 0
-
-    def _select_after_dynamax(self, target: int) -> None:
-        """极巨化后的 Max 招式：不依赖 OCR，回顶后按目标行数 ↓ 再 A。"""
-        self._sleep(800)
-        # 指令栏已经确认开菜单；先连续 ↑ 回到第一招，再按目标行数 ↓。
-        for _ in range(4):
-            self.press("UP", note="极巨化招式回顶", wait_ms=260)
-        for _ in range(max(0, int(target) - 1)):
-            self.press("DOWN", note=f"极巨化后下到第 {target} 招", wait_ms=260)
-        self._sleep(250)
-        self.press("A", note=f"使出第 {target} 招（极巨化）", wait_ms=600)
 
 
     def _move_menu_ready(self) -> bool:
@@ -2690,26 +2683,32 @@ class Engine:
     def _move_cursor_slot(self) -> int:
         """当前招式光标停在第几招（1..4）；认不出返回 0。
 
-        不能数白色像素：第四招可能是白底招式条，白底会被误判成光标。
-        光标是左侧深色实心「>」箭头（带白描边），所以看 **深色像素**。
+        参考 20-7~20-14 截图：光标是左侧深色「>」+中性白描边，
+        不同技能属性只改条形颜色，不改箭头位置。这里只按画面百分比
+        取样，不把任何技能颜色写死。
         """
         frame = self._frame()
         if frame is None:
             return 0
         fh, fw = frame.shape[:2]
-        kx, ky = fw / 1920.0, fh / 1080.0
-        x0, x1 = self._MOVE_CURSOR_X
-        xs = slice(int(x0 * kx), int(x1 * kx))
+        xs = slice(int(self._MOVE_CURSOR_X[0] * fw), int(self._MOVE_CURSOR_X[1] * fw))
         best, best_slot = 0.0, 0
-        for slot, (rx, ry, rw, rh) in enumerate(MOVE_ATTR_SLOTS, 1):
-            yc = (ry + rh / 2.0) * ky
-            roi = frame[max(0, int(yc - 28 * ky)):int(yc + 28 * ky), xs]
-            if roi.size == 0:
-                continue
-            dark = float((roi.max(axis=2) < 75).mean())
-            if dark > best:
-                best, best_slot = dark, slot
-        return best_slot if best >= 0.15 else 0
+        for ys in (self._MOVE_CURSOR_NORMAL_Y, self._MOVE_CURSOR_MAX_Y):
+            for slot, yc in enumerate(ys, 1):
+                y = int(yc * fh)
+                hh = max(8, int(0.030 * fh))
+                roi = frame[max(0, y - hh):min(fh, y + hh), xs]
+                if roi.size == 0:
+                    continue
+                mx = roi.max(axis=2)
+                mn = roi.min(axis=2)
+                # 箭头：深色实心 + 中性白描边；技能条本身的彩色高亮不算。
+                white = float(((mn > 190) & ((mx - mn) < 25)).mean())
+                dark = float((mx < 75).mean())
+                score = white if dark > 0.10 else 0.0
+                if score > best:
+                    best, best_slot = score, slot
+        return best_slot if best >= 0.05 else 0
 
     def _best_move_slot(self) -> int:
         """按招名下方的属性词挑：效果绝佳 > 有效果 > 无属性词（中性）。
