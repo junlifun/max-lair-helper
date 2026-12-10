@@ -1433,6 +1433,7 @@ class Engine:
         presses = 0
         picks = 0
         blind_menu = 0
+        blind_menu_start = 0.0
         said_save = False
         tick = 0
         while time.time() < deadline:
@@ -1531,16 +1532,21 @@ class Engine:
                     return True
                 # 白块在但字没读出来：不能再按 A（可能是洞口菜单/目标列表，按错就退出或选错神兽）。
                 # 连续 15 帧都读不出就停下并写清原因，比无限空等或乱按都好。
+                if not blind_menu:
+                    blind_menu_start = time.time()
                 blind_menu += 1
-                if blind_menu >= 15:
-                    self.last_error = "右下菜单认不出文字（可能是匹配界面/洞口菜单/目标列表），已停下，请手动确认后再开始"
+                waited = time.time() - blind_menu_start
+                # 联机等待画面有时要等主机/对方 1~2 分钟，不能 50 秒就判失败。
+                if waited >= 180:
+                    self.last_error = "右下菜单连续 180 秒认不出文字（匹配界面/洞口菜单/目标列表），已停下"
                     self.log("error", self.last_error)
                     return False
-                if blind_menu % 5 == 1:
-                    self.log("warn", f"右下菜单暂时读不出文字（第 {blind_menu} 次），先等，不乱按")
+                if blind_menu % 10 == 1:
+                    self.log("warn", f"右下菜单暂时读不出文字（已等 {waited:.0f}s），先等，不乱按")
                 self._sleep(400)
                 continue
             blind_menu = 0
+            blind_menu_start = 0.0
 
             # 存档询问：光标默认在「是」，直接按 A 就是保存；
             # OCR 只用来写日志，所以不用每轮都做（每 5 轮查一次）
@@ -2638,15 +2644,11 @@ class Engine:
             return False
         # 极巨化后招式会重排，属性文字也可能晚一帧出现；不要因此直接 B。
         # 先给最多 1.5 秒让面板稳定，再读光标继续。
-        ready = self._move_menu_ready()
-        if not ready:
-            for _ in range(10):
-                self._sleep(150)
-                if self._move_menu_ready():
-                    ready = True
-                    break
-        if not ready:
-            self.log("warn", "四行文字还没读全，但菜单已确认打开 → 继续用光标选招")
+        # 极巨化 Max 招式没有普通属性文字，不能在这里反复 OCR；
+        # 普通菜单也只确认一次，避免每轮 2~3 秒的 OCR 拖成 30 秒。
+        if not self._dynamaxed:
+            if not self._move_menu_ready():
+                self.log("warn", "四行文字还没读全，但继续用光标选招")
         for attempt in range(2):
             cur = self._stable_move_cursor()
             if not cur:
