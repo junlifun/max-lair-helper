@@ -371,6 +371,13 @@ class Engine:
         self._gate.set()
         self.step_index = 0
         self.last_error = ""
+        # 每次「开始」必须把上一轮的安全/恢复标志清掉，否则第二次开始会被
+        # 旧的 _safety_stop/_take_fail 卡住，自动恢复也会被永久禁用。
+        self._safety_stop = False
+        self._boss_shiny_hit = False
+        self._take_fail = False
+        self._guard_stop = False
+        self._early_settle = False
         # 每次「开始」清零本次计数，历史账本在 profiles.json 里不动
         self.session_trips = 0
         self.session_shinies = 0
@@ -1001,11 +1008,19 @@ class Engine:
                     # 以前直接开下一趟，于是新一趟在错误画面上按 A（会打开菜单/选走宝可梦）。
                     self.log("info", "上一趟没正常结束 → 先把画面推进到洞口/保存/目标列表")
                     try:
-                        self._stage_restart(40)
+                        if not self._stage_restart(40):
+                            self._safety_stop = True
+                            self.last_error = ("战斗失败后收尾没推进到洞口，已停下；"
+                                               "不允许下一趟在替换页/结算列表上按 A")
+                            self.log("error", self.last_error)
+                            raise StopRequested
                     except StopRequested:
                         raise
-                    except Exception:  # noqa: BLE001
-                        pass
+                    except Exception as exc:  # noqa: BLE001
+                        self._safety_stop = True
+                        self.last_error = f"战斗失败后收尾异常：{exc}"
+                        self.log("error", self.last_error)
+                        raise StopRequested
                 self.trips += 1
                 self.session_trips += 1
                 self.last_result = "成功" if ok else "失败"
@@ -1483,7 +1498,7 @@ class Engine:
                         self.press("UP", note="光标上移", wait_ms=300)
                 else:
                     self.log("see", "洞口菜单出现 → 按 A 选「现在就要出发」")
-                self.press("A", note="现在就出发", wait_ms=1300)
+                self.press("A", note="现在就出发", wait_ms=300)
                 continue
 
             # 目标列表：认「不指定」。它是列表里独有的一项，认到就是列表。
@@ -1504,21 +1519,25 @@ class Engine:
                 self.say("找到目标列表 → 按 ↑ 选「不指定」中…")
                 # 光标默认在最上面那只，列表循环：按一次 ↑ 就到最后的「不指定」。
                 # 按完一定要"确认一下"，确认到了就停手，绝不再连按（连按会绕过头）。
+                confirmed = False
                 for attempt in range(3):
                     self.press("UP", note="绕到不指定" if attempt == 0 else "再按一次 ↑",
-                               wait_ms=350)
+                               wait_ms=250)
                     state = self._confirm_target_selected()
                     if state is True:
+                        confirmed = True
                         break
                     if state is None:
-                        self.log("warn", "拿不到画面，没法确认「不指定」是否选中，按 A 试一次")
-                        break
+                        self.log("warn", f"拿不到画面，没法确认「不指定」是否选中（第 {attempt + 1} 次）")
+                        continue
                     self.log("warn", f"按了 ↑ 但这行还没变黑（第 {attempt + 1} 次），再确认一次")
-                else:
-                    self.log("warn", "连按 3 次 ↑ 仍没确认到「不指定」，按 A 试一次")
-                if self._target_row_selected() is False:
-                    self.log("warn", "「不指定」那行还是白底（光标没落上去），仍按 A 试一次")
-                self.press("A", note="选不指定", wait_ms=1800)
+                if not confirmed:
+                    self.last_error = ("目标列表里没确认到「不指定」被选中，"
+                                       "为避免选错神兽，已停下（一个 A 都没按）")
+                    self.log("error", self.last_error)
+                    self._dump_frame("target_not_selected")
+                    return False
+                self.press("A", note="选不指定", wait_ms=500)
                 self.say("已按「不指定」，等它确认中…")
                 continue
 
@@ -1555,7 +1574,7 @@ class Engine:
                     said_save = True
                     self.log("see", "存档询问 → 光标默认「是」，按 A 保存")
                     self.say("保存进度中（按 A 选「是」）…")
-                self.press("A", note="保存记录", wait_ms=1200)
+                self.press("A", note="保存记录", wait_ms=300)
                 continue
 
             # 兜底巡检：每 20 次 A 看一眼是不是误进了战斗/租借页，误进就别再乱按
@@ -1571,7 +1590,7 @@ class Engine:
                     return False
             # 按一次，然后「对话换句」或「白面板出现」任一命中就立刻回循环去识别。
             # 原先这里无条件等满 2 秒——菜单早就弹出来了，程序还在傻等。
-            self._press_step_probe("A", "推进对话", timeout=2.0,
+            self._press_step_probe("A", "推进对话", timeout=1.0,
                                    probe=self._lair_box_white)
 
         self.log("warn", f"{timeout:.0f} 秒内没走到匹配界面")
@@ -1630,7 +1649,7 @@ class Engine:
                 unknown = 0
                 self.log("info", "→ 已在房间内，按 A 准备")
                 self.say("进房了 → 按「准备就绪」中…")
-                self.press("A", note="准备就绪", wait_ms=600)
+                self.press("A", note="准备就绪", wait_ms=200)
                 # 「准备就绪！」在还有人「正在搜寻」时是灰的，按了没反应。
                 # 所以不能按一下就当成功——要等到真的进了选租借页再交棒。
                 # 这里要等的是「按完准备就绪 → 主机交棒 → 租借页出现」，
@@ -1663,7 +1682,7 @@ class Engine:
                 else:
                     self.log("warn", f"看不出菜单高亮项，按默认第 1 项处理（第 {tried_join} 次）")
                 self.say("选「大家一起挑战」中…")
-                self.press("A", note="大家一起挑战", wait_ms=1500)
+                self.press("A", note="大家一起挑战", wait_ms=300)
                 # 防呆：正常会先出现「正在等待连接」或进房；如果没出现这些、
                 # 却直接进了选租借，说明被选成了「发起单人挑战」——立刻停下，
                 # 不然就白打一整趟单人。
@@ -1703,7 +1722,7 @@ class Engine:
                 else:
                     self.log("see", "洞口出发确认 → 按 A 选「现在就要出发」")
                 self.say("出发确认中…")
-                self.press("A", note="现在就要出发", wait_ms=1300)
+                self.press("A", note="现在就要出发", wait_ms=300)
                 unknown = 0
                 continue
             if self._ocr_here("save_ask", ("要保存", "冒险记录")):
@@ -1725,7 +1744,7 @@ class Engine:
                     self.last_error = "目标列表里没确认到「不指定」变黑，已停下（避免选错神兽）"
                     self.log("error", self.last_error)
                     return False
-                self.press("A", note="选不指定", wait_ms=1600)
+                self.press("A", note="选不指定", wait_ms=400)
                 unknown = 0
                 continue
 
@@ -2006,12 +2025,12 @@ class Engine:
                              "③停在这里后手动选路，或点「开始刷」重试")
             return False
         self.log("see", f"命中「要走哪条路」→ 投票第 {route} 条")
-        self._sleep(500)
+        self._sleep(100)
         if route > 1:
             self.tap_move("RIGHT", route - 1, note=f"选第 {route} 条路")
         else:
             self.log("info", "光标默认在第 1 条，不按方向键")
-        self.press("A", note=f"投票第 {route} 条路", wait_ms=1500)
+        self.press("A", note=f"投票第 {route} 条路", wait_ms=300)
         self.detail = "已投票，准备战斗…"
         # 投票后：先等确认句（「和大家一起商量后…决定要走这条路」），
         # 没有确认句就等提示消失；都最多等 6 秒
@@ -2344,51 +2363,49 @@ class Engine:
         # 认不出时按 B 退回指令栏重试，绝不在这页按方向键。
         self.say("战斗开始：打开招式菜单…")
         opened = False
-        for attempt in range(3):
-            # 指令栏只按实际高亮移动，不做盲按。
+        for attempt in range(2):
             sel = self._cmd_sel()
+            if sel is None:
+                # 高亮认不出时不要盲按 UP/A；再给一帧，仍认不出就安全停下。
+                self._sleep(150)
+                sel = self._cmd_sel()
+            if sel is None:
+                self.last_error = "指令栏高亮认不出，已在按 A 前停下（避免误进宝可梦/逃走）"
+                self.log("error", self.last_error)
+                self._dump_frame("cmd_sel_fail")
+                raise StopRequested
             for _ in range(3):
                 if sel == 1:
                     break
-                self.press("UP", note="指令栏光标移回「战斗」", wait_ms=240)
-                self._sleep(220)
+                self.press("UP", note="指令栏光标移回「战斗」", wait_ms=120)
+                self._sleep(100)
                 sel = self._cmd_sel()
-            if sel != 1:
-                self.log("warn", f"指令栏高亮={sel or '未知'}，按 A 前再确认一次")
-                self._sleep(300)
-            self.press("A", note="打开招式菜单", wait_ms=700)
-            # 用户实测：菜单刚打开时四行还在动画，太早按 A 会选中错误招式。
-            # 必须等到四行招式都出现（属性文字可读）再继续。
-            # 变身 / Mega / 极巨化 / 长开场动画都可能让四行招式晚出现。
-            if self._dynamaxed:
-                # 极巨化状态下的 Max 招式没有普通属性文字；不要用四行 OCR
-                # 判断菜单是否打开。A 之后指令栏消失就按已打开处理。
-                self._sleep(800)
-                if not self._ocr_here("battle_escape", ("逃走",)):
+                if sel is None:
+                    self.last_error = "指令栏高亮重新识别失败，已在按 A 前停下"
+                    self.log("error", self.last_error)
+                    self._dump_frame("cmd_sel_fail")
+                    raise StopRequested
+            self.press("A", note="打开招式菜单", wait_ms=120)
+            # 不再等四行属性 OCR；光标箭头出现就说明菜单可操作了。
+            end = time.time() + 2.0
+            while time.time() < end:
+                self._check()
+                cur = self._move_cursor_slot()
+                if cur:
                     opened = True
-                    self.log("see", "极巨化招式菜单已打开")
+                    self.log("see", f"招式菜单已可操作（光标第 {cur} 招）")
                     break
-            else:
-                end = time.time() + 8.0
-                while time.time() < end:
-                    self._check()
-                    if self._move_menu_ready():
-                        opened = True
-                        self.log("see", "四行招式已全部出现，开始确认光标")
-                        break
-                    self._sleep(180)
+                self._sleep(80)
             if opened:
-                self._sleep(350)
                 break
-            if not self._ocr_here("battle_escape", ("逃走",)):
-                self.log("warn", "指令栏不在了，但招式光标认不出（可能是宝可梦/队伍页）→ 按 B 退回")
-                self.press("B", note="退回指令栏", wait_ms=700)
+            if self._ocr_here("battle_escape", ("逃走",)):
+                self.log("warn", "指令栏还在 → A 没打开菜单，重新确认光标再试一次")
                 continue
-            # 指令栏还在：不连按 A（可能选中逃走），重新确认光标后再试
-            self.log("warn", f"指令栏还在（第 {attempt + 1} 次没打开招式菜单）→ 重新对光标后再试")
+            self.log("warn", "指令栏不在了但没看到招式光标 → 按 B 退回指令栏重试")
+            self.press("B", note="退回指令栏", wait_ms=120)
+            self._sleep(200)
         if not opened:
-            self.last_error = ("没能确认招式菜单已打开（可能停在指令栏/宝可梦/队伍页）。"
-                               "为避免按方向键选到宝可梦，已停下")
+            self.last_error = "没能确认招式菜单已打开（没看到招式光标），已停下"
             self.log("error", self.last_error)
             self._dump_frame("move_menu_fail")
             raise StopRequested
@@ -2443,8 +2460,8 @@ class Engine:
             self.press("B", note="退回指令栏，重新选招", wait_ms=700)
             return
         self._move_sig = (int(node.get("index") or 0), slot)
-        self._sleep(250)
-        self.press("A", note=f"使出第 {slot} 招", wait_ms=600)
+        self._sleep(80)
+        self.press("A", note=f"使出第 {slot} 招", wait_ms=200)
         self.say(f"战斗中：使出第 {slot} 招…")
         # 出招后若弹出「选择目标」，顶部 BOSS 名字和中间已选目标名字会同时出现。
         # 两者一致 = 光标在敌方，按一次 A 确认；不一致绝不按方向键（怕打到队友），直接停。
@@ -2642,13 +2659,7 @@ class Engine:
         target = int(target)
         if target < 1 or target > 4:
             return False
-        # 极巨化后招式会重排，属性文字也可能晚一帧出现；不要因此直接 B。
-        # 先给最多 1.5 秒让面板稳定，再读光标继续。
-        # 极巨化 Max 招式没有普通属性文字，不能在这里反复 OCR；
-        # 普通菜单也只确认一次，避免每轮 2~3 秒的 OCR 拖成 30 秒。
-        if not self._dynamaxed:
-            if not self._move_menu_ready():
-                self.log("warn", "四行文字还没读全，但继续用光标选招")
+        # 光标检测是百分比/模板，几毫秒级；不再用四行属性 OCR 判断菜单。
         for attempt in range(2):
             cur = self._stable_move_cursor()
             if not cur:
@@ -2673,9 +2684,8 @@ class Engine:
             self._sleep(300)
             final = self._stable_move_cursor()
             if not final:
-                self.log("warn", "回顶后仍读不出光标，但已按固定步数移动；按第 "
-                                 f"{target} 招执行")
-                return True
+                self.log("warn", "回顶后仍读不出光标，不能确认目标招式 → 不按 A")
+                return False
             if final == target:
                 self.log("see", f"回顶兜底后光标确认在第 {target} 招")
                 return True
@@ -2931,6 +2941,9 @@ class Engine:
                 self._sleep(150)
                 continue
             txt = self._dialog_text()
+            if not txt and not self._dlg_enabled:
+                # 对话采集关闭时，捕捉推进不能整段失效；直接读对话 ROI。
+                txt = self._ocr_text("event_panel")
             if not txt:
                 # 没认出当前对话就不按（硬性规则：先识别，再按键）
                 self._sleep(220)
@@ -2943,15 +2956,19 @@ class Engine:
                 break
             # 按 A 推进，然后检查“页面有没有走到下一步”；没走到就再按
             prev_seq = self._dlg_seq
-            self.press("A", note="推进捕获对话", wait_ms=450)
+            prev_tok = self._frame_tok
+            self.press("A", note="推进捕获对话", wait_ms=180)
             changed = False
-            wait_end = time.time() + 1.2
+            wait_end = time.time() + 0.9
             while time.time() < wait_end:
                 self._check()
                 if self._dlg_seq != prev_seq:      # 对话换句了 = 推进成功
                     changed = True
                     break
-                self._sleep(120)
+                if not self._dlg_enabled and self._frame_tok != prev_tok:
+                    changed = True
+                    break
+                self._sleep(100)
             if not changed:
                 # 对话没换句：可能是最后一句/新页面。只认明确的下一页
                 if self._ocr_here("swap_opt", ("替换同行", "继续前进", "维持现状")):
@@ -3142,8 +3159,14 @@ class Engine:
         rot = 0
         unknown = 0
         last_tok = -1
+        deadline = time.time() + max(1.0, float(timeout)) if driving else 0.0
         while True:
             self._check()
+            if driving and time.time() > deadline:
+                self.last_error = f"收尾超过 {timeout:.0f} 秒还没到洞口，已停下（避免无限按 A）"
+                self.log("error", self.last_error)
+                self._dump_frame("restart_timeout")
+                return False
             # ① 洞口 / 目标列表 / 存档询问：这三个是“下一轮”的锚点，必须最先查
             if self._ocr_here("door_menu", ("现在就出发", "现在就要出发", "出发挑战")):
                 self.log("see", "看到「现在就出发」→ 收尾完成，交给进洞阶段")

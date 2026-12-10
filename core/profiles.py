@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import uuid
 from pathlib import Path
@@ -56,6 +57,7 @@ def _node(index: int) -> dict[str, Any]:
         "move": 1,                 # 固定用第几个招式（1-4）
         "move_mode": "fixed",      # fixed 固定槽位 / effective 按「效果绝佳、有效果」自动挑
         "capture": "skip",         # 打完是否捕捉
+        "ball_name": "精灵球",     # 按名字选球（每批独立保存）
         "ball_right": 0,           # 捕捉后按几次右键选球，0 = 列表里第一颗
         "swap_after": False,       # 捕捉后是否提醒手动换人（不自动选队伍）
         "npc_researcher": "none",  # 遇到研究员：none 没预设 / swap 换 / keep 不换
@@ -127,6 +129,7 @@ def _normalize_node(raw: dict[str, Any], index: int) -> dict[str, Any]:
     node["dynamax"] = bool(node.get("dynamax", False))
     node["npc_researcher"] = node["npc_researcher"] if node["npc_researcher"] in RESEARCHER_CHOICES else "none"
     node["capture"] = node["capture"] if node["capture"] in CAPTURE_CHOICES else "skip"
+    node["ball_name"] = str(node.get("ball_name") or "精灵球").strip() or "精灵球"
     node["move_mode"] = node["move_mode"] if node["move_mode"] in MOVE_MODE_CHOICES else "fixed"
     node["swap_after"] = bool(node.get("swap_after"))
     node["encounter"] = max(0, int(node.get("encounter") or 0))
@@ -237,10 +240,11 @@ class ProfileStore:
     def save_all(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         clean = [normalize(r) for r in rows]
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(
-            json.dumps({"version": PROFILE_VERSION, "profiles": clean}, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        payload = json.dumps({"version": PROFILE_VERSION, "profiles": clean},
+                             ensure_ascii=False, indent=2)
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_text(payload, encoding="utf-8")
+        os.replace(tmp, self.path)
         return clean
 
     def upsert(self, profile: dict[str, Any]) -> list[dict[str, Any]]:

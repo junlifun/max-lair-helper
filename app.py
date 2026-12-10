@@ -49,7 +49,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.3.9"     # 启动日志和界面右上角都会显示
+APP_VERSION = "0.3.10"     # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -98,6 +98,7 @@ class Api:
         self.updater = Updater(APP_VERSION, log=self.log)
         self.updater.on_shutdown = self._shutdown
         self.local_update = LocalUpdate()
+        self.local_update.on_shutdown = self._shutdown
         self.just_updated: dict[str, Any] = {}
         try:
             import json as _json
@@ -2157,6 +2158,7 @@ def _kill_leftovers() -> None:
         from core.proc import kill_python
         kill_python("capworker.py")
         kill_python("pokeldn.pad.service")
+        kill_python("swsh_host.py")
     except Exception:  # noqa: BLE001
         pass
 

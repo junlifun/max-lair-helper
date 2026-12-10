@@ -224,7 +224,7 @@ class Updater:
             "$parentPid = " + str(os.getpid()) + "\n" +
             "while (Get-Process -Id $parentPid -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 300 }\n" +
             "Start-Process -FilePath " + ps_quote(str(tmp)) +
-            " -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS',('/DIR=' + " +
+            " -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR=' + " +
             ps_quote(str(app_dir)) + ") -Wait\n" +
             "$dir = " + ps_quote(str(app_dir)) + "\n" +
             "$py = Join-Path (Join-Path $dir 'runtime') 'pythonw.exe'\n" +

@@ -1,6 +1,6 @@
 ﻿# -*- coding: utf-8 -*-
 param(
-  [string]$Version = "0.3.9",
+  [string]$Version = "0.3.10",
   [string]$RuntimeId = "py313",
   [string]$PythonExe = "",
   [switch]$PortableOnly,

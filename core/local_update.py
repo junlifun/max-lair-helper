@@ -29,6 +29,7 @@ class LocalUpdate:
         self.dir = paths.cache_dir() / "updates"
         self.dir.mkdir(parents=True, exist_ok=True)
         self._manual: dict | None = None
+        self.on_shutdown = None
 
     def stage(self, storage) -> dict:
         filename = Path(getattr(storage, "filename", "") or "").name
@@ -109,7 +110,7 @@ class LocalUpdate:
         if info["kind"] == "setup":
             lines += [
                 "Start-Process -FilePath " + ps_quote(str(package)) +
-                " -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS',('/DIR=' + $dir) -Wait",
+                " -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR=' + $dir) -Wait",
             ]
         else:
             # 不能在 PowerShell 单引号里写 %TEMP%；它不会展开，会生成一个
@@ -138,5 +139,11 @@ class LocalUpdate:
              "-File", str(script)],
             close_fds=True, creationflags=flags,
         )
+        cb = self.on_shutdown
+        if cb is not None:
+            try:
+                cb("本地更新安装")
+            except Exception:
+                pass
         time.sleep(3)
         os._exit(0)
