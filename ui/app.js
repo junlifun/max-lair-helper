@@ -585,7 +585,7 @@ function renderPop() {
     const t = new Date().toLocaleTimeString("zh-CN", { hour12: false });
     $("#pop").insertAdjacentHTML("beforeend",
       `<div class="popfoot"><span>更新于 ${t}</span><span style="display:flex;gap:6px">
-        ${POP.kind === "pad" ? '<button class="btn tiny ghost" data-pop-bt="1">重启蓝牙</button>' : ""}
+        ${POP.kind === "pad" ? '<button class="btn tiny ghost" data-pop-bt="1">重启蓝牙服务</button>' : ""}
         ${POP.kind === "pad" ? '<button class="btn tiny ghost" data-pop-wizard="1">连接向导</button>' : ""}
         ${POP.kind === "pad" ? '<button class="btn tiny ghost" data-pop-diag="1">自检</button>' : ""}
         <button class="btn tiny ghost" data-pop-refresh="1">刷新</button></span></div>`);
@@ -646,7 +646,7 @@ async function restartBluetooth(btn) {
     try { info = await apiOk("bluetooth_info"); } catch (e) { /* 拿不到设备列表也继续 */ }
     const others = (info.devices || []).map((d) => d.name).filter((n) => !/xbox|手柄|pad|controller/i.test(n));
     if (others.length) {
-      const ok = confirm("重启蓝牙会断开这些设备：\n· " + others.join("\n· ") + "\n\n继续吗？");
+      const ok = confirm("重启蓝牙服务会短暂断开这些设备：\n· " + others.join("\n· ") + "\n\n继续吗？");
       if (!ok) return;
     }
     if (btn) btn.textContent = "重启中（关 3 秒）…";
@@ -658,12 +658,12 @@ async function restartBluetooth(btn) {
       try {
         const st = await api("state");
         S.state = st;
-        if ((st.pad || {}).connected) { toast("蓝牙已重启，手柄已连上"); return; }
+        if ((st.pad || {}).connected) { toast("蓝牙服务已重启，手柄已连上"); return; }
       } catch (e) { /* 忽略 */ }
     }
-    toast("蓝牙已重启，但手柄还没连上：点「连接向导」再试一次", true);
+    toast("蓝牙服务已重启，但手柄还没连上：点「连接向导」再试一次", true);
   } catch (e) {
-    toast("重启蓝牙失败：" + e.message, true);
+    toast("重启蓝牙服务失败：" + e.message, true);
   } finally {
     if (btn) { delete btn.dataset.busy; btn.disabled = false; btn.textContent = old; }
   }

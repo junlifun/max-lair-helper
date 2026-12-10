@@ -49,7 +49,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.2.3"     # 启动日志和界面右上角都会显示
+APP_VERSION = "0.2.4"     # 启动日志和界面右上角都会显示
 PORT = int(os.environ.get("MAXLAIR_PORT", "18766"))
 
 
@@ -1246,26 +1246,25 @@ class Api:
         return {"ok": True, "radios": radios, "devices": uniq}
 
     def bluetooth_restart(self) -> dict[str, Any]:
-        """关掉蓝牙适配器 3 秒再打开（需要管理员：会弹一次 UAC 确认）。"""
-        info = self.bluetooth_info()
-        radios = info.get("radios") or []
-        if not radios:
-            return {"ok": False, "error": "没找到可用的蓝牙适配器"}
-        ids = [r["id"] for r in radios if r.get("id")]
-        if not ids:
-            return {"ok": False, "error": "拿不到适配器实例 ID"}
-        lines = ["$ErrorActionPreference='Stop'"]
-        lines += [f"Disable-PnpDevice -InstanceId '{i}' -Confirm:$false" for i in ids]
-        lines += ["Start-Sleep -Seconds 3"]
-        lines += [f"Enable-PnpDevice -InstanceId '{i}' -Confirm:$false" for i in ids]
-        lines += ["Write-Output 'DONE'"]
+        """只重启 Windows 蓝牙服务，绝不 Disable/Enable-PnpDevice。
+
+        旧实现会批量禁用蓝牙类 PnP 设备，再尝试启用；只要其中一步失败，
+        适配器就会停留在“已禁用”，系统里蓝牙直接消失。这里改成只重启
+        bthserv，适配器句柄和驱动状态都不动。
+        """
+        import subprocess
+        ps1 = paths.logs_dir() / "bt_service_restart.ps1"
         try:
-            ps1 = paths.logs_dir() / "bt_restart.ps1"
             ps1.parent.mkdir(parents=True, exist_ok=True)
-            ps1.write_text("\r\n".join(lines), encoding="utf-8")
+            ps1.write_text(
+                "$ErrorActionPreference='Stop'\r\n" +
+                "Restart-Service -Name bthserv -Force\r\n" +
+                "Start-Sleep -Seconds 2\r\n" +
+                "Get-Service bthserv | Select-Object -ExpandProperty Status\r\n",
+                encoding="utf-8",
+            )
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": f"写脚本失败：{exc}"}
-        import subprocess
         launcher = (
             "$p = Start-Process powershell -Verb RunAs -PassThru -Wait "
             "-ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','" + str(ps1) + "'; "
@@ -1278,12 +1277,11 @@ class Api:
                 encoding="utf-8", errors="replace",
             )
         except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "error": f"重启蓝牙失败：{exc}"}
+            return {"ok": False, "error": f"重启蓝牙服务失败：{exc}"}
         if proc.returncode != 0:
-            return {"ok": False, "error": "重启蓝牙被取消，或没有管理员权限（会弹 UAC 确认）"}
-        self.log("info", "蓝牙适配器已重启（关 3 秒再开）")
-        return {"ok": True, "radios": [r["name"] for r in radios],
-                "devices": info.get("devices") or []}
+            return {"ok": False, "error": "重启蓝牙服务被取消，或没有管理员权限（会弹 UAC 确认）"}
+        self.log("info", "蓝牙服务已重启（未改动适配器）")
+        return {"ok": True, "service": "bthserv", "note": "只重启服务，不会禁用蓝牙适配器"}
 
     def pad_service_logs(self, count: int = 60) -> list[str]:
         return self.pad_service.logs(int(count))
