@@ -49,6 +49,7 @@ class Updater:
         self.log = log or (lambda *a, **k: None)
         self._lock = threading.RLock()
         self._worker: threading.Thread | None = None
+        self.on_shutdown: Callable[[str], Any] | None = None
         self._state: dict[str, Any] = {"status": "idle", "error": "", "latest": "",
                                        "notes": "", "asset": None, "progress": 0,
                                        "mode": "full", "incremental": False, "size": 0}
@@ -199,6 +200,14 @@ class Updater:
                 self._launch_incremental(tmp, app.parent)
             else:
                 self._launch_setup(tmp, app.parent)
+            # 安装器会等父进程退出后再启动；这里先正常停掉采集/手柄/开房，
+            # 避免旧实例硬退出留下子进程占文件，安装器只能回滚。
+            cb = self.on_shutdown
+            if cb is not None:
+                try:
+                    cb("更新安装")
+                except Exception:
+                    pass
             time.sleep(3)
             os._exit(0)
         except Exception as exc:  # noqa: BLE001

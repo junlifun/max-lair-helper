@@ -87,27 +87,60 @@ begin
   end;
 end;
 
-function InitializeSetup(): Boolean;
+procedure StopTargetProcesses();
+var
+  Locator, Service, Processes, Process: Variant;
+  I: Integer;
+  Target, Cmd: String;
 begin
-  Result := True;
-  if FindWindowW('', '极巨大冒险助手') <> 0 then
-  begin
-    MsgBox('检测到「极巨大冒险助手」正在运行。' + #13#10 + #13#10 +
-           '请先退出程序，再运行安装包。' + #13#10 +
-           '这样不会再出现“正在关闭应用程序”后回滚到旧版。',
-           mbError, MB_OK);
-    Result := False;
-    Exit;
-  end;
-  if TargetDirRunning() then
-  begin
-    MsgBox('目标目录里的极巨大冒险助手还在运行。' + #13#10 + #13#10 +
-           '请先在任务管理器结束它，再安装。',
-           mbError, MB_OK);
-    Result := False;
+  Target := ExpandConstant('{app}');
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('', 'root\CIMV2');
+    Processes := Service.ExecQuery(
+      'SELECT CommandLine FROM Win32_Process WHERE Name="pythonw.exe" OR Name="python.exe"');
+    for I := 0 to Processes.Count - 1 do
+    begin
+      Process := Processes.Item(I);
+      Cmd := Process.CommandLine;
+      if (Cmd <> '') and (Pos(Target, Cmd) > 0) then
+        Process.Terminate(0);
+    end;
+  except
+    { WMI 不可用就交给安装器正常流程 }
   end;
 end;
 
+function InitializeSetup(): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+
+  { 程序自己从设置里点更新时：先等它自己完成退出，而不是安装器强关。
+    手动双击安装包时如果程序还开着，等 20 秒后提示手动关闭。 }
+  for I := 1 to 40 do
+  begin
+    if FindWindowW('', '极巨大冒险助手') = 0 then
+      Break;
+    Sleep(500);
+  end;
+
+  if FindWindowW('', '极巨大冒险助手') <> 0 then
+  begin
+    MsgBox('检测到「极巨大冒险助手」还在运行。' + #13#10 + #13#10 +
+           '请先在程序里停止任务并关闭窗口，再重新运行安装包。' + #13#10 +
+           '这样不会再出现“正在关闭应用程序”后回滚。',
+           mbError, MB_OK);
+    Exit;
+  end;
+
+  { 主窗口已经退出后，只清掉目标目录残留的 python/pythonw 子进程；
+    不碰其他目录的 Python，也不强关正在显示的主窗口。 }
+  StopTargetProcesses();
+  Sleep(1000);
+  Result := True;
+end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Locator, Service, Processes, Process: Variant;
