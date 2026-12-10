@@ -135,10 +135,8 @@ begin
     Exit;
   end;
 
-  { 主窗口已经退出后，只清掉目标目录残留的 python/pythonw 子进程；
-    不碰其他目录的 Python，也不强关正在显示的主窗口。 }
-  StopTargetProcesses();
-  Sleep(1000);
+  { 这里不能读取安装目录常量：向导初始化时它还不存在。
+    清理目标目录子进程放到 PrepareToInstall，那里已经初始化。 }
   Result := True;
 end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -149,6 +147,13 @@ var
 begin
   Result := '';
   Target := ExpandConstant('{app}');
+  { 主窗口已经由 InitializeSetup 等到退出；这里清掉目标目录残留的
+    python/pythonw 子进程，避免它们占着文件导致安装回滚。 }
+  if FindWindowW('', '极巨大冒险助手') = 0 then
+  begin
+    StopTargetProcesses();
+    Sleep(800);
+  end;
   { 最可靠的一层：按窗口标题直接确认程序是否还开着。
     WMI 的 CommandLine 在某些机器上会被安全软件限制，不能只靠它。 }
   if FindWindowW('', '极巨大冒险助手') <> 0 then
