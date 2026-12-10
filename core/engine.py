@@ -2382,18 +2382,30 @@ class Engine:
         if node.get("dynamax") and not self._dynamaxed:
             dm_key, dm_score = self._hit(("极巨准备",))
             if dm_key:
-                self._dynamaxed = True
-                self.log("see", f"命中「极巨准备」（{dm_score:.0f} 分）→ 按 LEFT 切极巨再 A 确认")
-                self.press("LEFT", note="切到极巨化", wait_ms=400)
-                self.press("A", note="确认极巨化", wait_ms=1400)
-                if not self._hit_gone(("极巨准备",), 2.5):
-                    self.log("warn", "极巨化按钮还在，补一次 LEFT+A")
+                self.log("see", f"命中「极巨准备」（{dm_score:.0f} 分）→ 尝试极巨化")
+                activated = False
+                for attempt in range(2):
+                    # 光标可能在招式行，也可能已经停在极巨化图标上；
+                    # LEFT 会切到图标，A 只会在能量可用时真正确认。
                     self.press("LEFT", note="切到极巨化", wait_ms=400)
                     self.press("A", note="确认极巨化", wait_ms=1400)
-                self.log("see", "极巨化已确认，继续选招")
-                # 极巨化会重排招式面板，之前的招式记忆全部作废
-                self._move_sig = None
-                self._sleep(300)
+                    if self._hit_gone(("极巨准备",), 2.5):
+                        activated = True
+                        break
+                    self.log("warn", f"极巨化未生效（第 {attempt + 1} 次，可能能量不足/已用过）")
+                if activated:
+                    self._dynamaxed = True
+                    self.log("see", "极巨化已确认，继续选招")
+                    # 极巨化会重排招式面板，之前的招式记忆全部作废
+                    self._move_sig = None
+                    self._sleep(300)
+                else:
+                    # 不能极巨化时，光标会停在「极巨化」图标上。
+                    # 必须 RIGHT 回到招式列表，再按目标位置重新选招，绝不能直接 A。
+                    self.log("warn", "极巨化没有生效 → 按 RIGHT 返回招式列表，重新识别光标")
+                    self.press("RIGHT", note="退出极巨化，回到招式列表", wait_ms=550)
+                    self._dynamaxed = False
+                    self._sleep(250)
             else:
                 self.log("see", f"本回合没看到「极巨准备」（最高 {dm_score:.0f} 分）→ "
                                 "正常出招，下回合再试")
@@ -2613,6 +2625,12 @@ class Engine:
             return False
         for attempt in range(2):
             cur = self._stable_move_cursor()
+            if not cur:
+                # 光标可能停在左侧「极巨化」图标上（不能极巨化时会这样）。
+                # 先按 RIGHT 回到招式列表，再重新识别；绝不直接按 A。
+                self.press("RIGHT", note="光标不在招式行，右键回到招式列表", wait_ms=500)
+                self._sleep(250)
+                cur = self._stable_move_cursor()
             if cur:
                 self.log("see", f"招式光标确认在第 {cur} 招（目标第 {target} 招）")
                 cur = self._step_move(target, cur)
