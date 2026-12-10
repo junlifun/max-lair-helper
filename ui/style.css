@@ -3360,3 +3360,16 @@ html[data-theme="dark"] .stab.on{ background:#EDF1F7; color:#12161C; }
 .route-foot{display:flex;align-items:center;gap:12px;padding:12px 24px;border-top:1px solid var(--line);font-size:12.5px;color:var(--ink3)}
 .route-foot .cta{margin-left:auto;height:36px;font-size:13px;padding:0 18px}
 @media(max-width:760px){.route-body{grid-template-columns:1fr}.route-list{max-height:38vh;border-right:0;border-bottom:1px solid var(--line)}.route-dialog{height:92vh}}
+/* 在线更新状态面板 */
+.updpanel{margin-top:12px;padding:14px 14px 12px;border-radius:12px;background:var(--card2);border:1px solid var(--line)}
+.updhead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.updhead b{display:block;font-size:16px;font-weight:900}
+.updhead span{display:block;margin-top:3px;font-size:11.5px;color:var(--ink3)}
+.updhead strong{font-size:24px;font-weight:900;line-height:1;color:var(--ink2);font-variant-numeric:tabular-nums}
+.updbar{height:8px;margin:12px 0 10px;border-radius:99px;background:var(--line);overflow:hidden}
+.updbar i{display:block;height:100%;width:0;border-radius:99px;background:var(--accent);transition:width .35s var(--ease)}
+.updpanel.ok .updbar i{background:var(--green)}
+.updpanel.bad .updbar i{background:var(--pink)}
+.updpanel.ok .updhead strong{color:var(--green)}
+.updpanel.bad .updhead strong{color:var(--pink)}
+.updpanel .why{margin:0}

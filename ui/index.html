@@ -393,9 +393,16 @@
           <div class="gcards">
             <div class="sc2">
               <div class="shd"><b>在线更新</b><i>仅安装版支持</i></div>
-              <div class="why" id="updateHint">安装版可检查并安装新版；便携版请手动下载。</div>
+              <div class="updpanel">
+                <div class="updhead">
+                  <div><b id="updTitle">在线更新</b><span id="updMeta">等待检查</span></div>
+                  <strong id="updPct">—</strong>
+                </div>
+                <div class="updbar"><i id="updBar"></i></div>
+                <div class="why" id="updateHint">安装版可检查并安装新版；便携版请手动下载。</div>
+              </div>
               <div class="acts">
-                <button class="sub" id="btnUpdateCheck" type="button">检查更新</button>
+                <button class="cta sm" id="btnUpdateCheck" type="button">检查更新</button>
                 <button class="sub" id="btnUpdateInstall" type="button" disabled>下载并安装</button>
               </div>
               <div class="acts">

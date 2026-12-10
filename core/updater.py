@@ -181,6 +181,17 @@ class Updater:
             tmp = self._download(asset)
             with self._lock:
                 self._state.update({"status": "installing", "progress": 100})
+            try:
+                import json as _json
+                marker = paths.data_dir() / "update_pending.json"
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text(_json.dumps({
+                    "version": str(self._state.get("latest") or ""),
+                    "mode": mode,
+                    "from": self.current,
+                }, ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
             app = paths.app_dir() / "极巨大冒险助手.exe"
             if not app.is_file():
                 app = paths.app_dir() / "MaxLairHelper.exe"

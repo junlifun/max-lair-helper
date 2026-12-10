@@ -317,6 +317,10 @@ async function refreshState() {
   try {
     const s = await api("state");
     S.state = s;
+    if (s.just_updated && s.just_updated.version && !S._justUpdatedShown) {
+      S._justUpdatedShown = true;
+      toast(`已更新到 v${s.just_updated.version}（${s.just_updated.mode === "incremental" ? "增量" : "完整"}更新）`);
+    }
     S.testMode = !!s.test_mode;
     S.mockHardware = !!s.mock_hardware;
     const testBadge = document.getElementById("testBadge");
@@ -3298,39 +3302,79 @@ function renderMiniPage(s, e) {
   bump("mpRuns", String(stat.runs ?? 0));
   bump("mpShiny", String(stat.shinies ?? 0));
 }
+function setUpdatePanel(kind, title, meta, pct, hint, cls = "") {
+  const panel = document.querySelector(".updpanel");
+  const t = document.getElementById("updTitle");
+  const m = document.getElementById("updMeta");
+  const p = document.getElementById("updPct");
+  const bar = document.getElementById("updBar");
+  const h = document.getElementById("updateHint");
+  const check = document.getElementById("btnUpdateCheck");
+  const ins = document.getElementById("btnUpdateInstall");
+  if (panel) panel.className = "updpanel " + cls;
+  if (t) t.textContent = title;
+  if (m) m.textContent = meta || "";
+  if (p) p.textContent = pct === null || pct === undefined ? "—" : `${Math.max(0, Math.min(100, Math.round(pct)))}%`;
+  if (bar) bar.style.width = `${Math.max(0, Math.min(100, Number(pct) || 0))}%`;
+  if (h) h.textContent = hint || "";
+  if (check) {
+    check.disabled = ["checking", "downloading", "installing"].includes(kind);
+    check.textContent = kind === "checking" ? "检查中…" : "检查更新";
+  }
+  if (ins) {
+    ins.disabled = kind !== "available";
+    ins.textContent = kind === "downloading" ? "正在下载…"
+      : kind === "installing" ? "正在安装…" : "下载并安装";
+  }
+}
+
 async function refreshUpdateStatus() {
   const hint = document.getElementById("updateHint");
   if (!hint) return;
+  if (S._updPoll) { clearTimeout(S._updPoll); S._updPoll = 0; }
   try {
     const r = await api("update_status");
-    const btn = document.getElementById("btnUpdateInstall");
+    const mb = r.size ? (r.size / 1048576).toFixed(1) + " MB" : "";
+    const kind = r.mode === "incremental" ? "增量" : "完整";
     if (!r.installed) {
-      hint.textContent = "便携版不支持在线更新，请手动下载新版压缩包。";
-      if (btn) btn.disabled = true;
+      setUpdatePanel("unavailable", "在线更新不可用", "便携版", null,
+        "便携版不支持在线更新，请手动下载新版压缩包。", "");
       return;
     }
     if (r.status === "available") {
-      const mb = r.size ? (r.size / 1048576).toFixed(1) + " MB" : "";
-      const kind = r.mode === "incremental" ? "增量" : "完整";
-      hint.textContent = `发现新版本 v${r.latest}（当前 v${r.current}）· ${kind}更新${mb ? " · " + mb : ""}`;
-      if (btn) btn.disabled = false;
-    } else if (r.status === "up_to_date") {
-      hint.textContent = `当前已是最新版本（v${r.current}）`;
-      if (btn) btn.disabled = true;
-    } else if (r.status === "downloading") {
-      const kind = r.mode === "incremental" ? "增量" : "完整";
-      hint.textContent = `正在下载${kind}更新… ${r.progress ?? 0}%`;
-      if (btn) btn.disabled = true;
-      setTimeout(refreshUpdateStatus, 1200);
-    } else if (r.status === "error") {
-      hint.textContent = "更新失败：" + (r.error || "未知错误");
-      if (btn) btn.disabled = true;
-    } else {
-      hint.textContent = `当前版本 v${r.current}，可检查更新。`;
-      if (btn) btn.disabled = true;
+      setUpdatePanel("available", `发现新版本 v${r.latest}`,
+        `当前 v${r.current} · ${kind}更新${mb ? " · " + mb : ""}`,
+        0, `点击「下载并安装」开始${kind}更新。`, "");
+      return;
     }
+    if (r.status === "downloading") {
+      const pct = Number(r.progress || 0);
+      setUpdatePanel("downloading", `正在下载${kind}更新`,
+        `v${r.current} → v${r.latest}${mb ? " · " + mb : ""}`,
+        pct, "请保持程序打开；下载完成后会自动退出、安装并重启。", "");
+      S._updPoll = setTimeout(refreshUpdateStatus, 1000);
+      return;
+    }
+    if (r.status === "installing") {
+      setUpdatePanel("installing", "正在安装更新", `目标 v${r.latest}`,
+        100, "程序即将关闭并自动重启，请不要手动打开。", "ok");
+      S._updPoll = setTimeout(refreshUpdateStatus, 1200);
+      return;
+    }
+    if (r.status === "up_to_date") {
+      setUpdatePanel("up_to_date", `已是最新版本 v${r.current}`,
+        `当前 v${r.current}`, 100, "无需更新。", "ok");
+      return;
+    }
+    if (r.status === "error") {
+      setUpdatePanel("error", "更新失败", `当前 v${r.current}`,
+        0, "失败原因：" + (r.error || "未知错误") + "。可以重新检查更新。", "bad");
+      return;
+    }
+    setUpdatePanel("idle", "在线更新", `当前 v${r.current}`, 0,
+      "点击「检查更新」获取最新版本信息。", "");
   } catch (err) {
-    hint.textContent = "读取更新状态失败";
+    setUpdatePanel("error", "读取更新状态失败", "", 0, String(err.message || err), "bad");
   }
 }
 
@@ -3369,22 +3413,38 @@ function bindLocalUpdate() {
 function bindUpdateButtons() {
   const check = document.getElementById("btnUpdateCheck");
   if (check) check.addEventListener("click", async () => {
+    setUpdatePanel("checking", "正在检查更新", "连接 GitHub…", 0, "正在读取最新版本信息…", "");
     try {
       const r = await api("update_check");
-      if (r && r.ok === false) toast(r.error || "检查失败", true);
-      else if (r.has_update) toast(`发现新版本 v${r.latest}`);
+      if (r && r.ok === false) {
+        setUpdatePanel("error", "检查更新失败", "", 0, r.error || "未知错误", "bad");
+        toast(r.error || "检查失败", true);
+        return;
+      }
+      if (r.has_update) toast(`发现新版本 v${r.latest}，可选择下载并安装`);
       else toast("当前已是最新版本");
-      refreshUpdateStatus();
-    } catch (err) { toast("检查失败：" + err.message, true); }
+      await refreshUpdateStatus();
+    } catch (err) {
+      setUpdatePanel("error", "检查更新失败", "", 0, String(err.message || err), "bad");
+      toast("检查失败：" + err.message, true);
+    }
   });
   const ins = document.getElementById("btnUpdateInstall");
   if (ins) ins.addEventListener("click", async () => {
+    if (!confirm("将下载并安装更新。下载完成后程序会自动关闭、安装并重启。\n用户数据会保留。继续吗？")) return;
+    setUpdatePanel("downloading", "准备下载更新", "", 0, "正在连接下载服务器…", "");
     try {
       const r = await api("update_install");
-      if (r && r.ok === false) toast(r.error || "安装失败", true);
-      else toast("开始下载更新，完成后程序会重启…");
-      refreshUpdateStatus();
-    } catch (err) { toast("安装失败：" + err.message, true); }
+      if (r && r.ok === false) {
+        setUpdatePanel("error", "开始下载失败", "", 0, r.error || "未知错误", "bad");
+        toast(r.error || "安装失败", true);
+        return;
+      }
+      await refreshUpdateStatus();
+    } catch (err) {
+      setUpdatePanel("error", "开始下载失败", "", 0, String(err.message || err), "bad");
+      toast("安装失败：" + err.message, true);
+    }
   });
 }
 

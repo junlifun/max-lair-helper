@@ -49,7 +49,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.2.12"     # 启动日志和界面右上角都会显示
+APP_VERSION = "0.3.0"     # 启动日志和界面右上角都会显示
 PORT = int(os.environ.get("MAXLAIR_PORT", "18766"))
 
 
@@ -90,6 +90,17 @@ class Api:
         self.sprites = SpriteManager(log=self.log)
         self.updater = Updater(APP_VERSION, log=self.log)
         self.local_update = LocalUpdate()
+        self.just_updated: dict[str, Any] = {}
+        try:
+            import json as _json
+            marker = paths.data_dir() / "update_pending.json"
+            if marker.is_file():
+                data = _json.loads(marker.read_text(encoding="utf-8"))
+                if str(data.get("version") or "") == APP_VERSION:
+                    self.just_updated = data
+                marker.unlink(missing_ok=True)
+        except Exception:
+            pass
         self._started_at = time.time()
         self._restart_planned = False
         _kill_stale_worker()
@@ -718,6 +729,7 @@ class Api:
             "flash": dict(self._flash),
             "test_mode": _source_test_mode(),
             "mock_hardware": _mock_hardware_mode(),
+            "just_updated": dict(self.just_updated),
         }
 
     def preview(self, width: int = 1100) -> dict[str, Any]:
