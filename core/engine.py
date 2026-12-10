@@ -2350,7 +2350,9 @@ class Engine:
             self.press("A", note="打开招式菜单", wait_ms=700)
             # 用户实测：菜单刚打开时四行还在动画，太早按 A 会选中错误招式。
             # 必须等到四行招式都出现（属性文字可读）再继续。
-            end = time.time() + 4.0
+            # 变身 / Mega / 极巨化 / 长开场动画都可能让四行招式晚出现；
+            # 给 8 秒，不要动画还没结束就判“菜单没打开”。
+            end = time.time() + 8.0
             while time.time() < end:
                 self._check()
                 if self._move_menu_ready():
@@ -2447,7 +2449,8 @@ class Engine:
         识别不看名字是否相同，而是看目标框里的「有效果/效果不好」
         （这一页独有；战斗指令栏/轮播页都没有）。
         """
-        end = time.time() + 3.0
+        # 长招式动画 / 变身动画可能让目标页晚出现，给 6 秒
+        end = time.time() + 6.0
         seen = False
         while time.time() < end:
             self._check()
@@ -2475,7 +2478,7 @@ class Engine:
             return
 
         self.log("info", "没看到目标选择页 → 按「自动锁定」处理，不补按 A")
-        end = time.time() + 4.0
+        end = time.time() + 6.0
         while time.time() < end:
             self._check()
             if self._ocr_here("battle_cmd", ("战斗", "助威", "是否捕捉", "冒险失败")):
