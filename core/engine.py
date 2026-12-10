@@ -1008,7 +1008,7 @@ class Engine:
                     # 以前直接开下一趟，于是新一趟在错误画面上按 A（会打开菜单/选走宝可梦）。
                     self.log("info", "上一趟没正常结束 → 先把画面推进到洞口/保存/目标列表")
                     try:
-                        if not self._stage_restart(40):
+                        if not self._stage_restart(60):
                             self._safety_stop = True
                             self.last_error = ("战斗失败后收尾没推进到洞口，已停下；"
                                                "不允许下一趟在替换页/结算列表上按 A")
@@ -1515,22 +1515,28 @@ class Engine:
                     self.last_error = "目标列表反复出现（选了 3 次还没进去），已停下"
                     self.log("error", self.last_error)
                     return False
-                self.log("see", f"目标列表出现（第 {picks} 次）→ ↑ 绕到最下面的「不指定」再 A")
+                self.log("see", f"目标列表出现（第 {picks} 次）→ ↓ 移到最下面的「不指定」再 A")
                 self.say("找到目标列表 → 按 ↑ 选「不指定」中…")
                 # 光标默认在最上面那只，列表循环：按一次 ↑ 就到最后的「不指定」。
                 # 按完一定要"确认一下"，确认到了就停手，绝不再连按（连按会绕过头）。
-                confirmed = False
-                for attempt in range(3):
-                    self.press("UP", note="绕到不指定" if attempt == 0 else "再按一次 ↑",
-                               wait_ms=250)
-                    state = self._confirm_target_selected()
-                    if state is True:
-                        confirmed = True
-                        break
-                    if state is None:
-                        self.log("warn", f"拿不到画面，没法确认「不指定」是否选中（第 {attempt + 1} 次）")
-                        continue
-                    self.log("warn", f"按了 ↑ 但这行还没变黑（第 {attempt + 1} 次），再确认一次")
+                confirmed = self._target_row_selected() is True
+                if confirmed:
+                    self.log("see", "目标列表已在「不指定」上 → 不再按 ↑，直接 A")
+                else:
+                    for attempt in range(4):
+                        # 「不指定」在列表最下面；这里按 ↓，不要按 ↑。
+                        # 之前按 ↑ 永远到不了最下面，连按三次后错误停下。
+                        self.press("DOWN", note="下到不指定" if attempt == 0 else "再按一次 ↓",
+                                   wait_ms=350)
+                        self._sleep(300)       # 等列表动画/高亮移动完成再读
+                        state = self._confirm_target_selected(timeout=1.2)
+                        if state is True:
+                            confirmed = True
+                            break
+                        if state is None:
+                            self.log("warn", f"拿不到画面，没法确认「不指定」是否选中（第 {attempt + 1} 次）")
+                            continue
+                        self.log("warn", f"按了 ↑ 但这行还没变黑（第 {attempt + 1} 次）")
                 if not confirmed:
                     self.last_error = ("目标列表里没确认到「不指定」被选中，"
                                        "为避免选错神兽，已停下（一个 A 都没按）")
@@ -1735,8 +1741,8 @@ class Engine:
                 self.log("see", "目标列表 → ↑ 绕到「不指定」并确认变黑再 A")
                 self.say("选「不指定」中…")
                 ok_row = False
-                for _ in range(3):
-                    self.press("UP", note="绕到不指定", wait_ms=380)
+                for _ in range(4):
+                    self.press("DOWN", note="下到不指定", wait_ms=380)
                     if self._confirm_target_selected() is True:
                         ok_row = True
                         break
@@ -1932,7 +1938,7 @@ class Engine:
         if scene == "settle":
             if not self._stage_settle(profile):
                 return False
-            self._stage_restart(40)
+            self._stage_restart(60)
             return True
         # 接上之后**完全走正常阶段**，不再有“继续模式”的特殊流程
         if final:
@@ -3138,7 +3144,7 @@ class Engine:
         self.log("error", "【恢复】失败：4 分钟内没进到游戏，已停下")
         return False
 
-    def _stage_restart(self, timeout: float = 25.0) -> bool:
+    def _stage_restart(self, timeout: float = 60.0) -> bool:
         """⑧ 收尾：把结算后的画面一路推进到洞口「现在就出发」。
 
         timeout=0：不做反应模式，只等玩家自己按到洞口（一个键都不按）。
@@ -3174,7 +3180,7 @@ class Engine:
                 return True
             if self._ocr_here("target_menu", ("不指定",), auto_invert=True) or \
                     self._ocr_here("lair_ask", ("哪个宝可梦", "要去找")):
-                self.log("see", "已经到目标列表 → 交给进洞阶段")
+                self.log("see", "")
                 self.state = "等待下一轮"
                 return True
             if self._ocr_here("save_ask", ("要保存", "冒险记录")):
@@ -4036,7 +4042,7 @@ class Engine:
                 raise StopRequested
             if outcome == "taken":
                 self.log("info", "普通闪光已带走（关底没动）")
-                if not self._stage_restart(25):
+                if not self._stage_restart(60):
                     self.last_error = "收尾没推进到洞口，已停下（避免下一轮在错误画面盲按）"
                     self.log("error", self.last_error)
                     raise StopRequested
@@ -4069,7 +4075,7 @@ class Engine:
             self.last_error = self.last_error or "结算页没退出，已停下（避免误按带走）"
             self.log("error", self.last_error)
             raise StopRequested
-        if not self._stage_restart(25):
+        if not self._stage_restart(60):
             self.last_error = "收尾没推进到洞口，已停下（避免下一轮在错误画面盲按）"
             self.log("error", self.last_error)
             raise StopRequested
