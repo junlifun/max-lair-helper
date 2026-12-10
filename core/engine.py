@@ -2386,25 +2386,17 @@ class Engine:
             slot = self._best_move_slot()
         else:
             self.log("info", f"按方案固定出第 {slot} 招")
-        # 2026-12-05：改成**看画面上光标实际停在第几招**再决定按几次 ↓。
-        # 游戏会记住上次选的招，极巨化后还会重排面板，"记住上次"早就不准了。
-        cur_slot = self._move_cursor_slot()
-        if cur_slot:
-            diff = (slot - cur_slot) % 4
-            if diff:
-                # 只往下绕（游戏招式面板 ↓ 循环），最多 3 次；不按↑避免误触极巨
-                self.tap_move("DOWN", diff, note=f"光标 {cur_slot}→{slot}", gap_ms=160)
-                self.log("see", f"招式光标 {cur_slot} → 按 ↓×{diff} 到第 {slot} 招")
-            else:
-                self.log("see", f"招式光标已在第 {slot} 招，直接按 A")
-            self._move_sig = (int(node.get("index") or 0), slot)
-        elif slot > 1 and self._move_sig == (int(node.get("index") or 0), slot):
-            self.log("see", f"看不出光标位置，但上次已选第 {slot} 招 → 直接按 A")
-        elif slot > 1:
-            # 认不出光标又没历史：从第一招按下，最多 3 次
-            self.log("warn", "看不出招式光标位置 → 从第 1 招按下到目标")
-            self.tap_move("DOWN", slot - 1, note=f"选第 {slot} 招", gap_ms=160)
-            self._move_sig = (int(node.get("index") or 0), slot)
+        # 不能再用“光标 4 按 ↓1 次就到 1”的循环假设：实测招式面板到底后
+        # 不循环，4 再按 ↓ 仍停在 4，随后 A 就选错招。
+        # 现在逐格移动、每按一次都重新读光标，方向由目标位置决定；
+        # 认不出/没移动就停下，绝不带着不确定的光标按 A。
+        if not self._move_to_slot(slot):
+            self.last_error = (f"没能确认/移动到第 {slot} 招（未按 A，避免选错招式），"
+                               "已停下，请手动选招后再继续")
+            self.log("error", self.last_error)
+            self._dump_frame("move_select_fail")
+            raise StopRequested
+        self._move_sig = (int(node.get("index") or 0), slot)
         self.press("A", note=f"使出第 {slot} 招", wait_ms=600)
         self.say(f"战斗中：使出第 {slot} 招…")
         # 出招后若弹出「选择目标」，顶部 BOSS 名字和中间已选目标名字会同时出现。
@@ -2524,6 +2516,65 @@ class Engine:
                        note="指令栏光标移回「战斗」", wait_ms=280)
             self._sleep(150)
         return self._cmd_sel() == 1
+
+    def _stable_move_cursor(self, tries: int = 8) -> int:
+        """连续两次读到同一格才算数，避开面板展开动画/画面缓存。"""
+        last, same = 0, 0
+        for _ in range(max(2, int(tries))):
+            self._sleep(120)
+            cur = self._move_cursor_slot()
+            if cur:
+                if cur == last:
+                    same += 1
+                else:
+                    last, same = cur, 1
+                if same >= 2:
+                    return cur
+            else:
+                last, same = 0, 0
+        return 0
+
+    def _move_to_slot(self, target: int) -> bool:
+        """用“看一步、走一步、再确认”的方式移动到目标招式。
+
+        面板到底不循环，所以不能算 (target-current)%4 后一路按↓。
+        低于当前光标用↑（当前一定 >1，不会碰到极巨化按钮），高于用↓。
+        每一步都必须看到光标真的变了；最后一次还要连续确认两帧。
+        """
+        target = int(target)
+        if target < 1 or target > 4:
+            self.log("error", f"目标招式号异常：{target}")
+            return False
+        cur = self._stable_move_cursor()
+        if not cur:
+            self.log("warn", "招式菜单已打开，但连续多次读不出光标位置 → 不按 A")
+            return False
+        self.log("see", f"招式光标确认在第 {cur} 招（目标第 {target} 招）")
+        guard = 0
+        while cur != target:
+            guard += 1
+            if guard > 5:
+                self.log("warn", f"移动招式光标超过 5 步仍未到第 {target} 招 → 停下")
+                return False
+            direction = "DOWN" if target > cur else "UP"
+            before = cur
+            self.press(direction, note=f"招式光标 {before}→{target}", wait_ms=260)
+            cur = 0
+            for _ in range(5):
+                self._sleep(100)
+                got = self._move_cursor_slot()
+                if got and got != before:
+                    cur = got
+                    break
+            if not cur:
+                self.log("warn", f"按 {direction} 后光标没有变化（仍在第 {before} 招）→ 停下")
+                return False
+        final = self._stable_move_cursor()
+        if final != target:
+            self.log("warn", f"移动后光标确认失败（期望 {target}，读到 {final or '未知'}）→ 停下")
+            return False
+        self.log("see", f"招式光标已确认停在第 {target} 招")
+        return True
 
     def _move_cursor_slot(self) -> int:
         """当前招式光标停在第几招（1..4）；认不出返回 0。
