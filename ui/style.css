@@ -3294,3 +3294,37 @@ html[data-theme="dark"] .stab.on{ background:#EDF1F7; color:#12161C; }
 .side b{ font-size:12.5px; }
 .side p{ font-size:12px; }
 .next p{ font-size:12px; }
+
+/* 宝可梦方案：右侧抽屉改为居中大弹窗 */
+.cfgdrawer{
+  top:50% !important; left:50% !important; right:auto !important; bottom:auto !important;
+  width:min(1240px,95vw) !important; height:min(880px,91vh) !important;
+  transform:translate(-50%,-50%) !important;
+  border-radius:20px !important;
+  box-shadow:0 26px 80px rgba(5,8,12,.32), inset 0 0 0 1px var(--line) !important;
+  animation:cfgModalIn .18s var(--ease) both !important;
+}
+@keyframes cfgModalIn{ from{opacity:.55;transform:translate(-50%,-48%) scale(.985)} to{opacity:1;transform:translate(-50%,-50%) scale(1)} }
+.cfgmask{ background:rgba(10,12,16,.58) !important; }
+.cfgdrawer .cfgh{ padding:20px 26px 16px; }
+.cfgdrawer .cfgbody,
+.cfgdrawer .dbody{ padding-left:26px !important; padding-right:26px !important; }
+.cfgdrawer .dbody{ padding-bottom:24px !important; }
+@media (max-width:760px){
+  .cfgdrawer{ width:96vw !important; height:92vh !important; border-radius:14px !important; }
+  .cfgdrawer .cfgh{ padding:14px 14px 10px; }
+  .cfgdrawer .cfgbody,.cfgdrawer .dbody{ padding-left:12px !important; padding-right:12px !important; }
+}
+.nodehint{margin-top:10px;padding-top:8px;border-top:1px dashed var(--line);font-size:11px;line-height:1.55;color:var(--ink3)}
+/* 方案弹窗里的内容也放大，避免 1240px 宽但字太小 */
+.cfgdrawer .cfgh-t b{ font-size:24px; }
+.cfgdrawer .cfgh-t>span{ font-size:12px; }
+.cfgdrawer #pBody .f{ grid-template-columns:72px minmax(0,1fr); font-size:12.5px; gap:8px; padding:5px 0; }
+.cfgdrawer #pBody .node{ padding:13px 14px 14px; }
+.cfgdrawer #pBody .node .nh b{ font-size:14px; }
+.cfgdrawer #pBody .node .nh .no{ width:24px; height:24px; font-size:12px; }
+.cfgdrawer #pBody .seg b{ min-width:26px; height:30px; padding:0 9px; font-size:12px; }
+.cfgdrawer #pBody .inp{ height:34px; font-size:13px; }
+.cfgdrawer #pBody .ballbtn{ height:32px; font-size:12px; }
+.cfgdrawer #pBody .why{ font-size:12px; }
+.cfgdrawer .nodehint{ font-size:11.5px; }

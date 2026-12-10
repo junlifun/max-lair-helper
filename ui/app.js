@@ -1817,9 +1817,10 @@ function renderPlan() {
       <div class="f"><span>极巨化</span><span class="ctl">${segHTML("dynamax", [[false, "不用"], [true, "用"]], n.dynamax, `data-batch="${i}"`)}</span></div>
       <div class="f"><span>捕捉</span><span class="ctl">${segHTML("capture", [["skip", "跳过"], ["ball", "丢球"]], n.capture, `data-batch="${i}"`)}</span></div>
       <div class="ballrow"><span class="bl">用球</span>${ballChip(n.ball_name, n.capture !== "ball", "batch", i)}</div>
-      <div class="f"><span>抓后</span><span class="ctl">${segHTML("swap_after", [[false, "不换"], [true, "换(手动)"]], n.swap_after, `data-batch="${i}"`)}</span></div>
+      <div class="f"><span>抓后换人</span><span class="ctl">${segHTML("swap_after", [[false, "不换"], [true, "换(手动)"]], n.swap_after, `data-batch="${i}"`)}</span></div>
       <div class="f"><span>战后研究员</span><span class="ctl">${segHTML("npc_researcher", [["none", "无"], ["keep", "不换"], ["swap", "换"]], n.npc_researcher, `data-batch="${i}"`)}</span></div>
       <div class="f"><span>战后背包客</span><span class="ctl">${segHTML("bag_mode", [["none", "无"], ["skip", "空手"], ["pick", "清单"]], (n.npc_bag || {}).mode || "none", `data-batch="${i}"`)}</span></div>
+      <div class="nodehint">抓后「换(手动)」= 捕获后停在替换页，等你自己选，不会自动换第一只；事件在本批打完后、下一次选路后处理。</div>
     </div>`;
 
   $("#pBody").innerHTML =
