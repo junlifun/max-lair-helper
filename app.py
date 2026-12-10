@@ -49,8 +49,15 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.3.0"     # 启动日志和界面右上角都会显示
-PORT = int(os.environ.get("MAXLAIR_PORT", "18766"))
+APP_VERSION = "0.3.1"     # 启动日志和界面右上角都会显示
+_SOURCE_DIR = not (ROOT / "runtime").is_dir()
+_TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
+if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
+    os.environ["MAXLAIR_DATA_DIR"] = str(ROOT / "test-data")
+PORT = int(os.environ.get("MAXLAIR_PORT", "18790" if _SOURCE_DIR else "18766"))
+WINDOW_TITLE = ("极巨大冒险助手 · 源码测试" if _TEST_UI
+                else "极巨大冒险助手 · 源码模式" if _SOURCE_DIR
+                else "极巨大冒险助手")
 
 
 def _source_test_mode() -> bool:
@@ -2115,12 +2122,47 @@ def _kill_other_instances() -> None:
         pass
 
 
+_HW_LOCK_HANDLE = None
+
+
+def _acquire_hardware_lock() -> bool:
+    """保证同一时间只有一个实例能使用手柄/开房硬件。
+
+    源码测试模式（无硬件）不加锁，可以和正式版同时打开；
+    源码正常模式、安装版会竞争这个全局互斥体，后来者直接退出，
+    不会被“关闭已有实例”逻辑误杀。
+    """
+    global _HW_LOCK_HANDLE
+    if _TEST_UI and _mock_hardware_mode():
+        return True
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        handle = kernel32.CreateMutexW(None, False, "Global\\MaxLairHelper-Hardware")
+        if not handle:
+            return True
+        if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            ctypes.windll.user32.MessageBoxW(
+                None,
+                "已经有一个极巨大冒险助手正在使用手柄和开房服务。\n\n"
+                "请不要重复打开正式版/源码正常模式。\n"
+                "如果只想看 UI，请双击「启动-源码测试.bat」，它不会占用硬件。",
+                WINDOW_TITLE, 0x40)
+            return False
+        _HW_LOCK_HANDLE = handle
+        return True
+    except Exception:
+        return True
+
+
 def main() -> None:
     _ensure_stdout()
+    if not _acquire_hardware_lock():
+        return
     # 前端每秒轮询 6~8 次（预览/状态/日志），werkzeug 默认每个请求打一行，
     # 控制台会被刷屏、真出错反而看不见。这里只关访问日志，异常仍按 ERROR 打印。
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
-    _set_console_title("极巨大冒险助手")
+    _set_console_title(WINDOW_TITLE)
     url = f"http://127.0.0.1:{PORT}/"
     if _port_open(PORT):
         # 单实例判断：不能只看端口——上一个实例刚退出时端口还在 TIME_WAIT，
@@ -2192,7 +2234,7 @@ def main() -> None:
     try:
         import webview
 
-        window = webview.create_window("极巨大冒险助手", html=SPLASH, width=1480, height=940,
+        window = webview.create_window(WINDOW_TITLE, html=SPLASH, width=1480, height=940,
                                        min_size=(420, 300))
         state["window"] = window
 
@@ -2285,7 +2327,7 @@ def main() -> None:
     try:
         import webview
 
-        webview.create_window("极巨大冒险助手", url, width=1480, height=940,
+        webview.create_window(WINDOW_TITLE, url, width=1480, height=940,
                               min_size=(1180, 760))
         # edgechromium = 系统 WebView2，和 Edge 同内核；private_mode=False 让主题设置能记住
         webview.start(gui="edgechromium", debug=False, private_mode=False,
