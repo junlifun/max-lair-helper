@@ -2620,9 +2620,17 @@ class Engine:
         target = int(target)
         if target < 1 or target > 4:
             return False
-        if not self._move_menu_ready():
-            self.log("warn", "四行招式还没全部出现，先不选")
-            return False
+        # 极巨化后招式会重排，属性文字也可能晚一帧出现；不要因此直接 B。
+        # 先给最多 1.5 秒让面板稳定，再读光标继续。
+        ready = self._move_menu_ready()
+        if not ready:
+            for _ in range(10):
+                self._sleep(150)
+                if self._move_menu_ready():
+                    ready = True
+                    break
+        if not ready:
+            self.log("warn", "四行文字还没读全，但菜单已确认打开 → 继续用光标选招")
         for attempt in range(2):
             cur = self._stable_move_cursor()
             if not cur:

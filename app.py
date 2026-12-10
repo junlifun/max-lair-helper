@@ -49,7 +49,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.3.1"     # 启动日志和界面右上角都会显示
+APP_VERSION = "0.3.2"     # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -200,19 +200,35 @@ class Api:
                 # 150% 缩放下传 468x660，实际 CSS 只有 317x479，小窗内容会被挤爆。
                 # 这里按窗口 DPI 放大，保证 CSS 尺寸就是 468x660。
                 scale = 1.0
+                center = None
                 try:
                     import ctypes
-                    hwnd0 = ctypes.windll.user32.FindWindowW(None, "极巨大冒险助手")
+                    native = getattr(win, "native", None)
+                    hwnd0 = 0
+                    if native is not None:
+                        hh = native.Handle
+                        hwnd0 = int(hh.ToInt64()) if hasattr(hh, "ToInt64") else int(hh)
+                    if not hwnd0:
+                        hwnd0 = ctypes.windll.user32.FindWindowW(None, "极巨大冒险助手")
                     if hwnd0:
                         dpi = int(ctypes.windll.user32.GetDpiForWindow(hwnd0))
                         if dpi > 0:
                             scale = max(1.0, dpi / 96.0)
+                        class R(ctypes.Structure):
+                            _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                                        ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+                        r = R()
+                        if ctypes.windll.user32.GetWindowRect(hwnd0, ctypes.byref(r)):
+                            center = ((r.left + r.right) // 2, (r.top + r.bottom) // 2)
                 except Exception:  # noqa: BLE001
                     scale = 1.0
                 if on:
                     win.resize(int(400 * scale), int(640 * scale))
                 else:
                     win.resize(int(1480 * scale), int(940 * scale))
+                if center:
+                    _place_window_center(win, center[0], center[1])
+                _clamp_window(win)
         except Exception:  # noqa: BLE001
             pass
         try:
@@ -1866,6 +1882,96 @@ class Api:
         return {"ok": True, "path": str(path)}
 
 
+def _place_window_center(window, cx: int, cy: int) -> None:
+    """窗口缩放后围绕原中心放置，避免 pywebview 固定 WEST 把窗口推到左边/屏外。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        native = getattr(window, "native", None)
+        if native is None:
+            return
+        h = native.Handle
+        hwnd = int(h.ToInt64()) if hasattr(h, "ToInt64") else int(h)
+        if not hwnd:
+            return
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        if user32.IsZoomed(hwnd) or user32.IsIconic(hwnd):
+            return
+
+        class POINT(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+        class RECT(ctypes.Structure):
+            _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                        ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", RECT),
+                        ("rcWork", RECT), ("dwFlags", wintypes.DWORD)]
+
+        rect = RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return
+        w, ht = rect.right - rect.left, rect.bottom - rect.top
+        mon = user32.MonitorFromPoint(POINT(int(cx), int(cy)), 2)
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        if not mon or not user32.GetMonitorInfoW(mon, ctypes.byref(info)):
+            return
+        work = info.rcWork
+        x = int(cx) - w // 2
+        y = int(cy) - ht // 2
+        x = max(work.left, min(x, max(work.left, work.right - w)))
+        y = max(work.top, min(y, max(work.top, work.bottom - ht)))
+        user32.SetWindowPos(hwnd, 0, x, y, 0, 0,
+                            0x0001 | 0x0004 | 0x0010)  # NOSIZE|NOZORDER|NOACTIVATE
+    except Exception:
+        pass
+
+
+def _clamp_window(window) -> None:
+    """把窗口限制在当前显示器的工作区内，避免缩小时跑到屏幕外。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        native = getattr(window, "native", None)
+        if native is None:
+            return
+        h = native.Handle
+        hwnd = int(h.ToInt64()) if hasattr(h, "ToInt64") else int(h)
+        if not hwnd:
+            return
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        if user32.IsZoomed(hwnd) or user32.IsIconic(hwnd):
+            return
+
+        class RECT(ctypes.Structure):
+            _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                        ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", RECT),
+                        ("rcWork", RECT), ("dwFlags", wintypes.DWORD)]
+
+        rect = RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return
+        mon = user32.MonitorFromWindow(hwnd, 2)  # nearest
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        if not mon or not user32.GetMonitorInfoW(mon, ctypes.byref(info)):
+            return
+        work = info.rcWork
+        w, hgt = rect.right - rect.left, rect.bottom - rect.top
+        x = max(work.left, min(rect.left, max(work.left, work.right - w)))
+        y = max(work.top, min(rect.top, max(work.top, work.bottom - hgt)))
+        if x != rect.left or y != rect.top:
+            user32.SetWindowPos(hwnd, 0, x, y, 0, 0,
+                                0x0001 | 0x0004 | 0x0010)  # NOSIZE|NOZORDER|NOACTIVATE
+    except Exception:
+        pass
+
+
 def _apply_window_icon(window) -> None:
     """让标题栏/任务栏使用项目图标，而不是随包 pythonw 的 Python 图标。
 
@@ -1940,6 +2046,7 @@ def _apply_window_icon(window) -> None:
             else:
                 _time.sleep(0.25)
         window._dsh_icon_handles = handles
+        _clamp_window(window)
     except Exception:
         pass
 
@@ -2237,6 +2344,10 @@ def main() -> None:
         window = webview.create_window(WINDOW_TITLE, html=SPLASH, width=1480, height=940,
                                        min_size=(420, 300))
         state["window"] = window
+        try:
+            window.events.resized += lambda *_: _clamp_window(window)
+        except Exception:
+            pass
 
         def boot() -> None:
             try:
