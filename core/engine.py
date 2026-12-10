@@ -1112,7 +1112,7 @@ class Engine:
         if previous is not None:
             res = str(previous.get("npc_researcher") or "none")
             bag = str((previous.get("npc_bag") or {}).get("mode") or "none")
-            self._stage_event(previous, 8 if (res == "none" and bag == "none") else 25)
+            self._stage_event(previous, 25)
         return self._stage_final(profile)
 
     # ---------- ⓪ 结算后 → 研究员对话 → 进洞 → 匹配界面 ----------
@@ -1970,7 +1970,7 @@ class Engine:
         if previous is not None and str(previous.get("index") or "") != "4":
             res = str(previous.get("npc_researcher") or "none")
             bag = str((previous.get("npc_bag") or {}).get("mode") or "none")
-            self._stage_event(previous, 8 if (res == "none" and bag == "none") else 25)
+            self._stage_event(previous, 25)
         return self._stage_final(profile)
 
     def _stage_node(self, node: dict[str, Any], previous: dict[str, Any] | None = None) -> bool:
@@ -1984,11 +1984,7 @@ class Engine:
         if previous is not None:
             res = str(previous.get("npc_researcher") or "none")
             bag = str((previous.get("npc_bag") or {}).get("mode") or "none")
-            fast = res == "none" and bag == "none"
-            if fast:
-                self.log("info", f"【⑥ 事件】第 {previous.get('index') or '?'} 批没配研究员/背包客 → 选完路直接准备战斗")
-                self.say("选路完成，准备战斗…")
-            self._stage_event(previous, 8 if fast else 25)
+            self._stage_event(previous, 25)
         if not self._stage_battle(node, index, False):
             return False
         self._stage_capture(node, False)
@@ -2118,11 +2114,17 @@ class Engine:
                 break
             # 对话框没读出字时不要再瞎按 A：选路页上 A 就是"投票"，
             # 在这块 ROI 偏掉的时候一直按 A 会把路线投成第 1 条。
+            # 道具列表可能已经出现，但背包客标题还没读出来；此时绝不能按 A。
+            # 必须在「对话框有字就按 A」之前判断，否则残句会选中第一个道具。
+            if self._bag_list_here():
+                self.log("see", "检测到背包客道具列表 → 判为背包客事件，不再按 A 推进")
+                hit = "背包客"
+                break
             empty = (self._last_see.get("event_panel") or {}).get("text") or ""
             if empty.strip():
                 self.press("A", note="前进", wait_ms=600)
             else:
-                self._sleep(400)
+                self._sleep(300)
         if not hit:
             self.log("warn", "这段时间没看到事件，直接进战斗")
             return
@@ -2181,36 +2183,69 @@ class Engine:
                 break
             self._sleep(300)
 
+    def _bag_list_here(self) -> bool:
+        """背包客道具列表是否已经出现。
+
+        标题 OCR 偶尔慢半拍，不能只靠它；右侧大面积蓝色道具面板可作为
+        第二判据。这里只读，不发按键。
+        """
+        if self._ocr_here("bag_title", ("携带一个道具", "你可以让宝可梦")):
+            return True
+        frame = self._frame()
+        if frame is None:
+            return False
+        fh, fw = frame.shape[:2]
+        roi = frame[int(0.10 * fh):int(0.92 * fh), int(0.40 * fw):int(0.98 * fw)]
+        if roi.size == 0:
+            return False
+        b = roi[:, :, 0].astype(np.int16)
+        g = roi[:, :, 1].astype(np.int16)
+        r = roi[:, :, 2].astype(np.int16)
+        blue = (b > 120) & (b > r * 1.25) & (b > g * 1.05)
+        return float(blue.mean()) > 0.35
+
     def _event_bag(self, node: dict[str, Any]) -> None:
-        """背包客：5 个携带道具挑 1 个，清单里一个都没有就 B 退出。"""
+        """背包客：5 个携带道具挑 1 个；不反应/空手只按 B，绝不按 A。"""
         bag = node.get("npc_bag") or {}
         mode = str(bag.get("mode") or "skip")
-        # 不要用 press="A" 一边等一边按：标题 OCR 慢半拍时，A 会直接选中
-        # 当前道具，哪怕配置是“空手”。这里只在确认是背包客对话时推进。
-        found = ""
-        for _ in range(5):
-            found = self._wait_text("bag_title", ("携带一个道具", "你可以让宝可梦"),
-                                    2.0, press=None)
-            if found:
+        found = False
+        # 先等道具列表出现。列表已经出现时禁止按 A 推进对话，
+        # 否则 A 会直接选中当前道具。
+        for _ in range(12):
+            self._check()
+            if self._bag_list_here():
+                found = True
                 break
-            if self._ocr_here("event_panel", ("遇到了背包客", "背包客")):
-                self.press("A", note="推进背包客对话", wait_ms=1000)
+            if self._ocr_here("event_panel", ("遇到了背包客", "背包客")) and not self._bag_list_here():
+                self.press("A", note="推进背包客对话", wait_ms=600)
             else:
                 self._sleep(350)
         if not found:
-            self.log("warn", "没等到背包客的道具列表（没有按 A，避免误选道具）")
+            self.log("warn", "没等到背包客道具列表（没有按 A，避免误选道具）")
             return
         if mode != "pick":
-            self.log("info", "背包客：空手走")
-            self.press("B", note="B 退出", wait_ms=1500)
-            if not self._ocr_gone("bag_title", ("携带一个道具", "你可以让宝可梦"), 3.0):
-                self.log("warn", "背包客界面还在，再按一次 B")
-                self.press("B", note="B 退出", wait_ms=1500)
-                if not self._ocr_gone("bag_title", ("携带一个道具", "你可以让宝可梦"), 3.0):
-                    self.last_error = "背包客界面没退出，已停下"
-                    self.log("error", self.last_error)
-                    raise StopRequested
-            return
+            self.log("info", "背包客：不反应/空手 → 直接 B 退出，不按 A")
+            self.press("B", note="B 退出背包客", wait_ms=800)
+            end = time.time() + 3.0
+            while time.time() < end:
+                self._check()
+                if not self._bag_list_here():
+                    self.log("see", "背包客道具列表已消失")
+                    return
+                self._sleep(250)
+            self.log("warn", "B 后背包客列表还在 → 再按一次 B")
+            self.press("B", note="B 退出背包客（重试）", wait_ms=800)
+            end = time.time() + 2.0
+            while time.time() < end:
+                self._check()
+                if not self._bag_list_here():
+                    self.log("see", "背包客道具列表已消失")
+                    return
+                self._sleep(250)
+            self.last_error = "背包客列表没退出，已停下（避免按 A 选中道具）"
+            self.log("error", self.last_error)
+            raise StopRequested
+        # pick 模式沿用原逻辑：只有确认列表存在后才读道具名。
 
         frame = self._frame()
         names = [self.ocr.match_item(self.ocr.text(frame, rect)) for rect in ITEM_SLOTS] if frame is not None else []
