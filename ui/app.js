@@ -589,9 +589,6 @@ function renderPop() {
     const t = new Date().toLocaleTimeString("zh-CN", { hour12: false });
     $("#pop").insertAdjacentHTML("beforeend",
       `<div class="popfoot"><span>更新于 ${t}</span><span style="display:flex;gap:6px">
-        ${POP.kind === "pad" ? '<button class="btn tiny ghost" data-pop-bt="1">重启蓝牙服务</button>' : ""}
-        ${POP.kind === "pad" ? '<button class="btn tiny ghost" data-pop-wizard="1">连接向导</button>' : ""}
-        ${POP.kind === "pad" ? '<button class="btn tiny ghost" data-pop-diag="1">自检</button>' : ""}
         <button class="btn tiny ghost" data-pop-refresh="1">刷新</button></span></div>`);
   }
 }
@@ -791,7 +788,8 @@ function renderPopBody() {
         : `${cap.index ?? 0} · ${cap.backend || "自动"} · ${(cap.size || []).join("×")}`],
       ["帧率", `${cap.fps || 0} fps · 已收 ${cap.frames || 0} 帧`],
       ["画面更新", Number(cap.stale || 0) > 3 ? `${Number(cap.stale).toFixed(0)} 秒没有新帧（卡住了）` : "正常", Number(cap.stale || 0) > 3 ? "bad" : "ok"],
-      ["画面", cap.nosignal ? "OBS 无信号（占位图）" : (cap.signal ? "有画面" : (cap.running ? `黑帧 · 亮度 ${cap.luma ?? 0}` : "未启动")),
+      ["画面", cap.nosignal ? "OBS 无信号：请开启虚拟摄像机并连接 NS 投屏"
+        : (cap.signal ? "有画面" : (cap.running ? `黑帧 · 亮度 ${cap.luma ?? 0}` : "未启动")),
         cap.nosignal ? "bad" : (cap.signal ? "ok" : (cap.running ? "warn" : "bad"))],
       ["错误", cap.error || "无"],
     ];
@@ -826,7 +824,10 @@ function renderPopBody() {
     ];
   }
   $("#pop").innerHTML = `<h4>${esc(title)}</h4>` + rows.map(([k, v, cls]) =>
-    `<div class="prow"><span>${esc(k)}</span><b class="${cls || ""}">${esc(v)}</b></div>`).join("");
+    `<div class="prow"><span>${esc(k)}</span><b class="${cls || ""}">${esc(v)}</b></div>`).join("")
+    + (POP.kind === "pad" && !pad.connected
+      ? `<div class="why" style="margin-top:10px">检查板子是否插好、是否通电；如果仍未连接，推荐重启电脑蓝牙后再点「刷新」。</div>`
+      : "");
 }
 
 function openSettings(tab) {
@@ -1000,7 +1001,8 @@ function renderRun(s) {
     ns.dataset.show = (boot || c.nosignal || (c.running && !c.signal)) ? "1" : "0";
     const b = ns.querySelector("b"), sp = ns.querySelector("span");
     if (b) b.textContent = boot ? "正在连接…" : "无信号";
-    if (sp) sp.textContent = boot ? "正在连接采集卡 / 手柄，请稍候" : "检查 HDMI 线，或确认 NS 已经亮屏";
+    if (sp) sp.textContent = boot ? "正在连接采集卡 / 手柄，请稍候"
+      : "OBS 请开启「虚拟摄像机」并连接 NS 投屏；采集卡请检查 HDMI / NS 亮屏";
   }
   // 实时对话（来自底部对话框采集）
   const dlg = s.dialog || {};
@@ -1237,6 +1239,8 @@ async function refreshRouteLib() {
     S.routeItems = r.routes || [];
     if (status) status.textContent = r.routes && r.routes.length
       ? `共 ${r.routes.length} 条路线` : "路线库暂时为空";
+    const allBtn = document.getElementById("btnRouteAll");
+    if (allBtn) allBtn.disabled = !(r.routes && r.routes.length);
   } catch (e) {
     if (status) status.textContent = "读取失败：" + e.message;
   }
@@ -1346,6 +1350,27 @@ async function importSelectedRoutes() {
   }
 }
 
+async function downloadAllRoutes() {
+  const n = (S.routeItems || []).length;
+  if (!n) { toast("路线库为空", true); return; }
+  if (!confirm(`下载全部 ${n} 条路线，并作为新预设导入？\n会先备份 profiles.json，不覆盖现有方案。`)) return;
+  const btn = document.getElementById("btnRouteAll");
+  const old = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.dataset.busy = "1"; btn.textContent = "下载中…"; }
+  try {
+    const r = await api("routes_download_all");
+    if (!r || r.ok === false) throw new Error((r && r.error) || "下载失败");
+    toast(`已下载 ${r.downloaded ?? n} 条，导入 ${r.added ?? 0} 条路线`);
+    if (r.warnings && r.warnings.length) toast("部分路线失败：" + r.warnings[0], true);
+    closeRouteLib();
+    await loadProfiles(true);
+  } catch (e) {
+    toast("一键下载失败：" + e.message, true);
+  } finally {
+    if (btn) { delete btn.dataset.busy; btn.disabled = false; btn.textContent = old; }
+  }
+}
+
 function bindRouteLib() {
   const btn = document.getElementById("btnRouteLib");
   if (btn) btn.addEventListener("click", () => openRouteLib().catch((e) => toast(e.message, true)));
@@ -1369,6 +1394,8 @@ function bindRouteLib() {
   });
   const imp = document.getElementById("btnRouteImport");
   if (imp) imp.addEventListener("click", () => importSelectedRoutes().catch((e) => toast(e.message, true)));
+  const all = document.getElementById("btnRouteAll");
+  if (all) all.addEventListener("click", () => downloadAllRoutes().catch((e) => toast(e.message, true)));
 }
 
 /* ---------------- 宝可梦页 ---------------- */

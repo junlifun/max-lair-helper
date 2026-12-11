@@ -50,7 +50,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.3.16-v3"     # 启动日志和界面右上角都会显示
+APP_VERSION = "0.3.16-v4"     # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -229,7 +229,7 @@ class Api:
                 if on:
                     win.resize(int(400 * scale), int(640 * scale))
                 else:
-                    win.resize(int(1480 * scale), int(940 * scale))
+                    win.resize(int(1217 * scale), int(877 * scale))
                 if center:
                     _place_window_center(win, center[0], center[1])
                 _clamp_window(win)
@@ -1542,6 +1542,33 @@ class Api:
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": f"读取路线失败：{exc}"}
 
+    def routes_download_all(self) -> dict[str, Any]:
+        """一键下载清单里的全部路线，并作为预设导入。"""
+        idx = self.routes_index()
+        if not idx.get("ok"):
+            return {"ok": False, "error": idx.get("error") or "读取路线库失败"}
+        rows = [x for x in (idx.get("routes") or []) if isinstance(x, dict)]
+        fetched: list[dict[str, Any]] = []
+        errors: list[str] = []
+        for row in rows:
+            if row.get("active") is False:
+                continue
+            name = str(row.get("file") or "")
+            got = self.routes_fetch(name)
+            if not got.get("ok"):
+                errors.append(f"{name}: {got.get('error') or '读取失败'}")
+                continue
+            route = got.get("route")
+            if isinstance(route, dict):
+                fetched.append(route)
+        if not fetched:
+            return {"ok": False, "error": "没有可下载的路线" + (("；" + errors[0]) if errors else "")}
+        result = self.routes_import(fetched)
+        result["downloaded"] = len(fetched)
+        if errors:
+            result["warnings"] = errors[:5]
+        return result
+
     def routes_import(self, routes: list[dict[str, Any]]) -> dict[str, Any]:
         """把路线库里的路线作为新预设加入，不覆盖现有 profiles.json。"""
         import shutil
@@ -1563,7 +1590,7 @@ class Api:
         except OSError:
             pass
         added = 0
-        for raw in routes[:50]:
+        for raw in routes[:500]:
             if not isinstance(raw, dict):
                 continue
             species = int(raw.get("species") or 0)
@@ -2453,7 +2480,7 @@ def main() -> None:
     try:
         import webview
 
-        window = webview.create_window(WINDOW_TITLE, html=SPLASH, width=1480, height=940,
+        window = webview.create_window(WINDOW_TITLE, html=SPLASH, width=1217, height=877,
                                        min_size=(420, 300))
         state["window"] = window
         try:
@@ -2550,7 +2577,7 @@ def main() -> None:
     try:
         import webview
 
-        webview.create_window(WINDOW_TITLE, url, width=1480, height=940,
+        webview.create_window(WINDOW_TITLE, url, width=1217, height=877,
                               min_size=(1180, 760))
         # edgechromium = 系统 WebView2，和 Edge 同内核；private_mode=False 让主题设置能记住
         webview.start(gui="edgechromium", debug=False, private_mode=False,

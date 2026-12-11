@@ -258,7 +258,7 @@
                 <label class="fl">采集源（改完自动重连）
                   <span class="seg" id="capMode"><b data-v="virtualcam">OBS 虚拟摄像头</b><b data-v="card">采集卡</b></span>
                 </label>
-                <div class="why" id="capModeHint">OBS 里先点「启动虚拟摄像机」，工具直接读它。</div>
+                <div class="why" id="capModeHint">OBS 里先点「启动虚拟摄像机」，并确认 OBS 已采集到 NS 投屏画面；工具直接读它。</div>
                 <div class="acts">
                   <button class="cta sm" id="btnCapStart" type="button">启动采集</button>
                   <button class="sub" id="btnCapRestart" type="button">重启采集</button>
@@ -602,6 +602,7 @@
     <div class="route-tools">
       <span id="routeStatus">正在读取…</span>
       <button class="sub xs" id="btnRouteRefresh" type="button">刷新</button>
+      <button class="cta xs" id="btnRouteAll" type="button">一键下载全部</button>
     </div>
     <div class="route-body">
       <div class="route-list" id="routeList"></div>
