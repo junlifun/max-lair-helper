@@ -3417,3 +3417,24 @@ html[data-theme="dark"] .mp-pill.err{background:rgba(219,68,55,.20)!important;co
 .route-mon .rm-star{color:#C58A1A;font-size:14px}
 .route-children{padding:0 6px 7px 46px}
 .route-child-empty{font-size:10.5px;color:var(--ink3);padding:5px 0}
+
+
+/* 设置页：单列、精简标题 */
+.settings-body .setgroup > summary{display:none!important}
+.settings-body .setgroup{border-radius:0;box-shadow:inset 0 0 0 1px var(--line)}
+.settings-body .gcards{grid-template-columns:1fr!important;gap:12px}
+.settings-body .sc2 .kvs{grid-template-columns:1fr!important}
+.settings-body .notifygrid{grid-template-columns:1fr!important}
+.settings-body .advbody{grid-template-columns:1fr!important}
+.settings-intro{margin:0 2px 14px;padding:12px 15px;border-radius:0;background:var(--card2);
+  box-shadow:inset 0 0 0 1px var(--line);font-size:12px;line-height:1.65;color:var(--ink2)}
+.settings-intro b{font-size:13px;color:var(--ink);margin-right:6px}
+#settingsBands[hidden]{display:none!important}
+.setgroup .sc2 .acts .cta.sm{background:var(--blue)!important;color:#fff!important;box-shadow:none!important}
+.setgroup .sc2 .acts .cta.sm:hover{background:var(--blue-d)!important}
+.spritebar{margin:9px 0 5px}
+.spritebar i{background:var(--green);transition:width .3s var(--ease)}
+.updnotes{margin-top:10px;padding:11px 13px;border-radius:0;background:var(--card2);
+  box-shadow:inset 0 0 0 1px var(--line);font-size:11.5px;line-height:1.7;color:var(--ink2);max-height:220px;overflow:auto;white-space:pre-wrap}
+.updnotes b{display:block;color:var(--ink);font-size:12px;margin-bottom:5px}
+.updbar[hidden]{display:none!important}

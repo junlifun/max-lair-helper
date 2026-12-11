@@ -50,7 +50,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.3.17-v2"     # 启动日志和界面右上角都会显示
+APP_VERSION = "0.3.17-v3"     # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -440,8 +440,11 @@ class Api:
     def sprite_status(self) -> dict[str, Any]:
         return {"ok": True, **self.sprites.status()}
 
-    def sprite_download(self) -> dict[str, Any]:
-        return self.sprites.start(only_missing=True)
+    def sprite_download(self, kind: str = "all") -> dict[str, Any]:
+        kind = str(kind or "all").strip().lower()
+        if kind not in ("all", "legendary", "normal"):
+            kind = "all"
+        return self.sprites.start(only_missing=True, kind=kind)
 
     def sprite_clear(self) -> dict[str, Any]:
         return self.sprites.clear()

@@ -847,11 +847,27 @@ function closeSettings() {
   document.body.classList.remove("settings-open");
 }
 
+const SETTINGS_INTRO = {
+  device: "采集卡 / OBS、手柄和开房板。先把上面四个状态变绿，再开始刷。",
+  flow: "进洞节奏、闪光检查、失败与过载保护；改完下一趟生效。",
+  notify: "出闪时发 QQ 邮箱通知，不用一直守着。",
+  update: "在线更新与宝可梦图片下载；图片只在点按钮后联网。",
+  interface: "主题、画面预览、日志目录等本机显示设置。",
+  debug: "识别调试、手动按键、连接诊断和退出程序。",
+};
+
 function showSettingsTab(name) {
   const allowed = ["device", "flow", "notify", "update", "interface", "debug"];
   if (!allowed.includes(name)) name = "device";
   $$("#settingsTabs .stab").forEach((b) => b.classList.toggle("on", b.dataset.stab === name));
-  $$("#page-settings .setgroup").forEach((g) => { g.hidden = g.dataset.stab !== name; });
+  $$("#page-settings .setgroup").forEach((g) => { g.hidden = g.dataset.stab !== name; g.open = true; });
+  const bands = document.getElementById("settingsBands");
+  if (bands) bands.hidden = name !== "device";
+  const intro = document.getElementById("settingsIntro");
+  if (intro) {
+    const txt = SETTINGS_INTRO[name] || "";
+    intro.innerHTML = txt ? `<b>${name === "device" ? "设备连接" : ""}</b>${esc(txt)}` : "";
+  }
   localStorage.setItem("dsh.settingsTab", name);
 }
 
@@ -3413,6 +3429,15 @@ function renderMiniPage(s, e) {
   bump("mpRuns", String(stat.runs ?? 0));
   bump("mpShiny", String(stat.shinies ?? 0));
 }
+function renderUpdateNotes(text) {
+  const el = document.getElementById("updNotes");
+  if (!el) return;
+  const raw = String(text || "").replace(/^\uFEFF/, "").trim();
+  if (!raw) { el.hidden = true; el.textContent = ""; return; }
+  el.hidden = false;
+  el.innerHTML = `<b>本次更新内容</b>` + esc(raw);
+}
+
 function setUpdatePanel(kind, title, meta, pct, hint, cls = "") {
   const panel = document.querySelector(".updpanel");
   const t = document.getElementById("updTitle");
@@ -3425,7 +3450,13 @@ function setUpdatePanel(kind, title, meta, pct, hint, cls = "") {
   if (panel) panel.className = "updpanel " + cls;
   if (t) t.textContent = title;
   if (m) m.textContent = meta || "";
-  if (p) p.textContent = pct === null || pct === undefined ? "—" : `${Math.max(0, Math.min(100, Math.round(pct)))}%`;
+  const showProgress = kind === "downloading" || kind === "installing";
+  if (p) {
+    p.hidden = !showProgress;
+    p.textContent = showProgress && pct !== null && pct !== undefined ? `${Math.max(0, Math.min(100, Math.round(pct)))}%` : "";
+  }
+  const barBox = bar ? bar.closest(".updbar") : null;
+  if (barBox) barBox.hidden = !showProgress;
   if (bar) bar.style.width = `${Math.max(0, Math.min(100, Number(pct) || 0))}%`;
   if (h) h.textContent = hint || "";
   if (check) {
@@ -3445,6 +3476,7 @@ async function refreshUpdateStatus() {
   if (S._updPoll) { clearTimeout(S._updPoll); S._updPoll = 0; }
   try {
     const r = await api("update_status");
+    renderUpdateNotes(r.notes);
     const mb = r.size ? (r.size / 1048576).toFixed(1) + " MB" : "";
     const kind = r.mode === "incremental" ? "增量" : "完整";
     if (!r.installed) {
@@ -3455,7 +3487,7 @@ async function refreshUpdateStatus() {
     if (r.status === "available") {
       setUpdatePanel("available", `发现新版本 v${r.latest}`,
         `当前 v${r.current} · ${kind}更新${mb ? " · " + mb : ""}`,
-        0, `点击「下载并安装」开始${kind}更新。`, "");
+        null, `点击「下载并安装」开始${kind}更新。`, "");
       return;
     }
     if (r.status === "downloading") {
@@ -3482,8 +3514,8 @@ async function refreshUpdateStatus() {
         0, "失败原因：" + (r.error || "未知错误") + "。可以重新检查更新。", "bad");
       return;
     }
-    setUpdatePanel("idle", "在线更新", `当前 v${r.current}`, 0,
-      "点击「检查更新」获取最新版本信息。", "");
+    setUpdatePanel("idle", "尚未检查更新", `当前 v${r.current}`, null,
+      "点击「检查更新」从 GitHub 获取最新版本和更新内容。", "");
   } catch (err) {
     setUpdatePanel("error", "读取更新状态失败", "", 0, String(err.message || err), "bad");
   }
@@ -3564,30 +3596,44 @@ async function refreshSpriteStatus() {
   if (!el) return;
   try {
     const r = await api("sprite_status");
-    el.textContent = `${r.present ?? 0} / ${r.total ?? 0}`;
-    const btn = document.getElementById("btnSpriteDl");
-    if (btn) {
-      btn.disabled = !!r.running;
-      btn.textContent = r.running
-        ? `下载中 ${r.done ?? 0}/${r.total ?? 0}`
-        : "下载缺失图片";
+    const total = Number(r.total ?? 0);
+    const present = Number(r.present ?? 0);
+    el.textContent = `${present} / ${total}`;
+    const bar = document.getElementById("spriteBar");
+    const prog = document.getElementById("spriteProgress");
+    const running = !!r.running;
+    const done = running ? Number(r.done ?? 0) : present;
+    const ptotal = running ? Number(r.progress_total || total) : total;
+    if (bar) bar.style.width = `${ptotal ? Math.min(100, done / ptotal * 100) : 0}%`;
+    if (prog) {
+      if (running) prog.textContent = `正在下载 ${done}/${ptotal}${r.current ? " · 当前 #" + r.current : ""}`;
+      else prog.textContent = `传说 ${r.legendary_present ?? 0}/${r.legendary_total ?? 0} · 普通 ${r.normal_present ?? 0}/${r.normal_total ?? 0}`;
     }
-    if (r.running) setTimeout(refreshSpriteStatus, 1200);
+    for (const id of ["btnSpriteAll", "btnSpriteLegend", "btnSpriteNormal", "btnSpriteClear"]) {
+      const b = document.getElementById(id);
+      if (b) b.disabled = running;
+    }
+    if (running) setTimeout(refreshSpriteStatus, 1200);
   } catch (err) {
     el.textContent = "读取失败";
   }
 }
 
 function bindSpriteButtons() {
-  const dl = document.getElementById("btnSpriteDl");
-  if (dl) dl.addEventListener("click", async () => {
+  const go = async (kind) => {
     try {
-      const r = await api("sprite_download");
+      const r = await api("sprite_download", [kind]);
       if (r && r.ok === false) toast(r.error || "启动下载失败", true);
-      else toast("开始下载宝可梦图片…");
+      else toast(kind === "legendary" ? "开始下载传说宝可梦图片…" : kind === "normal" ? "开始下载普通宝可梦图片…" : "开始下载全部宝可梦图片…");
       refreshSpriteStatus();
     } catch (err) { toast("下载失败：" + err.message, true); }
-  });
+  };
+  const all = document.getElementById("btnSpriteAll");
+  if (all) all.addEventListener("click", () => go("all"));
+  const leg = document.getElementById("btnSpriteLegend");
+  if (leg) leg.addEventListener("click", () => go("legendary"));
+  const nor = document.getElementById("btnSpriteNormal");
+  if (nor) nor.addEventListener("click", () => go("normal"));
   const cl = document.getElementById("btnSpriteClear");
   if (cl) cl.addEventListener("click", async () => {
     try {

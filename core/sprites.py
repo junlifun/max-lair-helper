@@ -35,15 +35,7 @@ class SpriteManager:
     # ---------- 需要的编号 ----------
     def needed_ids(self) -> list[int]:
         ids: set[int] = set()
-        try:
-            data = json.loads(paths.legendaries_file().read_text(encoding="utf-8"))
-            for row in data.get("species") or []:
-                try:
-                    ids.add(int(row.get("id")))
-                except (TypeError, ValueError):
-                    pass
-        except (OSError, ValueError):
-            pass
+        ids.update(self.legendary_ids())
         # 极巨大冒险里会遇到的普通宝可梦：lair_pokemon.json 每行第一列是全国图鉴号。
         # 不只是 47 只传说 BOSS，种子池里普通宝可梦也要有图。
         try:
@@ -72,6 +64,27 @@ class SpriteManager:
             pass
         return sorted(ids)
 
+    def legendary_ids(self) -> set[int]:
+        ids: set[int] = set()
+        files = [paths.legendaries_file(), paths.resources_dir() / "legendaries.json"]
+        for file in files:
+            try:
+                data = json.loads(file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            for row in data.get("species") or []:
+                try:
+                    ids.add(int(row.get("id")))
+                except (TypeError, ValueError):
+                    pass
+            if ids:
+                break
+        return ids
+
+    def normal_ids(self) -> list[int]:
+        leg = self.legendary_ids()
+        return [i for i in self.needed_ids() if i not in leg]
+
     def path_for(self, idx: int) -> Path:
         return paths.sprites_dir() / f"{int(idx)}.png"
 
@@ -91,6 +104,11 @@ class SpriteManager:
         return {
             **progress,
             "total": len(ids),
+            "legendary_total": len(self.legendary_ids()),
+            "legendary_present": len([i for i in ids if i in self.legendary_ids() and self._exists(i)]),
+            "normal_total": len(ids) - len(self.legendary_ids()),
+            "normal_present": len([i for i in ids if i not in self.legendary_ids() and self._exists(i)]),
+            "progress_total": int(progress.get("total") or 0),
             "present": len(present),
             "missing": len(ids) - len(present),
             "sprites": present,
@@ -107,11 +125,17 @@ class SpriteManager:
         return {"ok": True, "removed": removed}
 
     # ---------- 下载 ----------
-    def start(self, only_missing: bool = True) -> dict[str, Any]:
+    def start(self, only_missing: bool = True, kind: str = "all") -> dict[str, Any]:
         with self._lock:
             if self._worker and self._worker.is_alive():
                 return {"ok": False, "error": "图片下载已经在进行中", **self.status()}
             ids = self.needed_ids()
+            if kind == "legendary":
+                leg = self.legendary_ids()
+                ids = [i for i in ids if i in leg]
+            elif kind == "normal":
+                leg = self.legendary_ids()
+                ids = [i for i in ids if i not in leg]
             if only_missing:
                 ids = [i for i in ids if not self._exists(i)]
             if not ids:
