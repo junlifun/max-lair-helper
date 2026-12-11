@@ -50,7 +50,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.3.17-v1"     # 启动日志和界面右上角都会显示
+APP_VERSION = "0.3.17-v2"     # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -1616,6 +1616,47 @@ class Api:
         if added:
             self.store.save_all(rows)
         return {"ok": True, "added": added, "profiles": rows}
+
+    def export_preset(self, profile: dict[str, Any]) -> dict[str, Any]:
+        """弹出保存对话框，让用户选择导出位置。"""
+        import json as _json
+        import re as _re
+        if not isinstance(profile, dict) or not profile:
+            return {"ok": False, "error": "没有可导出的预设"}
+        name = str(profile.get("name") or "宝可梦")
+        name = _re.sub(r'[\\/:*?"<>|]+', "_", name).strip() or "宝可梦"
+        pid = str(profile.get("id") or "preset")
+        filename = f"{name}-{pid}.json"
+        initial = Path.home() / "Downloads"
+        if not initial.is_dir():
+            initial = Path.home()
+        path = ""
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                root.attributes("-topmost", True)
+            except Exception:
+                pass
+            path = filedialog.asksaveasfilename(
+                parent=root, title="导出宝可梦预设",
+                initialdir=str(initial), initialfile=filename,
+                defaultextension=".json",
+                filetypes=[("JSON 文件", "*.json"), ("所有文件", "*.*")],
+            ) or ""
+            root.destroy()
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"打开保存对话框失败：{exc}"}
+        if not path:
+            return {"ok": False, "cancelled": True}
+        try:
+            Path(path).write_text(_json.dumps(profile, ensure_ascii=False, indent=2),
+                                  encoding="utf-8")
+        except OSError as exc:
+            return {"ok": False, "error": f"写入失败：{exc}"}
+        return {"ok": True, "path": str(path)}
 
     def profile_save(self, profile: dict[str, Any]) -> dict[str, Any]:
         rows = self.store.upsert(profile)

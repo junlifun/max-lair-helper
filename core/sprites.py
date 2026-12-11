@@ -44,6 +44,19 @@ class SpriteManager:
                     pass
         except (OSError, ValueError):
             pass
+        # 极巨大冒险里会遇到的普通宝可梦：lair_pokemon.json 每行第一列是全国图鉴号。
+        # 不只是 47 只传说 BOSS，种子池里普通宝可梦也要有图。
+        try:
+            lair = paths.vendor_dir() / "pokeldn" / "swsh" / "data" / "lair_pokemon.json"
+            data = json.loads(lair.read_text(encoding="utf-8"))
+            for row in (data.get("rows") or []):
+                try:
+                    if isinstance(row, (list, tuple)) and row:
+                        ids.add(int(row[0]))
+                except (TypeError, ValueError):
+                    pass
+        except (OSError, ValueError):
+            pass
         try:
             prof = json.loads(paths.profiles_file().read_text(encoding="utf-8"))
             profiles = prof.get("profiles") if isinstance(prof, dict) else []
@@ -114,8 +127,8 @@ class SpriteManager:
         return {"ok": True, **self.status()}
 
     def _fetch(self, idx: int) -> bytes:
-        # 先问 API，拿不到再退回 PokeAPI sprites 的直链
-        urls: list[str] = []
+        # 普通宝可梦批量下载时优先走直链，快很多；失败再查 API 拿官方图
+        urls: list[str] = [RAW.format(id=idx)]
         try:
             req = urllib.request.Request(API.format(id=idx), headers={"User-Agent": UA})
             with urllib.request.urlopen(req, timeout=15) as resp:
@@ -130,7 +143,6 @@ class SpriteManager:
             urls.extend([u for u in candidates if u])
         except Exception:
             pass
-        urls.append(RAW.format(id=idx))
         last = ""
         for url in dict.fromkeys(urls):
             try:

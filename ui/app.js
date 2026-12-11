@@ -1787,22 +1787,23 @@ if ($("#presetFile")) {
   });
 }
 
-/* 导出：当前这套预设存成 JSON */
+/* 导出：弹出保存对话框，让用户选择位置 */
 if ($("#btnPresetExport")) {
-  $("#btnPresetExport").addEventListener("click", () => {
+  $("#btnPresetExport").addEventListener("click", async () => {
     const cur = S.current || activeProfile();
     if (!cur) { toast("先选一只宝可梦", true); return; }
+    const btn = $("#btnPresetExport");
+    if (btn) btn.disabled = true;
     try {
-      const blob = new Blob([JSON.stringify(cur, null, 2)], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `${cur.name || "宝可梦"}-${String(cur.id || "preset")}.json`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 3000);
-      toast("已导出当前预设");
-    } catch (e) { toast("导出失败：" + e.message, true); }
+      const r = await api("export_preset", [cur]);
+      if (r && r.cancelled) return;
+      if (!r || r.ok === false) throw new Error((r && r.error) || "导出失败");
+      toast("已导出到：" + r.path);
+    } catch (e) {
+      toast("导出失败：" + e.message, true);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   });
 }
 
