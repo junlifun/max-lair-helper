@@ -90,6 +90,41 @@ async function apiOk(name, body) {
   return r;
 }
 
+function askConfirm(title, text, okText = "确定", cancelText = "取消") {
+  return new Promise((resolve) => {
+    const box = document.getElementById("confirmModal");
+    if (!box) { resolve(window.confirm(text)); return; }
+    const t = document.getElementById("confirmTitle");
+    const p = document.getElementById("confirmText");
+    const ok = document.getElementById("confirmOk");
+    const cancel = document.getElementById("confirmCancel");
+    if (t) t.textContent = title;
+    if (p) p.textContent = text;
+    if (ok) ok.textContent = okText;
+    if (cancel) cancel.textContent = cancelText;
+    box.hidden = false;
+    requestAnimationFrame(() => box.classList.add("show"));
+    const done = (val) => {
+      box.classList.remove("show");
+      setTimeout(() => { box.hidden = true; }, 120);
+      ok && ok.removeEventListener("click", yes);
+      cancel && cancel.removeEventListener("click", no);
+      box.removeEventListener("click", outside);
+      document.removeEventListener("keydown", key);
+      resolve(val);
+    };
+    const yes = () => done(true);
+    const no = () => done(false);
+    const outside = (ev) => { if (ev.target === box) done(false); };
+    const key = (ev) => { if (ev.key === "Escape") done(false); };
+    ok && ok.addEventListener("click", yes);
+    cancel && cancel.addEventListener("click", no);
+    box.addEventListener("click", outside);
+    document.addEventListener("keydown", key);
+    setTimeout(() => cancel && cancel.focus(), 30);
+  });
+}
+
 /* 按钮“处理中”状态：禁用 + 文案 + 结束后恢复，避免点了没反应 */
 async function actBtn(sel, busyText, fn) {
   const el = typeof sel === "string" ? $(sel) : sel;
@@ -833,6 +868,7 @@ function renderPopBody() {
 function openSettings(tab) {
   const modal = $("#page-settings");
   if (!modal) return;
+  modal.classList.remove("closing");
   modal.hidden = false;
   document.body.classList.add("settings-open");
   fillSettings().catch(() => {});
@@ -842,9 +878,13 @@ function openSettings(tab) {
 
 function closeSettings() {
   const modal = $("#page-settings");
-  if (!modal) return;
-  modal.hidden = true;
+  if (!modal || modal.hidden) return;
+  modal.classList.add("closing");
   document.body.classList.remove("settings-open");
+  setTimeout(() => {
+    modal.hidden = true;
+    modal.classList.remove("closing");
+  }, 190);
 }
 
 const SETTINGS_INTRO = {
@@ -3543,7 +3583,16 @@ function bindLocalUpdate() {
         return;
       }
       if (hint) hint.textContent = `${r.message} 版本：${r.version || "未识别"}，大小：${Math.round((r.size || 0) / 1048576)} MB`;
-      if (!confirm("将退出程序并安装所选更新包，用户数据会保留。继续吗？")) return;
+      const cur = String((S.state && S.state.version) || "").trim();
+      if (r.version && cur && String(r.version).trim() === cur) {
+        if (hint) hint.textContent = `当前已经是 v${cur}，不需要再安装这个包。`;
+        toast(`当前已是 v${cur}，不会重复安装`, true);
+        return;
+      }
+      const yes = await askConfirm("安装本地更新包",
+        `将退出程序并安装所选更新包，用户数据会保留。\n\n版本：${r.version || "未识别"}\n文件：${r.name || ""}`,
+        "退出并安装", "取消");
+      if (!yes) { if (hint) hint.textContent = "已取消安装，当前程序继续运行。"; return; }
       if (hint) hint.textContent = "正在安装，程序即将退出并重启…";
       await fetch("/api/update_manual_install", { method: "POST" });
     } catch (err) {
@@ -3574,7 +3623,10 @@ function bindUpdateButtons() {
   });
   const ins = document.getElementById("btnUpdateInstall");
   if (ins) ins.addEventListener("click", async () => {
-    if (!confirm("将下载并安装更新。下载完成后程序会自动关闭、安装并重启。\n用户数据会保留。继续吗？")) return;
+    const yes = await askConfirm("安装在线更新",
+      "将下载并安装更新。下载完成后程序会自动关闭、安装并重启。\n用户数据会保留。",
+      "下载并安装", "取消");
+    if (!yes) return;
     setUpdatePanel("downloading", "准备下载更新", "", 0, "正在连接下载服务器…", "");
     try {
       const r = await api("update_install");

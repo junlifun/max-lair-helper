@@ -23,7 +23,7 @@ DEFAULTS: dict[str, Any] = {
         "autostart": True,          # 启动时由工具自己拉起 pokeldn.pad.service
     },
     "dialog": {
-        "enabled": True,          # 底部对话采集（截图 + dialog.jsonl）
+        "enabled": False,         # 底部对话采集（默认关闭；设置里可开）
     },
     "pokeldn": {
         "repo": "vendor/pokeldn",

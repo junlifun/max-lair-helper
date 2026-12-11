@@ -50,7 +50,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.3.17-v3"     # 启动日志和界面右上角都会显示
+APP_VERSION = "0.3.18"     # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -2500,25 +2500,48 @@ def main() -> None:
 
     # 先把窗口弹出来（里面放一个启动画面），后台再慢慢把 Api/服务准备好
     SPLASH = """<!doctype html><html><head><meta charset="utf-8"><style>
-      html,body{height:100%;margin:0;background:#0b0e15;color:#e8ecf6;
-        font:14px/1.6 "Microsoft YaHei UI","Segoe UI",sans-serif;
-        display:grid;place-items:center}
-      .box{text-align:center;transform:translateY(-6vh)}
-      .logo{width:74px;height:74px;margin:0 auto 18px;border-radius:22px;
-        background:linear-gradient(135deg,#6b5cff,#a78bfa);display:grid;place-items:center;
-        font-size:34px;box-shadow:0 18px 50px rgba(107,92,255,.35)}
-      .t{font-size:17px;font-weight:600;letter-spacing:.5px}
-      .s{margin-top:6px;color:#8b95ad;font-size:12.5px}
-      .bar{margin:20px auto 0;width:180px;height:3px;border-radius:3px;background:#1b2130;overflow:hidden}
-      .bar i{display:block;width:40%;height:100%;border-radius:3px;background:#7c6cff;
+      *{box-sizing:border-box}
+      html,body{height:100%;margin:0;background:#f4f5f7;color:#171b22;
+        font:14px/1.5 "Microsoft YaHei UI","Segoe UI",sans-serif;overflow:hidden}
+      .shell{position:absolute;inset:0;filter:blur(1.6px);opacity:.72;transform:scale(1.012);pointer-events:none}
+      .top{height:74px;display:flex;align-items:center;gap:14px;padding:0 26px;background:#fff;border-bottom:1px solid #e7e9ee}
+      .brand{width:34px;height:34px;border-radius:50%;background:#171b22}
+      .wm{width:150px;height:13px;border-radius:5px;background:#1b2029}
+      .wm2{width:230px;height:38px;border-radius:8px;background:#fff;border:1px solid #e5e7ec}
+      .tabs{display:flex;gap:8px;margin-left:14px}
+      .tab{width:92px;height:38px;border-radius:7px;background:#fff;border:1px solid #e5e7ec}
+      .tab.on{background:#171b22;border-color:#171b22}
+      .body{padding:30px 34px;display:grid;grid-template-columns:1.45fr .9fr;gap:18px}
+      .left,.right{display:flex;flex-direction:column;gap:14px}
+      .hero{height:240px;border-radius:12px;background:#fff;border:1px solid #e8eaf0}
+      .row{display:flex;gap:12px}
+      .card{height:118px;flex:1;border-radius:10px;background:#fff;border:1px solid #e8eaf0}
+      .line{height:12px;border-radius:5px;background:#dfe3ea;margin:14px 18px;width:42%}
+      .line.s{width:28%;background:#e9ecf1}
+      .big{height:54px;border-radius:10px;background:#2f6bc4;margin:16px 18px;width:64%}
+      .loading{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+        width:220px;padding:18px 20px;border-radius:14px;background:rgba(255,255,255,.94);
+        box-shadow:0 12px 40px rgba(18,24,35,.16),inset 0 0 0 1px rgba(20,24,32,.06);
+        text-align:center;backdrop-filter:blur(8px)}
+      .loading b{font-size:13px;font-weight:800;letter-spacing:.5px}
+      .loading span{display:block;margin-top:5px;color:#8a919d;font-size:11px}
+      .bar{height:3px;margin-top:14px;border-radius:3px;background:#e6e9ef;overflow:hidden}
+      .bar i{display:block;width:38%;height:100%;border-radius:3px;background:#2f6bc4;
         animation:run 1.1s ease-in-out infinite}
       @keyframes run{0%{transform:translateX(-100%)}100%{transform:translateX(350%)}}
-    </style></head><body><div class="box">
-      <div class="logo">⚡</div>
-      <div class="t">极巨大冒险助手</div>
-      <div class="s">正在启动…</div>
-      <div class="bar"><i></i></div>
-    </div></body></html>"""
+    </style></head><body>
+      <div class="shell">
+        <div class="top"><div class="brand"></div><div class="wm"></div><div class="wm2"></div>
+          <div class="tabs"><div class="tab on"></div><div class="tab"></div></div>
+        </div>
+        <div class="body">
+          <div class="left"><div class="hero"><div class="line"></div><div class="line s"></div><div class="big"></div></div>
+            <div class="row"><div class="card"></div><div class="card"></div></div></div>
+          <div class="right"><div class="card"></div><div class="card"></div><div class="card"></div></div>
+        </div>
+      </div>
+      <div class="loading"><b>正在启动…</b><span>正在准备界面与设备</span><div class="bar"><i></i></div></div>
+    </body></html>"""
 
     state: dict[str, object] = {"api": None, "window": None, "server": None}
     try:

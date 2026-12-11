@@ -49,7 +49,8 @@ class LocalUpdate:
                 with dest.open("rb") as fh:
                     if fh.read(2) != b"MZ":
                         raise ValueError("所选文件不是有效的 Windows 安装程序")
-                info = {"kind": "setup", "version": "", "root": "",
+                m = re.search(r"(\d+\.\d+\.\d+(?:-v\d+)?)", filename)
+                info = {"kind": "setup", "version": m.group(1) if m else "", "root": "",
                         "message": "已选择安装包，将静默覆盖当前程序并保留用户数据。"}
             else:
                 info = self._inspect_zip(dest)
