@@ -2306,6 +2306,13 @@ class Engine:
         dialog_at = 0.0          # 下一次允许按 A 推进对话的时间
         while time.time() < deadline:
             self._check()
+            # 一只都没捕获就被击败/战胜：游戏会直接进「获得了报酬」页，
+            # 不会出现捕捉提示。以前这里会空等 300 秒，必须在战斗循环里
+            # 第一时间识别并退出。
+            if self._ocr_here("reward_title", ("获得了报酬", "极矿石")) or \
+                    self._ocr_here("reward_next", ("下一步",)):
+                self.log("warn", f"{label}：直接到报酬页（本趟没有捕获/战斗结束）→ 结束本趟，不再等指令栏")
+                return False
             # 战斗还没结束就直接出现「捉到宝可梦了」结算列表：
             # 说明这趟已经异常结束（没经过捕捉），按战斗失败立刻返回，
             # 不再空等 300 秒（用户实测会白等 5 分钟）。
