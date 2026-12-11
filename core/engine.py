@@ -2550,6 +2550,12 @@ class Engine:
             # 让「效果」OCR 漏读；正常识别路径不会多花这两次 OCR。
             if self._target_state() == "match":
                 seen = True
+            elif not self._ocr_here("battle_cmd", ("战斗", "助威", "是否捕捉", "冒险失败")):
+                # 最后一战/多目标页的四个目标卡和普通「效果」框布局不同，
+                # ROI 可能漏读；没有指令栏说明还没回到战斗页，补一次 A 确认目标。
+                self.log("warn", "目标页特征没读出，但指令栏不在 → 兜底按一次 A 确认目标")
+                self.press("A", note="确认目标（布局兜底）", wait_ms=150)
+                return
             else:
                 self.log("info", "没看到目标选择页 → 按自动锁定处理，不补按 A")
                 return
