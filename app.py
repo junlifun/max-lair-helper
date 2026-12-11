@@ -50,7 +50,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.3.16-v2"     # 启动日志和界面右上角都会显示
+APP_VERSION = "0.3.16-v3"     # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -1522,6 +1522,8 @@ class Api:
                     "seed": str(row.get("seed") or ""),
                     "author": str(row.get("author") or ""),
                     "updated": str(row.get("updated") or ""),
+                    "notes": str(row.get("notes") or ""),
+                    "route_id": str(row.get("route_id") or row.get("id") or fid),
                     "file": fid,
                 })
             return {"ok": True, "routes": out, "updated": str(data.get("updated") or "")}
@@ -1576,7 +1578,11 @@ class Api:
             item["enabled"] = False
             item["stats"] = {"runs": 0, "shinies": 0, "boss_shinies": 0, "first_run": ""}
             item["shiny_mark"] = ""
-            item["notes"] = ("路线库" + (f" · {raw.get('author')}" if raw.get("author") else "")).strip()
+            item["route_id"] = str(raw.get("route_id") or raw.get("id") or "").strip()[:80]
+            notes = str(raw.get("notes") or "").strip()
+            if not notes:
+                notes = "路线库" + (f" · {raw.get('author')}" if raw.get("author") else "")
+            item["notes"] = notes
             item["updated"] = _time.strftime("%Y-%m-%d %H:%M:%S")
             rows.append(item)
             added += 1

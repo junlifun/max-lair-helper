@@ -97,6 +97,7 @@ def new_profile(species: dict[str, Any]) -> dict[str, Any]:
         # 和 stats.shinies（程序自己数的出闪次数）分开，避免手动标记被自动统计覆盖。
         "shiny_mark": "",
         "notes": "",
+        "route_id": "",       # 来自路线库时记录稳定路线 id；手工新建为空
         "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
 
@@ -191,6 +192,7 @@ def normalize(raw: dict[str, Any]) -> dict[str, Any]:
         "max": max(0, int(retry.get("max") or 0)),
     }
     item["notes"] = str(raw.get("notes") or "")
+    item["route_id"] = str(raw.get("route_id") or "").strip()[:80]
     item["updated"] = str(raw.get("updated") or time.strftime("%Y-%m-%d %H:%M:%S"))
     return item
 

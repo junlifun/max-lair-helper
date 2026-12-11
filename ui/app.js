@@ -1293,6 +1293,7 @@ function renderRouteDetail(data) {
     </div>
     <h4>三批路线</h4>
     <div class="route-nodes">${nodeHtml}</div>
+    ${route.notes ? `<h4>备注</h4><div class="route-node">${esc(route.notes)}</div>` : ""}
     <h4>导入说明</h4>
     <div class="route-node">导入后会作为新的预设加入，默认停用；不会覆盖现有 seed/路线和统计。导入前会自动备份 profiles.json。</div>`;
 }
@@ -1404,9 +1405,12 @@ function renderMons() {
   S.profiles.forEach((p) => { if (!p.stats) p.stats = {}; });
   let rows = S.profiles.filter((p) => !q || String(p.name).includes(q) || String(p.species).includes(q)
     || String(p.en || "").toLowerCase().includes(q));
-  if (f === "seeded") rows = rows.filter((p) => !!String(p.seed || "").trim());
-  if (f === "shiny") rows = rows.filter((p) => (Number((p.stats || {}).shinies) || 0) > 0);
-  if (f === "empty") rows = rows.filter((p) => !String(p.seed || "").trim());
+  // 闪不闪只看用户手动标记，不看程序统计
+  if (f === "shiny") rows = rows.filter((p) => !!String(p.shiny_mark || "").trim());
+  if (f === "unshiny") rows = rows.filter((p) => !String(p.shiny_mark || "").trim());
+  // 路线：优先看路线库导入的 route_id；手工 seed 不计为路线库路线
+  if (f === "route") rows = rows.filter((p) => !!String(p.route_id || "").trim());
+  if (f === "noroute") rows = rows.filter((p) => !String(p.route_id || "").trim());
 
   // 同一只宝可梦的多条 profile = 多套预设；卡片右上角显示套数
   const bySpecies = new Map();
