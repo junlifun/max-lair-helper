@@ -1517,36 +1517,10 @@ class Engine:
                     self.last_error = "目标列表反复出现（选了 3 次还没进去），已停下"
                     self.log("error", self.last_error)
                     return False
-                self.log("see", f"目标列表出现（第 {picks} 次）→ ↓ 移到最下面的「不指定」再 A")
-                self.say("找到目标列表 → 按 ↑ 选「不指定」中…")
-                # 光标默认在最上面那只，列表循环：按一次 ↑ 就到最后的「不指定」。
-                # 按完一定要"确认一下"，确认到了就停手，绝不再连按（连按会绕过头）。
-                confirmed = self._target_row_selected() is True
-                if confirmed:
-                    self.log("see", "目标列表已在「不指定」上 → 不再按 ↑，直接 A")
-                else:
-                    for attempt in range(4):
-                        # 「不指定」在列表最下面；这里按 ↓，不要按 ↑。
-                        # 之前按 ↑ 永远到不了最下面，连按三次后错误停下。
-                        self.press("DOWN", note="下到不指定" if attempt == 0 else "再按一次 ↓",
-                                   wait_ms=350)
-                        self._sleep(300)       # 等列表动画/高亮移动完成再读
-                        state = self._confirm_target_selected(timeout=1.2)
-                        if state is True:
-                            confirmed = True
-                            break
-                        if state is None:
-                            self.log("warn", f"拿不到画面，没法确认「不指定」是否选中（第 {attempt + 1} 次）")
-                            continue
-                        self.log("warn", f"按了 ↑ 但这行还没变黑（第 {attempt + 1} 次）")
-                if not confirmed:
-                    self.last_error = ("目标列表里没确认到「不指定」被选中，"
-                                       "为避免选错神兽，已停下（一个 A 都没按）")
-                    self.log("error", self.last_error)
-                    self._dump_frame("target_not_selected")
-                    return False
-                self.press("A", note="选不指定", wait_ms=500)
-                self.say("已按「不指定」，等它确认中…")
+                self.log("see", f"目标列表出现（第 {picks} 次）→ 直接 B 选「不指定」，不按方向键/A")
+                self.say("找到目标列表 → 按 B 选「不指定」…")
+                self.press("B", note="选不指定（B）", wait_ms=500)
+                self.say("已按 B 选「不指定」，等它确认中…")
                 continue
 
             # 白面板但不是目标列表：判断是不是联机菜单（右下三颗白按钮）。
@@ -1740,19 +1714,9 @@ class Engine:
                 continue
             if self._ocr_here("target_menu", ("不指定",), auto_invert=True) or \
                     self._ocr_here("lair_ask", ("哪个宝可梦", "要去找")):
-                self.log("see", "目标列表 → ↑ 绕到「不指定」并确认变黑再 A")
+                self.log("see", "目标列表 → 直接 B 选「不指定」，不按方向键/A")
                 self.say("选「不指定」中…")
-                ok_row = False
-                for _ in range(4):
-                    self.press("DOWN", note="下到不指定", wait_ms=380)
-                    if self._confirm_target_selected() is True:
-                        ok_row = True
-                        break
-                if not ok_row:
-                    self.last_error = "目标列表里没确认到「不指定」变黑，已停下（避免选错神兽）"
-                    self.log("error", self.last_error)
-                    return False
-                self.press("A", note="选不指定", wait_ms=400)
+                self.press("B", note="选不指定（B）", wait_ms=500)
                 unknown = 0
                 continue
 
