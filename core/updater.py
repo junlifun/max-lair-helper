@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -29,14 +30,25 @@ APP_ITEMS = ("app.py", "launcher.py", "README.md", "LICENSE", "LICENSES.md", "AG
              "requirements.txt", "requirements-host.txt", "core", "ui", "resources", "docs")
 
 
-def _ver(value: str) -> tuple[int, ...]:
-    out = []
-    for part in str(value).strip().lstrip("v").split("."):
-        try:
-            out.append(int("".join(ch for ch in part if ch.isdigit()) or 0))
-        except ValueError:
-            out.append(0)
-    return tuple(out)
+def _ver(value: str) -> tuple[int, int, int, int]:
+    """版本排序，支持本地测试版后缀。
+
+    0.3.16 < 0.3.16-v1 < 0.3.16-v2 < 0.3.17
+    测试版后缀不参与正式版号，只排在同一个正式版之后。
+    """
+    raw = str(value).strip().lower().lstrip("v")
+    m = re.match(r"^(\d+(?:\.\d+)*)(?:-v(\d+))?$", raw)
+    if not m:
+        nums = [int(x) for x in re.findall(r"\d+", raw)[:3]]
+    else:
+        nums = [int(x) for x in m.group(1).split(".")]
+        beta = int(m.group(2) or 0)
+        while len(nums) < 3:
+            nums.append(0)
+        return nums[0], nums[1], nums[2], beta
+    while len(nums) < 3:
+        nums.append(0)
+    return nums[0], nums[1], nums[2], 0
 
 
 def ps_quote(value: str) -> str:

@@ -5,6 +5,9 @@
 #ifndef OutputDir
   #define OutputDir "..\release"
 #endif
+#ifndef MyVersionInfo
+  #define MyVersionInfo "0.1.1.0"
+#endif
 #define MyAppPublisher "MaxLairHelper contributors"
 #define MyAppExeName "极巨大冒险助手.exe"
 #define MyAppURL "https://github.com/junlifun/max-lair-helper"
@@ -29,7 +32,7 @@ WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64
 UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
-VersionInfoVersion={#MyVersion}
+VersionInfoVersion={#MyVersionInfo}
 SetupIconFile=..\resources\app.ico
 CloseApplications=no
 RestartApplications=no

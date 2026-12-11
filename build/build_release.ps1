@@ -156,7 +156,13 @@ if (-not $PortableOnly) {
     (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
   ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
   if (-not $iscc) { Fail "未找到 Inno Setup 6 的 ISCC.exe" }
-  & $iscc "/DMyVersion=$Version" "/DOutputDir=$ReleaseDir" (Join-Path $BuildDir "installer.iss")
+  $nums = [regex]::Matches($Version, '\d+') | ForEach-Object { [int]$_.Value }
+  $vmajor = if ($nums.Count -ge 1) { $nums[0] } else { 0 }
+  $vminor = if ($nums.Count -ge 2) { $nums[1] } else { 0 }
+  $vpatch = if ($nums.Count -ge 3) { $nums[2] } else { 0 }
+  $vbuild = if ($nums.Count -ge 4) { $nums[3] } else { 0 }
+  $versionInfo = "$vmajor.$vminor.$vpatch.$vbuild"
+  & $iscc "/DMyVersion=$Version" "/DMyVersionInfo=$versionInfo" "/DOutputDir=$ReleaseDir" (Join-Path $BuildDir "installer.iss")
   if ($LASTEXITCODE -ne 0) { Fail "Inno Setup 失败" }
 }
 
