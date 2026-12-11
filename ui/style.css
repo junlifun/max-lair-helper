@@ -18,6 +18,7 @@
 
   --pink:#E23E57;
   --pink-d:#BC2B41;
+  --blue-d:#24549A;
   --pink-l:#FBE7EA;
   --blue:#2F6BC4;
   --blue-l:#E4EDFA;
@@ -2353,10 +2354,10 @@ html[data-mini="1"] .minipage{position:fixed !important;inset:0;overflow-y:auto;
 .pacts{display:flex;gap:10px;flex:0 0 auto}
 /* 主按钮回归品牌红：旧版的斜切/墨黑样式在后，这里统一覆盖 */
 .pacts .cta{height:56px;justify-content:center;gap:10px;padding:0 24px;border-radius:var(--pill);
-  clip-path:none;background:var(--pink);color:#fff;letter-spacing:2px;
-  box-shadow:0 4px 0 var(--pink-d),0 12px 22px rgba(226,62,87,.24)}
-.pacts .cta:hover:not(:disabled){background:var(--pink-d)}
-.pacts .cta:active:not(:disabled){transform:translateY(3px);box-shadow:0 1px 0 var(--pink-d)}
+  clip-path:none;background:var(--blue);color:#fff;letter-spacing:2px;
+  box-shadow:0 4px 0 var(--blue-d),0 12px 22px rgba(47,107,196,.20)}
+.pacts .cta:hover:not(:disabled){background:var(--blue-d)}
+.pacts .cta:active:not(:disabled){transform:translateY(3px);box-shadow:0 1px 0 var(--blue-d)}
 .pacts .cta:disabled{background:var(--ink4);box-shadow:0 4px 0 rgba(20,23,28,.18);opacity:1}
 .pacts .sub{height:56px;min-width:104px;border-radius:var(--pill);clip-path:none;background:var(--card);color:var(--ink2);
   box-shadow:inset 0 0 0 1px var(--edge),0 3px 0 rgba(20,23,28,.08)}
@@ -2538,6 +2539,12 @@ html[data-mini="1"] .minipage{position:fixed !important;inset:0;overflow-y:auto;
 .shotcard .cap{position:absolute;left:0;right:0;bottom:0;padding:18px 10px 7px;
   background:linear-gradient(transparent,rgba(8,10,14,.72));color:#fff;font-size:10px;
   display:flex;justify-content:space-between;gap:8px}
+.shotmiss{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+  background:linear-gradient(135deg,var(--blue-l),var(--card2));color:var(--ink2);padding:18px}
+.shotmiss b{font-size:15px;font-weight:900;color:var(--ink);text-align:center;word-break:break-all}
+.shotmiss i{font-style:normal;font-size:10px;color:var(--ink3)}
+.shotcard.noimg{cursor:default}
+.shotcard.noimg .cap{background:linear-gradient(transparent,rgba(8,10,14,.58))}
 .shotcard .cap b{font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .shotgrid[hidden],.shotempty[hidden]{display:none!important}
 .shotempty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:40px}
@@ -2661,8 +2668,8 @@ html[data-mini="1"] .minipage{
   box-shadow:inset 0 0 0 1px var(--line);transition:background 140ms,color 140ms,transform 120ms}
 .mp2-head .mp-ico:hover{background:var(--card2);color:var(--ink)}
 .mp2-head .mp-ico.on{background:var(--ink);color:var(--card)}
-.mp2-head .mp-x{background:var(--pink);color:#fff;box-shadow:0 2px 0 var(--pink-d)}
-.mp2-head .mp-x:hover{background:var(--pink-d);color:#fff;box-shadow:0 2px 0 var(--pink-d)}
+.mp2-head .mp-x{background:var(--card);color:var(--ink2);box-shadow:inset 0 0 0 1px var(--line)}
+.mp2-head .mp-x:hover{background:var(--card2);color:var(--ink);box-shadow:inset 0 0 0 1px var(--edge)}
 .mp2-head .mp-x svg{width:14px;height:14px}
 .mp-pill{height:22px;padding:0 8px;display:inline-flex;align-items:center;border-radius:var(--pill);
   font-size:9.5px;font-weight:800;letter-spacing:.3px;white-space:nowrap}
@@ -2677,12 +2684,12 @@ html[data-mini="1"] .minipage{
 .mp2-ring{position:relative;width:104px;height:104px;flex:0 0 auto}
 .mp2-ring svg{width:104px;height:104px;transform:rotate(-90deg);overflow:visible}
 .mp2-ring .rg{fill:none;stroke:var(--card3);stroke-width:9}
-.mp2-ring .rf{fill:none;stroke:var(--pink);stroke-width:9;stroke-linecap:round;
+.mp2-ring .rf{fill:none;stroke:var(--green);stroke-width:9;stroke-linecap:round;
   stroke-dasharray:326.73;stroke-dashoffset:326.73;transition:stroke-dashoffset .65s var(--ease),stroke .3s}
 .mp2-ring .rt{position:absolute;inset:0;display:grid;place-content:center;text-align:center;gap:1px}
 .mp2-ring .rt b{font-size:25px;font-weight:900;line-height:1;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
 .mp2-ring .rt span{font-size:8px;font-weight:700;letter-spacing:.6px;color:var(--ink3)}
-.minipage.live .mp2-ring .rf{filter:drop-shadow(0 0 5px rgba(226,62,87,.45))}
+.minipage.live .mp2-ring .rf{filter:drop-shadow(0 0 5px rgba(63,174,99,.40))}
 .mp2-hx{min-width:0;display:flex;flex-direction:column;gap:2px}
 .mp2-state{font-size:26px;font-weight:900;line-height:1.12;letter-spacing:-.6px;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -2946,7 +2953,7 @@ html[data-theme="dark"] .cfgf .cta,
 html[data-theme="dark"] .mp-acts .mp-btn{background:var(--pink);color:#fff;box-shadow:none}
 html[data-theme="dark"] .pacts .sub{background:#1B222B;color:#C9D2DE;box-shadow:inset 0 0 0 1px rgba(255,255,255,.22)}
 html[data-theme="dark"] .mp-acts .mp-btn.pause{background:var(--solid);color:#fff}
-html[data-theme="dark"] .mp2-head .mp-x{background:var(--pink);color:#fff;box-shadow:none}
+html[data-theme="dark"] .mp2-head .mp-x{background:var(--card);color:var(--ink2);box-shadow:inset 0 0 0 1px var(--line)}
 html[data-theme="dark"] .mh-filter b.on,
 html[data-theme="dark"] .pb-chip.on,
 html[data-theme="dark"] .mp-steps i.now,
@@ -3373,3 +3380,17 @@ html[data-theme="dark"] .stab.on{ background:#EDF1F7; color:#12161C; }
 .updpanel.ok .updhead strong{color:var(--green)}
 .updpanel.bad .updhead strong{color:var(--pink)}
 .updpanel .why{margin:0}
+
+
+/* 正常动作/健康状态：蓝绿；红色只留给异常和警告 */
+.mp2-ring .rf{stroke:var(--green)!important}
+.minipage.live .mp2-ring .rf{filter:drop-shadow(0 0 5px rgba(63,174,99,.40))!important}
+.pacts .cta{background:var(--blue)!important;color:#fff!important;box-shadow:0 4px 0 var(--blue-d)!important}
+.pacts .cta:hover:not(:disabled){background:var(--blue-d)!important}
+.pacts .cta:active:not(:disabled){transform:translateY(1px);box-shadow:0 1px 0 var(--blue-d)!important}
+.pacts .sub{background:transparent!important;color:var(--ink2)!important}
+.mp2-head .mp-x{background:var(--card)!important;color:var(--ink2)!important;box-shadow:inset 0 0 0 1px var(--line)!important}
+.mp2-head .mp-x:hover{background:var(--card2)!important;color:var(--ink)!important}
+html[data-theme="dark"] .mp2-head .mp-x{background:var(--card)!important;color:var(--ink2)!important;box-shadow:inset 0 0 0 1px var(--line)!important}
+.mp-pill.err{background:rgba(219,68,55,.12)!important;color:var(--red)!important}
+html[data-theme="dark"] .mp-pill.err{background:rgba(219,68,55,.20)!important;color:#FF8A9A!important}

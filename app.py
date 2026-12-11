@@ -7,6 +7,7 @@ import ctypes
 import json
 import logging
 import os
+import re
 import socket
 import sys
 import subprocess
@@ -49,7 +50,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.3.16"     # 启动日志和界面右上角都会显示
+APP_VERSION = "0.3.16-v1"     # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -145,6 +146,7 @@ class Api:
         self._stat_shinies = 0
         self._stat_boss = 0
         self.store.ensure_species()
+        self._backfill_shiny_records()
         # 采集卡要在子进程里开，DSHOW 约 2 秒、MSMF 要 20 秒；放到后台，让界面先出来
         self._cap_starting = True
         self._last_ping = 0.0          # 页面心跳：断了就说明窗口关了
@@ -725,6 +727,10 @@ class Api:
         if self.engine.profile and str(self.engine.profile.get("id")) == pid:
             self.engine.mark_shiny()
         name = (row or {}).get("name") or pid
+        try:
+            self.engine._record_shiny(name, "", boss=False)
+        except Exception:
+            pass
         self.log("warn", f"★ 记一次闪光：{name}（累计 {self._stat_shinies} 次）")
         return {"ok": True, "stats": self._stat_payload()}
 
@@ -1837,14 +1843,65 @@ class Api:
         subprocess.Popen(["explorer", str(base)])
         return {"ok": True, "path": str(base)}
 
-    def shots(self) -> dict[str, Any]:
-        """只读：列出 运行/captures 下的截图，供界面内闪光画廊使用。
+    def _backfill_shiny_records(self) -> None:
+        """把旧版已有的闪光截图补成名字/日期记录，图片以后丢了也还能看到记录。"""
+        try:
+            base = paths.captures_dir()
+            if not base.is_dir():
+                return
+            target = paths.data_dir() / "shiny_records.json"
+            rows: list[dict[str, Any]] = []
+            known: set[str] = set()
+            if target.is_file():
+                try:
+                    data = json.loads(target.read_text(encoding="utf-8"))
+                    raw = data.get("items") if isinstance(data, dict) else data
+                    if isinstance(raw, list):
+                        rows = [x for x in raw if isinstance(x, dict)]
+                        known = {str(x.get("image") or "") for x in rows if x.get("image")}
+                except (OSError, ValueError):
+                    rows, known = [], set()
+            added = False
+            for folder in [base] + [p for p in base.iterdir() if p.is_dir()]:
+                for f in list(folder.glob("shiny_*.jpg")) + list(folder.glob("shiny_*.png")):
+                    try:
+                        rel = f.relative_to(base).as_posix()
+                        if rel in known:
+                            continue
+                        stem = f.stem
+                        m = re.match(r"shiny_\d{8}_\d{6}_(.+?)_i\d+$", stem)
+                        name = (m.group(1).replace("_", " ") if m else stem)
+                        rows.append({
+                            "name": name,
+                            "mon": "" if folder == base else folder.name,
+                            "boss": False,
+                            "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(f.stat().st_mtime)),
+                            "mtime": int(f.stat().st_mtime),
+                            "image": rel,
+                            "index": 0,
+                        })
+                        known.add(rel)
+                        added = True
+                    except OSError:
+                        continue
+            if added:
+                rows = rows[-5000:]
+                tmp = target.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps({"version": 1, "items": rows},
+                                          ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(tmp, target)
+        except Exception:
+            pass
 
-        每项带 url（/captures/...）、所属宝可梦目录、时间与大小；按时间倒序。
-        不移动/删除任何文件，也不碰现有 captures 接口的「打开文件夹」行为。
+    def shots(self) -> dict[str, Any]:
+        """只读：合并截图文件和 shiny_records.json 记录。
+
+        图片存在优先展示图片；图片被删/丢失时，仍按记录展示名字和日期。
+        不移动/删除任何文件。
         """
         base = paths.captures_dir()
         items: list[dict[str, Any]] = []
+        by_rel: dict[str, dict[str, Any]] = {}
         if base.is_dir():
             dirs = [base] + sorted([p for p in base.iterdir() if p.is_dir()],
                                    key=lambda p: p.name)
@@ -1860,14 +1917,60 @@ class Api:
                     except OSError:
                         continue
                     rel = f.relative_to(base).as_posix()
-                    items.append({
+                    item = {
                         "url": "/captures/" + rel,
-                        "name": f.name,
+                        "name": f.stem,
                         "mon": "" if folder == base else folder.name,
                         "size": int(st.st_size),
                         "mtime": int(st.st_mtime),
                         "time": time.strftime("%m-%d %H:%M", time.localtime(st.st_mtime)),
-                    })
+                        "image": rel,
+                        "missing": False,
+                    }
+                    items.append(item)
+                    by_rel[rel] = item
+        # 补上“图片已经不在，但名字/日期仍然保留”的记录
+        records_file = paths.data_dir() / "shiny_records.json"
+        if records_file.is_file():
+            try:
+                data = json.loads(records_file.read_text(encoding="utf-8"))
+                rows = data.get("items") if isinstance(data, dict) else data
+                if not isinstance(rows, list):
+                    rows = []
+            except (OSError, ValueError):
+                rows = []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                rel = str(row.get("image") or "").strip()
+                name = str(row.get("name") or "").strip() or "未识别"
+                mon = str(row.get("mon") or "").strip()
+                ts = int(row.get("mtime") or 0)
+                stamp = str(row.get("time") or "")
+                if rel and rel in by_rel:
+                    # 图片存在：用真实文件信息，补上记录里的名字
+                    item = by_rel[rel]
+                    item["name"] = name or item.get("name") or ""
+                    item["mon"] = mon or item.get("mon") or ""
+                    item["boss"] = bool(row.get("boss"))
+                    item["recorded"] = True
+                    if stamp:
+                        item["time"] = stamp
+                    if ts:
+                        item["mtime"] = ts
+                    continue
+                items.append({
+                    "url": "",
+                    "name": name,
+                    "mon": mon,
+                    "size": 0,
+                    "mtime": ts or int(time.time()),
+                    "time": stamp or time.strftime("%m-%d %H:%M", time.localtime(ts or time.time())),
+                    "image": rel,
+                    "missing": True,
+                    "boss": bool(row.get("boss")),
+                    "recorded": True,
+                })
         items.sort(key=lambda x: x["mtime"], reverse=True)
         return {"items": items, "count": len(items)}
 

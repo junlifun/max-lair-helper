@@ -1737,7 +1737,7 @@ async function refreshShots(silent = true) {
   try {
     const r = await api("shots");
     const items = r.items || [];
-    const sig = items.map((x) => `${x.url}|${x.mtime}|${x.size}`).join("\n");
+    const sig = items.map((x) => `${x.url}|${x.mtime}|${x.size}|${x.name}|${x.time}|${x.missing ? 1 : 0}`).join("\n");
     if (sig !== S.shotsSig) {
       S.shotsSig = sig;
       S.shots = items;
@@ -1778,12 +1778,18 @@ function renderShots() {
       mons.map((m) => `<b data-m="${esc(m)}" class="${S.shotFilter === m ? "on" : ""}">${esc(m)}</b>`).join("");
   }
   const rows = S.shots.filter((x) => !S.shotFilter || x.mon === S.shotFilter);
-  if (cnt) cnt.textContent = `${rows.length} 张`;
-  grid.innerHTML = rows.map((x) =>
-    `<button class="shotcard" data-url="${esc(x.url)}" data-name="${esc(x.name)}" type="button">
-       <img src="${encodeURI(x.url)}" alt="" loading="lazy">
-       <span class="cap"><b>${esc(x.mon || "未分类")}</b><span>${esc(x.time || "")}</span></span>
-     </button>`).join("");
+  if (cnt) cnt.textContent = `${rows.length} 条`;
+  grid.innerHTML = rows.map((x) => {
+    const hasImg = !!x.url;
+    const title = x.name || x.mon || "闪光";
+    const media = hasImg
+      ? `<img src="${encodeURI(x.url)}" alt="" loading="lazy">`
+      : `<span class="shotmiss"><b>${esc(title)}</b><i>${esc(x.time || "")}</i></span>`;
+    return `<button class="shotcard${hasImg ? "" : " noimg"}" data-url="${hasImg ? esc(x.url) : ""}" data-name="${esc(x.name)}" type="button" title="${esc(title)} · ${esc(x.time || "")}">
+       ${media}
+       <span class="cap"><b>${esc(title)}</b><span>${esc(x.time || "")}</span></span>
+     </button>`;
+  }).join("");
   if (empty) empty.hidden = rows.length > 0;
   grid.hidden = rows.length === 0;
 }
@@ -1810,7 +1816,7 @@ if ($("#shotFilter")) {
 if ($("#shotGrid")) {
   $("#shotGrid").addEventListener("click", (ev) => {
     const b = ev.target.closest(".shotcard");
-    if (!b) return;
+    if (!b || !b.dataset.url) return;
     const lb = $("#lightbox"), img = $("#lightImg");
     if (!lb || !img) return;
     img.src = b.dataset.url;

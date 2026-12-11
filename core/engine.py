@@ -7,11 +7,13 @@
 from __future__ import annotations
 
 import json
+import os
 import random
 import re
 import threading
 import time
 from difflib import SequenceMatcher
+from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
@@ -3578,10 +3580,66 @@ class Engine:
         return bool(self._ocr_here("settle_title",
                                    ("选1只", "捉到宝可梦", "带回去的宝可梦")))
 
-    def _save_shiny_shot(self, idx: int, name: str = "") -> str:
-        """识别到闪光时存一张图，按宝可梦分文件夹：data/captures/<名字>/shiny_*.jpg。"""
+    def _record_shiny(self, name: str, image: str = "", boss: bool = False,
+                      idx: int = 0) -> None:
+        """把闪光记录写到 shiny_records.json；图片丢失时仍保留名字和日期。"""
+        try:
+            base = paths.data_dir()
+            base.mkdir(parents=True, exist_ok=True)
+            target = base / "shiny_records.json"
+            rows: list[dict[str, Any]] = []
+            if target.is_file():
+                try:
+                    data = json.loads(target.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        rows = [x for x in (data.get("items") or []) if isinstance(x, dict)]
+                    elif isinstance(data, list):
+                        rows = [x for x in data if isinstance(x, dict)]
+                except (OSError, ValueError):
+                    rows = []
+            mon = str((self.profile or {}).get("name") or "").strip()
+            now = time.time()
+            rel = ""
+            if image:
+                try:
+                    rel = Path(image).resolve().relative_to(paths.captures_dir().resolve()).as_posix()
+                except (OSError, ValueError):
+                    rel = ""
+            item = {
+                "name": str(name or "").strip() or "未识别",
+                "mon": mon,
+                "boss": bool(boss),
+                "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
+                "mtime": int(now),
+                "image": rel,
+                "index": int(idx or 0),
+            }
+            # 同一张图重复记录时合并，避免 _save_shiny_shot 的两次记录产生重复行
+            if rel:
+                old = next((x for x in reversed(rows) if x.get("image") == rel), None)
+                if old is not None:
+                    old.update(item)
+                else:
+                    rows.append(item)
+            else:
+                rows.append(item)
+            rows = rows[-2000:]
+            tmp = target.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps({"version": 1, "items": rows},
+                                      ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, target)
+        except Exception as exc:  # noqa: BLE001
+            try:
+                self.log("warn", f"闪光记录写入失败：{exc}")
+            except Exception:
+                pass
+
+    def _save_shiny_shot(self, idx: int, name: str = "", boss: bool = False) -> str:
+        """识别到闪光时存一张图，并无论图片是否保存成功都记录名字/日期。"""
+        display_name = str(name or "").strip()
         frame = self._frame()
         if frame is None:
+            self._record_shiny(display_name, "", boss=boss, idx=idx)
             return ""
         try:
             import cv2
@@ -3590,20 +3648,23 @@ class Engine:
             # 遇到的具体宝可梦名字放进文件名，方便区分是哪一只闪。
             who = _re.sub(r'[\\/:*?"<>|]', "_", str((self.profile or {}).get("name") or "")).strip()[:20]
             if not who:
-                who = _re.sub(r'[\\/:*?"<>|]', "_", str(name or "")).strip()[:20]
+                who = _re.sub(r'[\\/:*?"<>|]', "_", display_name).strip()[:20]
             out_dir = paths.captures_dir() / (who or "其他")
             out_dir.mkdir(parents=True, exist_ok=True)
-            tag = _re.sub(r"\s*(LV|Lv|lv)\.?$", "", str(name or "")).strip()
+            tag = _re.sub(r"\s*(LV|Lv|lv)\.?$", "", display_name).strip()
             tag = _re.sub(r'[\\/:*?"<>|]', "_", tag)[:12]
-            name = f"shiny_{time.strftime('%Y%m%d_%H%M%S')}_{tag + '_' if tag else ''}i{idx}.jpg"
+            file_name = f"shiny_{time.strftime('%Y%m%d_%H%M%S')}_{tag + '_' if tag else ''}i{idx}.jpg"
             ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
             if not ok:
+                self._record_shiny(display_name, "", boss=boss, idx=idx)
                 return ""
-            path = out_dir / name
+            path = out_dir / file_name
             path.write_bytes(buf.tobytes())
-            self.log("warn", f"★ 闪光截图已保存：data/captures/{name}")
+            self._record_shiny(display_name, str(path), boss=boss, idx=idx)
+            self.log("warn", f"★ 闪光截图已保存：data/captures/{who}/{file_name}")
             return str(path)
         except Exception:  # noqa: BLE001
+            self._record_shiny(display_name, "", boss=boss, idx=idx)
             return ""
 
     def _dump_frame(self, tag: str) -> None:
@@ -3860,7 +3921,7 @@ class Engine:
                     self.log("warn", f"关底闪光分数 {score:.0f} 在灰色区间 → 按闪光处理（安全优先）")
                 shot = ""
                 try:
-                    shot = self._save_shiny_shot(i, name)     # 只写文件，不发按键
+                    shot = self._save_shiny_shot(i, name, boss=True)     # 只写文件，不发按键
                 except Exception:  # noqa: BLE001
                     pass
                 self.mark_shiny(boss=True)
