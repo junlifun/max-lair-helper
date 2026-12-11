@@ -173,13 +173,18 @@ class App:
         vars = {k: tk.StringVar() for k in ("file", "id", "name", "author")}
         replace = tk.BooleanVar(value=False)
 
-        def row(label: str, key: str, browse=False):
+        ttk.Label(frm, text="路线来源：程序「导出方案」得到的 JSON，或手写的路线 JSON。",
+                  foreground="#555").pack(anchor="w", pady=(0, 6))
+
+        def row(label: str, key: str, browse=False, hint: str = ""):
             ttk.Label(frm, text=label).pack(anchor="w", pady=(8, 2))
             box = ttk.Frame(frm)
             box.pack(fill="x")
             ttk.Entry(box, textvariable=vars[key]).pack(side="left", fill="x", expand=True)
             if browse:
                 ttk.Button(box, text="选择…", command=lambda: browse_file(key)).pack(side="left", padx=(6, 0))
+            if hint:
+                ttk.Label(frm, text=hint, foreground="#777").pack(anchor="w", pady=(2, 0))
 
         def browse_file(key: str):
             p = filedialog.askopenfilename(
@@ -197,11 +202,12 @@ class App:
                 except Exception:
                     pass
 
-        row("路线 JSON / 程序导出的方案文件", "file", True)
-        row("route_id（可留空自动生成）", "id")
-        row("路线显示名", "name")
-        row("作者", "author")
+        row("路线文件", "file", True, "点「选择…」选一个 .json 文件")
+        row("路线 ID（可留空）", "id", hint="英文/数字唯一标识，例如 zygarde-01；留空自动生成")
+        row("路线显示名", "name", hint="显示在路线库里的名字，例如「基格尔德 · 稳定路线」")
+        row("作者", "author", hint="例如 JunLi；可留空")
         ttk.Label(frm, text="备注").pack(anchor="w", pady=(8, 2))
+        ttk.Label(frm, text="会随路线文件上传；下载后显示在路线详情里。", foreground="#777").pack(anchor="w", pady=(0, 2))
         notes = tk.Text(frm, height=6, wrap="word")
         notes.pack(fill="both", expand=True)
         ttk.Checkbutton(frm, text="route_id 已存在时替换", variable=replace).pack(anchor="w", pady=(8, 0))

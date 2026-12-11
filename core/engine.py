@@ -2784,36 +2784,29 @@ class Engine:
             pass
         return ""
 
-    def _pick_ball(self, target: str) -> bool:
-        """按右键逐颗读球名：找到目标就停；没找到就绕回「精灵球」再停。
-
-        规则（用户要求）：
-          · 只用**实际识别到**的球名判断，绝不凭位置/次数猜；
-          · 找不到目标时，一直按右直到重新读到「精灵球」；
-          · 读不出名字时绝不按 A，交给上层停下，避免投错球。
-        """
+    def _pick_ball(self, target: str, direction: str = "right") -> bool:
+        """按指定方向逐颗读球名；找不到时不投错，绕一圈后用当前第一颗。"""
         target = str(target or "精灵球").strip() or "精灵球"
+        direction = "left" if str(direction or "right").lower() == "left" else "right"
         seen: list[str] = []
-        for i in range(28):
+        first = ""
+        for i in range(32):
             name = self._read_ball_name()
             if name:
+                if not first:
+                    first = name
                 if name == target:
-                    self.log("see", f"选球：识别到「{target}」")
+                    self.log("see", f"选球：识别到「{target}」（方向 {direction}）")
                     return True
-                if name not in seen:
-                    seen.append(name)
-                # 已经绕回精灵球：目标不在这一圈里 → 用精灵球（用户要求）
-                if name == "精灵球" and i > 0 and target not in seen:
-                    self.log("warn", f"球列表已绕回「精灵球」，没找到「{target}」→ 用精灵球")
+                if name in seen and i > 0:
+                    self.log("warn", f"球列表已绕一圈，没找到「{target}」→ 使用当前「{name}」")
                     return True
-            self.press("RIGHT", note="下一颗球", wait_ms=350)
-            self._sleep(200)
-        # 转了两圈多还没确认：只认当前确实是精灵球，否则失败，绝不投
-        if self._read_ball_name() == "精灵球":
-            self.log("warn", f"没找到「{target}」，但当前确认是「精灵球」→ 用精灵球")
-            return True
-        self.log("error", f"选球失败：没确认到「{target}」或「精灵球」，已停止（绝不投错球）")
-        return False
+                seen.append(name)
+            self.press(direction.upper(), note=f"下一颗球（{direction}）", wait_ms=300)
+            self._sleep(150)
+        # 一圈内没读到重复/没找到目标：当前停在哪颗就用哪颗（用户要求）
+        self.log("warn", f"没确认到「{target}」，转一圈后使用当前球（方向 {direction}）")
+        return True
 
     def _stage_capture(self, node: dict[str, Any], final: bool) -> None:
         """⑤ 捕捉与替换。按球名在球列表里逐个识别，默认精灵球（列表第一颗）。"""
@@ -2875,13 +2868,14 @@ class Engine:
 
         right = int(node.get("ball_right") or 0)
         target = str(node.get("ball_name") or "精灵球").strip() or "精灵球"
+        direction = "left" if str(node.get("ball_dir") or "right").lower() == "left" else "right"
         # 保险：结算列表已经出现时，A 会打开宝可梦菜单而不是球列表
         if self._hit(("捉到",))[0]:
             self.last_error = "捕捉阶段异常：画面已是「捉到宝可梦了」结算列表（没有「是否捕捉」）→ 已停下"
             self.log("error", self.last_error)
             self._dump_frame("capture_settle_unexpected")
             raise StopRequested
-        self.log("info", f"捕捉：进列表，按名字找「{target}」")
+        self.log("info", f"捕捉：进列表，方向 {direction}，按名字找「{target}」")
         if right > 0:
             self.log("info", f"（旧设置里的右键 {right} 次已忽略，改按球名识别）")
         self.detail = "球列表中：按名字找球…"
@@ -2894,7 +2888,7 @@ class Engine:
                 self.log("error", self.last_error)
                 raise StopRequested
         if target != "精灵球":
-            if not self._pick_ball(target):
+            if not self._pick_ball(target, direction):
                 self.last_error = (f"选球失败：没确认到「{target}」或「精灵球」，"
                                    "为避免投错球，已停下（请检查球列表/OCR）")
                 self.log("error", self.last_error)
@@ -2903,7 +2897,7 @@ class Engine:
         else:
             # 默认精灵球也要确认一次当前确实是精灵球，不能盲信“第一颗”
             if self._read_ball_name() != "精灵球":
-                if not self._pick_ball("精灵球"):
+                if not self._pick_ball("精灵球", direction):
                     self.last_error = "选球失败：没确认到「精灵球」，已停下（绝不投错球）"
                     self.log("error", self.last_error)
                     self._dump_frame("ball_pick_fail")

@@ -58,7 +58,8 @@ def _node(index: int) -> dict[str, Any]:
         "move_mode": "fixed",      # fixed 固定槽位 / effective 按「效果绝佳、有效果」自动挑
         "capture": "skip",         # 打完是否捕捉
         "ball_name": "精灵球",     # 按名字选球（每批独立保存）
-        "ball_right": 0,           # 捕捉后按几次右键选球，0 = 列表里第一颗
+        "ball_dir": "right",       # 选球方向：right 默认 / left
+        "ball_right": 0,           # 旧字段，保留兼容
         "swap_after": False,       # 捕捉后是否提醒手动换人（不自动选队伍）
         "npc_researcher": "none",  # 遇到研究员：none 没预设 / swap 换 / keep 不换
         "npc_bag": {
@@ -86,6 +87,7 @@ def new_profile(species: dict[str, Any]) -> dict[str, Any]:
             "capture": "ball",
             "ball_right": 0,
             "ball_name": "精灵球",
+            "ball_dir": "right",
         },
         "settle": {"take": "shiny"},   # 闪光带走条件：shiny 带走闪光 / none 不做反应
         "shiny": {"road": "keep", "legend": "stop"},   # 旧字段，保留兼容；结算已不判闪
@@ -127,6 +129,7 @@ def _normalize_node(raw: dict[str, Any], index: int) -> dict[str, Any]:
     node["move"] = min(4, max(1, int(node.get("move") or 1)))
     node["ball_right"] = min(BALL_MAX_RIGHT, max(0, int(node.get("ball_right") or 0)))
     node["ball_name"] = str(node.get("ball_name") or "精灵球").strip() or "精灵球"
+    node["ball_dir"] = "left" if str(node.get("ball_dir") or "right").lower() == "left" else "right"
     node["dynamax"] = bool(node.get("dynamax", False))
     node["npc_researcher"] = node["npc_researcher"] if node["npc_researcher"] in RESEARCHER_CHOICES else "none"
     node["capture"] = node["capture"] if node["capture"] in CAPTURE_CHOICES else "skip"
@@ -160,6 +163,7 @@ def normalize(raw: dict[str, Any]) -> dict[str, Any]:
         merged["ball_right"] = min(BALL_MAX_RIGHT, max(0, int(final["ball"]) - 1))
     merged["ball_right"] = min(BALL_MAX_RIGHT, max(0, int(merged.get("ball_right") or 0)))
     merged["ball_name"] = str(merged.get("ball_name") or "精灵球").strip() or "精灵球"
+    merged["ball_dir"] = "left" if str(merged.get("ball_dir") or "right").lower() == "left" else "right"
     merged["capture"] = merged["capture"] if merged["capture"] in CAPTURE_CHOICES else "ball"
     merged["move_mode"] = merged["move_mode"] if merged["move_mode"] in MOVE_MODE_CHOICES else "fixed"
     merged["dynamax"] = bool(merged.get("dynamax"))

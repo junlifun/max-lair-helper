@@ -3394,3 +3394,26 @@ html[data-theme="dark"] .stab.on{ background:#EDF1F7; color:#12161C; }
 html[data-theme="dark"] .mp2-head .mp-x{background:var(--card)!important;color:var(--ink2)!important;box-shadow:inset 0 0 0 1px var(--line)!important}
 .mp-pill.err{background:rgba(219,68,55,.12)!important;color:var(--red)!important}
 html[data-theme="dark"] .mp-pill.err{background:rgba(219,68,55,.20)!important;color:#FF8A9A!important}
+
+/* 选球方向 */
+.bphead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.bpdir{margin-left:auto;display:flex;gap:4px}
+.bpdir button{border:0;border-radius:999px;padding:4px 9px;font-size:10.5px;font-weight:800;background:var(--card2);color:var(--ink3);cursor:pointer}
+.bpdir button.on{background:var(--blue);color:#fff}
+.bpdir button:hover{color:var(--ink)}
+
+/* 路线库：左侧宝可梦头像 */
+.route-list{padding:8px}
+.route-mon-block{border-bottom:1px solid var(--line)}
+.route-mon{width:100%;display:flex;align-items:center;gap:9px;padding:9px 8px;border:0;background:transparent;color:var(--ink);text-align:left;cursor:pointer;border-radius:10px}
+.route-mon:hover,.route-mon.on{background:var(--card2)}
+.route-mon.is-shiny .rm-t b{color:#B77900}
+.route-mon .rm-av{width:38px;height:38px;flex:0 0 auto;border-radius:10px;background:var(--card2);display:grid;place-items:center;overflow:hidden}
+.route-mon .rm-av img{width:38px;height:38px;object-fit:contain}
+.route-mon .rm-av .fallback{font-style:normal;font-weight:900;font-size:13px;color:var(--ink2)}
+.route-mon .rm-t{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
+.route-mon .rm-t b{font-size:12.5px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.route-mon .rm-t i{font-style:normal;font-size:10px;color:var(--ink3)}
+.route-mon .rm-star{color:#C58A1A;font-size:14px}
+.route-children{padding:0 6px 7px 46px}
+.route-child-empty{font-size:10.5px;color:var(--ink3);padding:5px 0}

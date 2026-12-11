@@ -1210,12 +1210,14 @@ function renderObserve(o) {
 S.routeItems = [];
 S.routeSel = new Set();
 S.routeCurrent = "";
+S.routeSpecies = "";
 S.routeCache = {};
 
 async function openRouteLib() {
   const modal = document.getElementById("routeLib");
   if (!modal) return;
   modal.hidden = false;
+  await loadProfiles();
   await refreshRouteLib();
 }
 
@@ -1248,22 +1250,57 @@ async function refreshRouteLib() {
   renderRouteSel();
 }
 
-function renderRouteList() {
-  const list = document.getElementById("routeList");
-  if (!list) return;
-  if (!S.routeItems.length) {
-    list.innerHTML = `<div class="route-empty">没有可下载的路线。<br>路线库是只读的，上传由维护者处理。</div>`;
-    return;
-  }
-  list.innerHTML = S.routeItems.map((x) => `
-    <div class="route-item${S.routeCurrent === x.id ? " on" : ""}" data-rid="${esc(x.id)}">
+function routeItemHTML(x) {
+  return `<div class="route-item${S.routeCurrent === x.id ? " on" : ""}" data-rid="${esc(x.id)}">
       <input type="checkbox" data-rid="${esc(x.id)}" ${S.routeSel.has(x.id) ? "checked" : ""}>
       <div class="ri-main">
         <b>${esc(x.boss || x.name)}</b>
         <span>${esc(x.name)}${x.author ? " · " + esc(x.author) : ""}</span>
         <div class="ri-seed">seed ${esc(x.seed || "—")}</div>
       </div>
-    </div>`).join("");
+    </div>`;
+}
+
+function renderRouteList() {
+  const list = document.getElementById("routeList");
+  if (!list) return;
+  const by = new Map();
+  for (const x of S.routeItems || []) {
+    const sp = Number(x.species) || 0;
+    if (!by.has(sp)) by.set(sp, []);
+    by.get(sp).push(x);
+  }
+  const species = new Map();
+  for (const p of S.profiles || []) {
+    const sp = Number(p.species) || 0;
+    if (!sp) continue;
+    if (!species.has(sp)) species.set(sp, { name: p.name || ("#" + sp), mark: false });
+    if (String(p.shiny_mark || "").trim()) species.get(sp).mark = true;
+  }
+  for (const sp of by.keys()) {
+    if (sp && !species.has(sp)) species.set(sp, { name: (by.get(sp)[0].boss || ("#" + sp)), mark: false });
+  }
+  if (!S.routeSpecies || !species.has(Number(S.routeSpecies))) {
+    const firstWith = [...species.keys()].find((sp) => (by.get(sp) || []).length);
+    S.routeSpecies = String(firstWith || [...species.keys()][0] || "");
+  }
+  if (!species.size) {
+    list.innerHTML = `<div class="route-empty">路线库暂时为空。<br>没有可显示的宝可梦。</div>`;
+    return;
+  }
+  const rows = [...species.entries()].sort((a, b) => a[0] - b[0]);
+  list.innerHTML = rows.map(([sp, info]) => {
+    const routes = by.get(sp) || [];
+    const open = String(sp) === String(S.routeSpecies);
+    return `<div class="route-mon-block">
+      <button type="button" class="route-mon${open ? " on" : ""}${info.mark ? " is-shiny" : ""}" data-rsp="${sp}">
+        <span class="rm-av">${spriteImg(sp, String(info.name || sp).slice(0, 1))}</span>
+        <span class="rm-t"><b>${esc(info.name)}</b><i>#${sp} · ${routes.length} 条</i></span>
+        ${info.mark ? '<span class="rm-star">★</span>' : ""}
+      </button>
+      ${open ? `<div class="route-children">${routes.length ? routes.map(routeItemHTML).join("") : '<div class="route-child-empty">这只暂无路线</div>'}</div>` : ""}
+    </div>`;
+  }).join("");
 }
 
 function renderRouteSel() {
@@ -1382,6 +1419,14 @@ function bindRouteLib() {
   if (modal) modal.addEventListener("click", (ev) => { if (ev.target === modal) closeRouteLib(); });
   const list = document.getElementById("routeList");
   if (list) list.addEventListener("click", (ev) => {
+    const mon = ev.target.closest(".route-mon");
+    if (mon) {
+      S.routeSpecies = String(mon.dataset.rsp || "");
+      S.routeCurrent = "";
+      renderRouteList();
+      renderRouteDetail(null);
+      return;
+    }
     const check = ev.target.closest("input[type=checkbox]");
     if (check) {
       const id = check.dataset.rid;
@@ -1435,9 +1480,10 @@ function renderMons() {
   // 闪不闪只看用户手动标记，不看程序统计
   if (f === "shiny") rows = rows.filter((p) => !!String(p.shiny_mark || "").trim());
   if (f === "unshiny") rows = rows.filter((p) => !String(p.shiny_mark || "").trim());
-  // 路线：优先看路线库导入的 route_id；手工 seed 不计为路线库路线
-  if (f === "route") rows = rows.filter((p) => !!String(p.route_id || "").trim());
-  if (f === "noroute") rows = rows.filter((p) => !String(p.route_id || "").trim());
+  // 路线：路线库 route_id 或用户自己填的 seed 都算已有路线
+  const hasRoute = (p) => !!String(p.route_id || "").trim() || !!String(p.seed || "").trim();
+  if (f === "route") rows = rows.filter(hasRoute);
+  if (f === "noroute") rows = rows.filter((p) => !hasRoute(p));
 
   // 同一只宝可梦的多条 profile = 多套预设；卡片右上角显示套数
   const bySpecies = new Map();
@@ -1955,9 +2001,12 @@ function openBallPop(btn) {
   const cur = ensureCurrent() || {};
   const target = scope === "final" ? (cur.final || {}) : ((cur.nodes || [])[Number(idx)] || {});
   const value = target.ball_name || "精灵球";
+  const dir = String(target.ball_dir || "right").toLowerCase() === "left" ? "left" : "right";
   const box = document.createElement("div");
   box.className = "ballpop";
-  box.innerHTML = `<div class="bphead"><b>选择精灵球</b><span>点一颗切换</span></div><div class="ballpick">`
+  box.innerHTML = `<div class="bphead"><b>选择精灵球</b><span>点一颗切换</span>
+      <span class="bpdir"><button type="button" data-balldir="left" data-scope="${scope}" data-idx="${idx}" class="${dir === "left" ? "on" : ""}" title="向左翻球">← 左</button>
+      <button type="button" data-balldir="right" data-scope="${scope}" data-idx="${idx}" class="${dir === "right" ? "on" : ""}" title="向右翻球">右 →</button></span></div><div class="ballpick">`
     + BALLS.map(([name, a, b]) =>
       `<button type="button" class="ballchip${name === value ? " on" : ""}" data-ball="${name}"`
       + ` data-scope="${scope}" data-idx="${idx}" style="--c1:${a};--c2:${b}"><i></i><span>${name}</span></button>`).join("")
@@ -3048,7 +3097,31 @@ document.addEventListener("click", (ev) => {
 }, true);
 
 
-/* 精灵球浮层：点一颗就切换 */
+/* 精灵球浮层：左/右翻球方向；点空白关闭 */
+document.addEventListener("click", (ev) => {
+  const d = ev.target.closest(".ballpop [data-balldir]");
+  if (!d) return;
+  const cur = ensureCurrent();
+  if (!cur) return;
+  const scope = d.dataset.scope, idx = Number(d.dataset.idx || 0);
+  const val = d.dataset.balldir === "left" ? "left" : "right";
+  if (scope === "final") cur.final.ball_dir = val;
+  else cur.nodes[idx].ball_dir = val;
+  markDirty();
+  d.parentElement.querySelectorAll("[data-balldir]").forEach((x) => x.classList.toggle("on", x === d));
+  ev.stopPropagation();
+}, true);
+
+document.addEventListener("click", (ev) => {
+  if (!ballPopOpen) return;
+  if (ev.target.closest(".ballpop") || ev.target.closest(".ballbtn")) return;
+  closeBallPop();
+}, true);
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && ballPopOpen) closeBallPop();
+});
+
+/* 点球切换 */
 document.addEventListener("click", (ev) => {
   const chip = ev.target.closest(".ballpop .ballchip");
   if (!chip) return;
