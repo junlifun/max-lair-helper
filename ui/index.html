@@ -105,7 +105,7 @@
           </div>
 
           <div class="ocrpeek">
-            <span class="lab">小窗识字</span>
+            <span class="lab">对话框识别</span>
             <b id="ocrPeek">—</b>
           </div>
 
@@ -175,15 +175,19 @@
           <label class="sw runsw"><input type="checkbox" id="runAutoRecover"><i></i> 出错自动重开游戏</label>
           <label class="sw runsw"><input type="checkbox" id="runBossExit"><i></i> 关底闪退出程序</label>
         </div>
+
+        <div class="card runactions">
+          <div class="runactions-h"><b>开始 / 控制</b><span>就绪后开始刷</span></div>
+          <div class="pacts">
+            <button class="cta" id="btnPrimary" type="button" disabled><span>开始刷</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>
+            </button>
+            <button class="sub" id="btnSecondary" type="button">观察</button>
+          </div>
+        </div>
       </aside>
     </div>
 
-    <div class="pacts">
-      <button class="cta" id="btnPrimary" type="button" disabled><span>开始刷</span>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>
-      </button>
-      <button class="sub" id="btnSecondary" type="button">观察</button>
-    </div>
   </section>
 
   <!-- 通用确认框：不再用浏览器原生 confirm -->

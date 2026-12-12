@@ -3569,3 +3569,19 @@ html[data-theme="dark"] #page-run .pacts{background:rgba(27,34,43,.95)}
   #page-run .pacts .cta{flex:1 1 auto!important}
   #page-run .pacts .sub{flex:0 0 80px!important}
 }
+
+
+/* 运行操作改成右侧普通卡片，跟随上方卡片布局 */
+#page-run .runactions{padding:12px!important;display:flex;flex-direction:column;gap:9px;flex:0 0 auto}
+.runactions-h{display:flex;align-items:baseline;gap:8px}
+.runactions-h b{font-size:13px;font-weight:900}
+.runactions-h span{font-size:10.5px;color:var(--ink3)}
+#page-run .runactions .pacts{
+  position:static!important;left:auto!important;right:auto!important;bottom:auto!important;
+  z-index:auto!important;padding:0!important;background:transparent!important;
+  box-shadow:none!important;border-radius:0!important;border:0!important;
+  display:flex!important;gap:8px!important;align-items:center!important}
+#page-run .runactions .pacts .cta{flex:1 1 auto!important;height:46px!important;min-width:0!important}
+#page-run .runactions .pacts .sub{flex:0 0 92px!important;height:46px!important;min-width:0!important;padding:0!important}
+html[data-theme="dark"] #page-run .runactions .pacts{background:transparent!important}
+@media(max-width:760px){#page-run .runactions{padding:10px!important}}
