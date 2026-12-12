@@ -1347,6 +1347,7 @@ async function refreshRouteLib() {
     if (status) status.textContent = "读取失败：" + e.message;
   }
   renderRouteList();
+  renderRouteSpeciesPanel();
   renderRouteSel();
 }
 
@@ -1392,15 +1393,31 @@ function renderRouteList() {
   list.innerHTML = rows.map(([sp, info]) => {
     const routes = by.get(sp) || [];
     const open = String(sp) === String(S.routeSpecies);
-    return `<div class="route-mon-block">
-      <button type="button" class="route-mon${open ? " on" : ""}${info.mark ? " is-shiny" : ""}" data-rsp="${sp}">
+    return `<button type="button" class="route-mon${open ? " on" : ""}${info.mark ? " is-shiny" : ""}" data-rsp="${sp}">
         <span class="rm-av">${spriteImg(sp, String(info.name || sp).slice(0, 1))}</span>
         <span class="rm-t"><b>${esc(info.name)}</b><i>#${sp} · ${routes.length} 条</i></span>
         ${info.mark ? '<span class="rm-star">★</span>' : ""}
-      </button>
-      ${open ? `<div class="route-children">${routes.length ? routes.map(routeItemHTML).join("") : '<div class="route-child-empty">这只暂无路线</div>'}</div>` : ""}
-    </div>`;
+      </button>`;
   }).join("");
+}
+
+function renderRouteSpeciesPanel() {
+  const box = document.getElementById("routeDetail");
+  if (!box) return;
+  const sp = Number(S.routeSpecies) || 0;
+  const rows = (S.routeItems || []).filter((x) => Number(x.species) === sp);
+  const name = (rows[0] && (rows[0].boss || rows[0].name)) ||
+    ((S.profiles || []).find((p) => Number(p.species) === sp) || {}).name || ("#" + sp);
+  box.innerHTML = `<div class="route-species-panel">
+      <div class="route-pick-head">
+        <div><b>${esc(name)}</b><span>#${sp} · 选择一条查看详情</span></div>
+        <i>${rows.length} 条</i>
+      </div>
+      ${rows.length ? `<div class="route-pick-list">${rows.map(routeItemHTML).join("")}</div>`
+        : `<div class="route-empty">这只宝可梦暂无路线。<br><small>后续上传后会出现在这里。</small></div>`}
+      <div id="routeDetailBody" class="route-detail-body"></div>
+    </div>`;
+  renderRouteDetail(null);
 }
 
 function renderRouteSel() {
@@ -1411,10 +1428,10 @@ function renderRouteSel() {
 }
 
 function renderRouteDetail(data) {
-  const box = document.getElementById("routeDetail");
+  const box = document.getElementById("routeDetailBody") || document.getElementById("routeDetail");
   if (!box) return;
   if (!data) {
-    box.innerHTML = `<div class="route-empty">选择左侧路线查看详情<br><small>下载只合并路线，不覆盖你的 profiles.json</small></div>`;
+    box.innerHTML = `<div class="route-empty">点上面的路线查看详细配置<br><small>下载只合并路线，不覆盖你的 profiles.json</small></div>`;
     return;
   }
   const raw = Array.isArray(data.routes) ? data.routes : [data];
@@ -1443,7 +1460,8 @@ async function previewRoute(item) {
   if (!item) return;
   S.routeCurrent = item.id;
   renderRouteList();
-  const box = document.getElementById("routeDetail");
+  renderRouteSpeciesPanel();
+  const box = document.getElementById("routeDetailBody");
   if (box) box.innerHTML = `<div class="route-empty">正在读取路线详情…</div>`;
   try {
     let data = S.routeCache[item.file];
@@ -1524,9 +1542,21 @@ function bindRouteLib() {
       S.routeSpecies = String(mon.dataset.rsp || "");
       S.routeCurrent = "";
       renderRouteList();
-      renderRouteDetail(null);
+      renderRouteSpeciesPanel();
       return;
     }
+    const check = ev.target.closest("input[type=checkbox]");
+    if (check) {
+      const id = check.dataset.rid;
+      if (check.checked) S.routeSel.add(id); else S.routeSel.delete(id);
+      renderRouteSel();
+      return;
+    }
+    const item = ev.target.closest(".route-item");
+    if (item) previewRoute(S.routeItems.find((x) => x.id === item.dataset.rid)).catch(() => {});
+  });
+  const detail = document.getElementById("routeDetail");
+  if (detail) detail.addEventListener("click", (ev) => {
     const check = ev.target.closest("input[type=checkbox]");
     if (check) {
       const id = check.dataset.rid;

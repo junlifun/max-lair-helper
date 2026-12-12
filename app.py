@@ -50,7 +50,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.3.19"     # 启动日志和界面右上角都会显示
+APP_VERSION = "0.3.19-v1"     # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -1508,7 +1508,8 @@ class Api:
     def routes_index(self) -> dict[str, Any]:
         """读取公开路线清单；只下载，不上传、不改用户配置。"""
         try:
-            data = self._route_json(self.ROUTES_BASE + "/index.json")
+            # raw.githubusercontent.com 会缓存约 5 分钟；加时间戳，推送后刷新就能看到新路线
+            data = self._route_json(self.ROUTES_BASE + "/index.json?t=" + str(int(time.time())))
             rows = data.get("routes") if isinstance(data.get("routes"), list) else []
             out = []
             for row in rows:
@@ -1540,7 +1541,7 @@ class Api:
         if not name.endswith(".json") or ".." in parts or name.startswith("/"):
             return {"ok": False, "error": "路线文件名不合法"}
         try:
-            data = self._route_json(self.ROUTES_BASE + "/" + name)
+            data = self._route_json(self.ROUTES_BASE + "/" + name + "?t=" + str(int(time.time())))
             return {"ok": True, "route": data, "file": name}
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": f"读取路线失败：{exc}"}
