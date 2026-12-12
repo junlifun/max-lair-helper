@@ -3536,3 +3536,38 @@ body{zoom:var(--ui-zoom,1)}
 .mc-flag{flex:0 0 30px;background:var(--card2);color:var(--ink3)}
 .mc-flag.on{background:var(--gold);color:#fff}
 @media(max-width:760px){.moncard .sprite{width:100px!important;height:100px!important}.moncard .sprite img{width:90px!important;height:90px!important}}
+
+
+/* 快捷切换按钮常显；卡片再加大 */
+.mc-switch-top{position:absolute;left:10px;top:10px;z-index:4;width:28px;height:28px;border-radius:50%;
+  display:grid;place-items:center;background:var(--blue);color:#fff;font-size:13px;font-weight:900;
+  box-shadow:0 2px 0 var(--blue-d);cursor:pointer}
+.mc-switch-top:hover{background:var(--blue-d)}
+.monsgrid{grid-template-columns:repeat(auto-fill,minmax(min(210px,100%),1fr))!important}
+.moncard .sprite{width:138px!important;height:138px!important}
+.moncard .sprite img{width:126px!important;height:126px!important}
+.pacts{justify-content:flex-end;align-items:center;gap:8px;padding-top:10px}
+.pacts .cta{flex:0 0 190px!important;height:46px!important;font-size:14px!important;letter-spacing:1px!important;padding:0 14px!important}
+.pacts .sub{flex:0 0 92px!important;height:46px!important;font-size:13px!important;min-width:0!important}
+.ocrpeek{min-height:38px}
+.ocrpeek b{font-size:11.5px}
+
+/* 窄窗口保留顶部切换按钮（不能 display:none） */
+@media(max-width:900px){
+  .top{display:flex!important;flex-wrap:wrap;position:relative;gap:8px;padding:8px 10px!important;min-height:auto!important}
+  .top>.tleft{flex:1 1 auto;min-width:0}
+  .top>.dockwrap{display:flex!important;order:3;flex:1 1 100%;justify-content:center;padding:0}
+  .top>.dock{display:flex!important;max-width:100%}
+  .dtab{height:42px!important;padding:0 18px!important;font-size:13px!important}
+  .dtab svg{width:17px;height:17px}
+  .top>.sbar{display:none!important}
+  .top>.sbar.open{display:flex!important;position:absolute;right:10px;top:58px;z-index:95}
+  .statusfold{display:inline-flex!important}
+}
+@media(max-width:680px){
+  .dtab span{display:none!important}
+  .dtab{padding:0 20px!important}
+  .moncard .sprite{width:112px!important;height:112px!important}
+  .moncard .sprite img{width:102px!important;height:102px!important}
+  .pacts .cta,.pacts .sub{flex:1 1 100%!important}
+}

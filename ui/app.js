@@ -1615,9 +1615,9 @@ function renderMons() {
           <span class="mc-no">#${p.species}</span>
           <span class="mc-stats"><span><b>${runs}</b> 趟</span><span class="sh"><b>${sh}</b> 闪</span>${presetN > 1 ? `<span class="pc">${presetN} 套</span>` : ""}</span>
           <span class="mc-seed${String(p.seed || "").trim() ? " on" : ""}"></span>
+          <span class="mc-switch-top" data-switch="1" role="button" title="快速切换：已有路线且未标记闪光">⇄</span>
           <span class="mc-acts">
             <span class="mc-pick" data-pick="1" role="button" title="设为当前上阵">${isCur ? "使用中" : "选用"}</span>
-            <span class="mc-switch" data-switch="1" role="button" title="快速切换到已有路线的未闪宝可梦">⇄</span>
             <span class="mc-flag${marked ? " on" : ""}" data-flag="1" role="button" title="${marked ? "取消已闪标记" : "标记为已刷到闪"}">★</span>
           </span>
         </button>`;
