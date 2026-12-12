@@ -85,6 +85,19 @@ def cmd_list(args: argparse.Namespace) -> None:
             print(f"    {row.get('file')}")
 
 
+def sanitize_route(profile: dict, route_id: str) -> dict:
+    """去掉只属于本地用户的私人数据，只留下别人开刷需要的配置。"""
+    out = json.loads(json.dumps(profile, ensure_ascii=False))
+    for key in ("shiny_mark", "stats", "enabled", "updated", "id"):
+        out.pop(key, None)
+    out["id"] = route_id
+    # 旧版右键次数已废弃，不再上传，避免别人误以为还要按次数选球
+    for item in [out, out.get("final") or {}] + list(out.get("nodes") or []):
+        if isinstance(item, dict):
+            item.pop("ball_right", None)
+    return out
+
+
 def cmd_add(args: argparse.Namespace) -> None:
     src = Path(args.input).expanduser()
     if not src.is_file():
@@ -115,7 +128,7 @@ def cmd_add(args: argparse.Namespace) -> None:
     safe_boss = re.sub(r'[\\/:*?"<>|]+', "_", str(boss or "")).strip()[:30] or "pokemon"
     folder = ROUTES / "pokemon" / f"{species:04d}-{safe_boss}"
     folder.mkdir(parents=True, exist_ok=True)
-    out = dict(profile)
+    out = sanitize_route(profile, route_id)
     out.update({
         "route_id": route_id,
         "species": species,
@@ -150,6 +163,7 @@ def cmd_add(args: argparse.Namespace) -> None:
         data["routes"].append(meta)
     save_index(data)
     print(f"已写入 {target.relative_to(ROOT)}")
+    print("已清除私人数据：已刷次数、闪光统计、手动闪光标记、私人更新时间和旧版 ball_right")
     print(f"索引：{rel}  {route_id}  v{version}")
 
 
@@ -170,6 +184,28 @@ def cmd_delete(args: argparse.Namespace) -> None:
     if path.is_file():
         path.unlink()
     print(f"已删除 {args.id} 及其文件")
+
+
+def cmd_clean(args: argparse.Namespace) -> None:
+    """清洗 routes/pokemon 下已经写入的路线文件。"""
+    count = 0
+    for path in sorted((ROUTES / "pokemon").rglob("*.json")):
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8-sig"))
+            if not isinstance(raw, dict):
+                continue
+            rid = str(raw.get("route_id") or path.stem)
+            clean = sanitize_route(raw, rid)
+            for key in ("route_id", "species", "name", "boss", "seed", "notes",
+                        "author", "version", "updated", "active"):
+                if key in raw:
+                    clean[key] = raw[key]
+            path.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
+            count += 1
+            print(f"已清洗 {path.relative_to(ROOT)}")
+        except (OSError, ValueError) as exc:
+            print(f"跳过 {path}: {exc}", file=sys.stderr)
+    print(f"完成：清洗 {count} 条路线")
 
 
 def cmd_push(args: argparse.Namespace) -> None:
@@ -197,6 +233,8 @@ def main() -> None:
     p.add_argument("--id", required=True)
     p.add_argument("--archive", action="store_true", help="只标记下架，不删除文件")
     p.set_defaults(func=cmd_delete)
+    p = sub.add_parser("clean", help="清洗已有路线里的私人统计和标记")
+    p.set_defaults(func=cmd_clean)
     p = sub.add_parser("push", help="git add/commit/push routes")
     p.add_argument("-m", "--message", default="Update route library")
     p.set_defaults(func=cmd_push)

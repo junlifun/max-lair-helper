@@ -174,7 +174,9 @@ class App:
         replace = tk.BooleanVar(value=False)
 
         ttk.Label(frm, text="路线来源：程序「导出方案」得到的 JSON，或手写的路线 JSON。",
-                  foreground="#555").pack(anchor="w", pady=(0, 6))
+                  foreground="#555").pack(anchor="w", pady=(0, 2))
+        ttk.Label(frm, text="上传时自动去掉：已刷次数、闪光统计、手动闪光标记、私人更新时间和旧版 ball_right。",
+                  foreground="#8A6D1D", wraplength=560).pack(anchor="w", pady=(0, 6))
 
         def row(label: str, key: str, browse=False, hint: str = ""):
             ttk.Label(frm, text=label).pack(anchor="w", pady=(8, 2))
