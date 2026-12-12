@@ -1645,7 +1645,6 @@ function renderMons() {
           <span class="mc-no">#${p.species}</span>
           <span class="mc-stats"><span><b>${runs}</b> 趟</span><span class="sh"><b>${sh}</b> 闪</span>${presetN > 1 ? `<span class="pc">${presetN} 套</span>` : ""}</span>
           <span class="mc-seed${String(p.seed || "").trim() ? " on" : ""}"></span>
-          <span class="mc-switch-top" data-switch="1" role="button" title="快速切换：已有路线且未标记闪光">⇄</span>
           <span class="mc-acts">
             <span class="mc-pick" data-pick="1" role="button" title="设为当前上阵">${isCur ? "使用中" : "选用"}</span>
             <span class="mc-flag${marked ? " on" : ""}" data-flag="1" role="button" title="${marked ? "取消已闪标记" : "标记为已刷到闪"}">★</span>
@@ -1674,7 +1673,6 @@ if ($("#mgrid")) {
     const id = card.dataset.id;
     // 卡片上的两个小按钮各自独立：选用 = 换当前上阵；★ = 标记已闪
     if (ev.target.closest("[data-pick]")) { pickProfile(id); return; }
-    if (ev.target.closest("[data-switch]")) { openQuickPicker(ev.target.closest(".moncard")); return; }
     if (ev.target.closest("[data-flag]")) { toggleShinyMark(id); return; }
     // 点卡片本体 = 只打开这一只的配置，不动当前上阵
     openCfgFor(id);

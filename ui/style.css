@@ -3583,3 +3583,21 @@ body{zoom:var(--ui-zoom,1)}
 .route-pick-list .route-item{background:var(--card2);padding:10px;border-radius:10px}
 .route-pick-list .route-item:hover,.route-pick-list .route-item.on{background:var(--blue-l)}
 .route-detail-body{min-height:0;padding-top:4px}
+
+
+/* 运行页操作：固定在整页右下角，不再占用进度卡内部位置 */
+#page-run .pacts{
+  position:fixed;right:22px;bottom:18px;z-index:45;
+  display:flex;align-items:center;gap:8px;
+  padding:8px;background:rgba(255,255,255,.94);
+  box-shadow:0 10px 28px rgba(20,23,28,.16),inset 0 0 0 1px var(--line);
+  border-radius:12px;border-top:0}
+#page-run .pacts .cta{flex:0 0 190px!important;height:46px!important}
+#page-run .pacts .sub{flex:0 0 86px!important;height:46px!important}
+html[data-theme="dark"] #page-run .pacts{background:rgba(27,34,43,.95)}
+@media(max-width:760px){
+  #page-run .pacts{left:10px;right:10px;bottom:10px;padding:7px}
+  #page-run .pacts .cta{flex:1 1 auto!important}
+  #page-run .pacts .sub{flex:0 0 80px!important}
+}
+.mc-switch-top{display:none!important}
