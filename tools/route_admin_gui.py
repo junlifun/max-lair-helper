@@ -61,12 +61,19 @@ class App:
     def __init__(self, root: tk.Tk):
         self.root = root
         root.title("路线库管理 · 极巨大冒险助手")
-        root.geometry("1120x720")
+        root.geometry("1200x760")
         root.minsize(900, 560)
         try:
             root.option_add("*Font", ("Microsoft YaHei UI", 10))
         except tk.TclError:
             pass
+
+        titlebar = ttk.Frame(root, padding=(14, 12, 14, 0))
+        titlebar.pack(fill="x")
+        ttk.Label(titlebar, text="路线库管理",
+                  font=("Microsoft YaHei UI", 18, "bold")).pack(anchor="w")
+        ttk.Label(titlebar, text="选择路线 → 新增/批量上传 → 检查 → 推送 GitHub。删除/下架都需要再推送才会同步到 GitHub。",
+                  foreground="#666").pack(anchor="w", pady=(2, 0))
 
         top = ttk.Frame(root, padding=(12, 10, 12, 4))
         top.pack(fill="x")
@@ -82,35 +89,69 @@ class App:
         body = ttk.PanedWindow(root, orient="vertical")
         body.pack(fill="both", expand=True, padx=12, pady=(4, 12))
 
-        tree_frame = ttk.Frame(body)
+        content = ttk.PanedWindow(body, orient="horizontal")
+        tree_frame = ttk.Frame(content)
         self.tree = ttk.Treeview(
             tree_frame, show="tree headings",
             columns=("id", "name", "seed", "status", "notes"),
             height=18,
         )
-        self.tree.heading("#0", text="宝可梦 / 路线")
-        self.tree.heading("id", text="route_id")
+        self.tree.heading("#0", text="宝可梦 / 图鉴")
+        self.tree.heading("id", text="路线 ID")
         self.tree.heading("name", text="路线名")
         self.tree.heading("seed", text="seed")
         self.tree.heading("status", text="状态")
         self.tree.heading("notes", text="备注")
-        self.tree.column("#0", width=250, minwidth=180)
-        self.tree.column("id", width=150, minwidth=100)
-        self.tree.column("name", width=180, minwidth=120)
-        self.tree.column("seed", width=180, minwidth=120)
-        self.tree.column("status", width=70, minwidth=55)
-        self.tree.column("notes", width=260, minwidth=150)
+        self.tree.column("#0", width=230, minwidth=180)
+        self.tree.column("id", width=145, minwidth=100)
+        self.tree.column("name", width=170, minwidth=110)
+        self.tree.column("seed", width=170, minwidth=120)
+        self.tree.column("status", width=65, minwidth=55)
+        self.tree.column("notes", width=240, minwidth=140)
         ysb = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=ysb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         ysb.pack(side="right", fill="y")
-        body.add(tree_frame, weight=3)
+        self.tree.tag_configure("species", font=("Microsoft YaHei UI", 10, "bold"))
+        self.tree.tag_configure("route", font=("Microsoft YaHei UI", 10))
+        self.tree.tag_configure("retired", foreground="#999999")
+        content.add(tree_frame, weight=4)
 
-        log_frame = ttk.LabelFrame(body, text="输出 / 备注", padding=6)
-        self.log = tk.Text(log_frame, height=10, wrap="word", state="disabled")
+        detail = ttk.Frame(content, padding=(14, 4, 4, 4))
+        self.d_name = tk.StringVar(value="未选择路线")
+        self.d_id = tk.StringVar(value="—")
+        self.d_seed = tk.StringVar(value="—")
+        self.d_status = tk.StringVar(value="—")
+        self.d_file = tk.StringVar(value="—")
+        ttk.Label(detail, textvariable=self.d_name,
+                  font=("Microsoft YaHei UI", 15, "bold")).pack(anchor="w")
+        ttk.Label(detail, textvariable=self.d_id, foreground="#777").pack(anchor="w", pady=(2, 10))
+        for label, var in (("seed", self.d_seed), ("状态", self.d_status)):
+            row = ttk.Frame(detail)
+            row.pack(fill="x", pady=3)
+            ttk.Label(row, text=label, width=6, foreground="#777").pack(side="left")
+            ttk.Label(row, textvariable=var).pack(side="left", fill="x", expand=True)
+        ttk.Label(detail, text="备注", foreground="#777").pack(anchor="w", pady=(8, 2))
+        self.d_notes = tk.Text(detail, height=7, wrap="word", state="disabled",
+                               background="#f7f8fa", relief="flat")
+        self.d_notes.pack(fill="both", expand=True)
+        ttk.Label(detail, text="路线文件", foreground="#777").pack(anchor="w", pady=(8, 2))
+        ttk.Label(detail, textvariable=self.d_file, wraplength=300, foreground="#555").pack(anchor="w")
+        dacts = ttk.Frame(detail)
+        dacts.pack(fill="x", pady=(10, 0))
+        ttk.Button(dacts, text="打开路线文件", command=self.open_route_file).pack(side="left")
+        ttk.Button(dacts, text="打开所在文件夹", command=self.open_route_dir).pack(side="left", padx=(6, 0))
+        ttk.Label(detail, text="提示：下架只标记 active=false；删除会真正移除文件。\n两者都要点「推送 GitHub」才会同步。",
+                  foreground="#8A6D1D", wraplength=300).pack(anchor="w", pady=(12, 0))
+        content.add(detail, weight=2)
+        body.add(content, weight=4)
+
+        log_frame = ttk.LabelFrame(body, text="操作输出", padding=6)
+        self.log = tk.Text(log_frame, height=8, wrap="word", state="disabled")
         self.log.pack(fill="both", expand=True)
         body.add(log_frame, weight=1)
 
+        self._route = None
         self.items: dict[str, dict] = {}
         self.tree.bind("<<TreeviewSelect>>", self.show_selected)
         self.refresh()
@@ -133,16 +174,17 @@ class App:
         for species in sorted(groups):
             rows = groups[species]
             name = rows[0].get("boss") or rows[0].get("name") or f"#{species}"
-            parent = self.tree.insert("", "end", text=f"#{species} {name}  ({len(rows)} 条)", open=True)
+            parent = self.tree.insert("", "end", text=f"#{species}  {name}  ({len(rows)} 条)",
+                                      open=True, tags=("species",))
             for row in rows:
                 rid = str(row.get("route_id") or "")
                 active = row.get("active", True) is not False
                 iid = f"r:{rid}"
                 self.tree.insert(
-                    parent, "end", iid=iid,
-                    text="  " + ("●" if active else "○"),
+                    parent, "end", iid=iid, text="",
                     values=(rid, row.get("name") or "", row.get("seed") or "随机",
                             "启用" if active else "下架", row.get("notes") or ""),
+                    tags=("route",) if active else ("route", "retired"),
                 )
                 self.items[iid] = row
                 total += 1
@@ -157,15 +199,39 @@ class App:
 
     def show_selected(self, _event=None) -> None:
         row = self.selected()
+        self._route = row
         if not row:
             return
-        self.log_write(
-            f"route_id: {row.get('route_id')}\n"
-            f"宝可梦: #{row.get('species')} {row.get('boss') or row.get('name') or ''}\n"
-            f"seed: {row.get('seed') or '随机'}\n"
-            f"文件: {row.get('file')}\n"
-            f"备注: {row.get('notes') or '（无）'}"
-        )
+        self.d_name.set(f"{row.get('boss') or row.get('name') or '路线'} · {row.get('name') or ''}".strip(" ·"))
+        self.d_id.set(f"route_id：{row.get('route_id') or '—'}")
+        self.d_seed.set(row.get("seed") or "随机")
+        self.d_status.set("启用" if row.get("active", True) is not False else "已下架")
+        self.d_file.set(str(row.get("file") or "—"))
+        self.d_notes.configure(state="normal")
+        self.d_notes.delete("1.0", "end")
+        self.d_notes.insert("1.0", str(row.get("notes") or "（无）"))
+        self.d_notes.configure(state="disabled")
+        self.log_write(f"已选中 {row.get('route_id')} · {row.get('name') or ''}")
+
+    def open_route_file(self) -> None:
+        row = self._route
+        if not row:
+            return
+        path = ROUTES / str(row.get("file") or "")
+        try:
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("打开失败", str(exc))
+
+    def open_route_dir(self) -> None:
+        row = self._route
+        if not row:
+            return
+        path = ROUTES / str(row.get("file") or "")
+        try:
+            os.startfile(str(path.parent))  # type: ignore[attr-defined]
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("打开失败", str(exc))
 
     def add_dialog(self) -> None:
         dlg = tk.Toplevel(self.root)
