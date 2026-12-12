@@ -28,11 +28,6 @@
     <button class="padbtn" id="btnPad" type="button" title="手动按键">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8h10a5 5 0 0 1 4.6 7l-.8 1.7a3 3 0 0 1-5 .7L14 15h-4l-1.8 2.4a3 3 0 0 1-5-.7L2.4 15A5 5 0 0 1 7 8Z"/><path d="M8 11v3M6.5 12.5h3"/><circle cx="16" cy="11.6" r=".9" fill="currentColor" stroke="none"/><circle cx="17.8" cy="13.2" r=".9" fill="currentColor" stroke="none"/></svg>
     </button>
-    <button class="monbar" id="mon" type="button" title="打开宝可梦页">
-      <span class="tile" id="monAv">?</span>
-      <span class="mt"><b id="monName">未选方案</b><i id="monMeta">去宝可梦页选一只</i></span>
-      <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>
-    </button>
   </div>
 
   <div class="sbar" id="sbar">
@@ -41,6 +36,9 @@
     <button class="schip neutral" id="chipPad" type="button"><i></i><b>控制</b></button>
     <button class="schip ok" id="chipHost" type="button"><i></i><b>开房</b></button>
   </div>
+  <button class="schip state statusfold" id="btnStatusFold" type="button">
+    <i></i><b>状态</b><span id="statusFoldText">—</span>
+  </button>
 
   <div class="dockwrap">
     <div class="dock" id="nav">
@@ -106,17 +104,22 @@
             <p id="nextWhy">采集 / 手柄就绪后，点下面的按钮开始</p>
           </div>
 
-          <div class="pacts">
-            <button class="cta" id="btnPrimary" type="button" disabled><span>开始刷</span>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>
-            </button>
-            <button class="sub" id="btnSecondary" type="button">观察</button>
+          <div class="ocrpeek">
+            <span class="lab">小窗识字</span>
+            <b id="ocrPeek">—</b>
           </div>
 
           <div class="plog">
             <div class="row"><span class="lab">实时日志</span><span class="lab" id="feedCount">最近 0 条</span></div>
             <ul id="feed"></ul>
             <button class="more" id="btnAllLogs" type="button">打开全部日志 →</button>
+          </div>
+
+          <div class="pacts">
+            <button class="cta" id="btnPrimary" type="button" disabled><span>开始刷</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>
+            </button>
+            <button class="sub" id="btnSecondary" type="button">观察</button>
           </div>
         </div>
 
@@ -226,7 +229,9 @@
   <div class="settings-overlay" id="page-settings" hidden>
     <div class="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
       <div class="settings-head">
-        <div class="settings-title"><b id="settingsTitle">设置中心</b><span>按分类管理设备、运行策略、更新与本地资源</span></div>
+        <div class="settings-title"><b id="settingsTitle">设置中心</b><span>按分类管理设备、运行策略、更新与本地资源</span>
+          <div class="settings-author">作者：JunLi · <a href="https://github.com/junlifun/max-lair-helper" target="_blank" rel="noreferrer">GitHub 项目</a> · <a href="https://github.com/junlifun" target="_blank" rel="noreferrer">作者主页</a> · 本项目以 AGPL-3.0 开源</div>
+        </div>
         <button class="settings-x" id="btnSettingsClose" type="button" aria-label="关闭">×</button>
       </div>
       <div class="settings-tabs" id="settingsTabs">
@@ -481,6 +486,17 @@
             <div class="sc2" id="cardMisc">
               <div class="shd"><b>界面</b><i>只影响这台电脑上的显示</i></div>
               <label class="sw"><input type="checkbox" id="swTheme"><i></i> 深色模式</label>
+              <label class="fl">界面大小
+                <select class="inp" id="selUiScale">
+                  <option value="auto">自动适应</option>
+                  <option value="compact">紧凑</option>
+                  <option value="normal">标准</option>
+                  <option value="comfortable">舒适</option>
+                  <option value="large">大字号</option>
+                  <option value="xlarge">超大字号</option>
+                </select>
+              </label>
+              <div class="why">只影响本机显示，不改变刷闪逻辑；窗口变窄时会自动收起顶栏状态灯。</div>
               <label class="sw"><input type="checkbox" id="swDialogCap"><i></i> 对话采集（截图 + 日志）</label>
               <label class="sw"><input type="checkbox" id="swPreview"><i></i> 运行页显示画面预览（用 OBS 看时关掉）</label>
               <div class="acts">

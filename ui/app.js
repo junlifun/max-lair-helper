@@ -45,6 +45,23 @@ const TEST_FAKE_APIS = new Set([
   "debug_recover", "observe",
 ]);
 
+/* 界面缩放：只影响显示，不影响任何刷闪逻辑 */
+const UI_ZOOM = { auto: 0, compact: .9, normal: 1, comfortable: 1.06, large: 1.12, xlarge: 1.2 };
+function applyUiScale(value) {
+  const v = Object.prototype.hasOwnProperty.call(UI_ZOOM, value) ? value : "auto";
+  let zoom = UI_ZOOM[v];
+  if (v === "auto") zoom = window.innerWidth < 1100 ? .94 : 1;
+  document.documentElement.style.setProperty("--ui-zoom", String(zoom));
+  document.documentElement.dataset.uiscale = v;
+  try { localStorage.setItem("gd_ui_scale", v); } catch (e) {}
+  const sel = document.getElementById("selUiScale");
+  if (sel) sel.value = v;
+}
+try { applyUiScale(localStorage.getItem("gd_ui_scale") || "auto"); } catch (e) {}
+window.addEventListener("resize", () => {
+  try { if ((localStorage.getItem("gd_ui_scale") || "auto") === "auto") applyUiScale("auto"); } catch (e) {}
+});
+
 async function api(name, body) {
   if (S.mockHardware) {
     if (name === "preview") return { jpeg: null, signal: false, capture: {}, test_mode: true };
@@ -331,7 +348,7 @@ $("#nav").addEventListener("click", (ev) => {
   if (b) go(b.dataset.page);
 });
 $("#brand").addEventListener("click", () => go("run"));
-$("#mon").addEventListener("click", () => go("plan"));
+if ($("#mon")) $("#mon").addEventListener("click", () => go("plan"));
 
 /* dock 选中块跟着当前 tab 滑动 */
 function moveDockGlow() {
@@ -529,6 +546,10 @@ function renderChrome(s) {
   if (ver && s.version) ver.textContent = "v" + String(s.version);
   const ready = readiness(s);
   const blocked = !ready.cap || !ready.pad || !ready.plan;
+  if ($("#statusFoldText")) {
+    const n = [ready.cap, ready.pad, ready.host, ready.plan].filter(Boolean).length;
+    $("#statusFoldText").textContent = `${n}/4`;
+  }
 
   // 灯的三态：灰=没连上 / 蓝=连上待命 / 绿=真的在产出
   const capStale = Number(cap.stale || 0);
@@ -573,11 +594,11 @@ function renderChrome(s) {
   sb("bKeys", !!board.keys_ok, board.keys_ok ? "已找到" : "缺失");
 
   const mon = activeProfile();
-  $("#monAv").textContent = mon ? mon.name[0] : "?";
-  paintHue($("#monAv"), mon ? mon.name : "");
-  $("#monName").textContent = mon ? mon.name : "未选方案";
+  if ($("#monAv")) $("#monAv").textContent = mon ? mon.name[0] : "?";
+  if ($("#monAv")) paintHue($("#monAv"), mon ? mon.name : "");
+  if ($("#monName")) $("#monName").textContent = mon ? mon.name : "未选方案";
   const seedTxt = mon && String(mon.seed || "").trim();
-  $("#monMeta").textContent = mon
+  if ($("#monMeta")) $("#monMeta").textContent = mon
     ? `#${mon.species} · ${seedTxt ? "seed " + String(mon.seed).slice(0, 10) + (String(mon.seed).length > 10 ? "…" : "") : "seed 随机"}`
     : "去宝可梦页选一只";
 
@@ -911,6 +932,22 @@ function showSettingsTab(name) {
   localStorage.setItem("dsh.settingsTab", name);
 }
 
+if ($("#btnStatusFold")) {
+  $("#btnStatusFold").addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const bar = document.getElementById("sbar");
+    if (bar) bar.classList.toggle("open");
+  });
+}
+document.addEventListener("click", (ev) => {
+  const bar = document.getElementById("sbar");
+  if (!bar || !bar.classList.contains("open")) return;
+  if (!ev.target.closest("#sbar") && !ev.target.closest("#btnStatusFold")) bar.classList.remove("open");
+});
+if ($("#selUiScale")) {
+  $("#selUiScale").addEventListener("change", (ev) => applyUiScale(ev.target.value));
+}
+
 $("#btnSettings").addEventListener("click", (ev) => {
   ev.stopPropagation();
   openSettings();
@@ -1075,6 +1112,13 @@ function renderRun(s) {
   const lastSee = [...(S.logs || [])].reverse().find((r) => /see/i.test(r.level));
   if (e.running && lastSee) {
     $("#hudJudge").textContent = "识别：" + String(lastSee.message).slice(0, 36);
+  }
+  const ocrPeek = document.getElementById("ocrPeek");
+  if (ocrPeek) {
+    const txt = typeof e.ocr_text === "string" ? e.ocr_text
+      : typeof e.last_see === "string" ? e.last_see
+      : (lastSee && lastSee.message ? String(lastSee.message) : "");
+    ocrPeek.textContent = txt.slice(0, 90) || "—";
   }
   $("#hudTime").textContent = fmtDur(e.elapsed || 0);
   renderMini(s, e);
@@ -1573,6 +1617,7 @@ function renderMons() {
           <span class="mc-seed${String(p.seed || "").trim() ? " on" : ""}"></span>
           <span class="mc-acts">
             <span class="mc-pick" data-pick="1" role="button" title="设为当前上阵">${isCur ? "使用中" : "选用"}</span>
+            <span class="mc-switch" data-switch="1" role="button" title="快速切换到已有路线的未闪宝可梦">⇄</span>
             <span class="mc-flag${marked ? " on" : ""}" data-flag="1" role="button" title="${marked ? "取消已闪标记" : "标记为已刷到闪"}">★</span>
           </span>
         </button>`;
@@ -1599,11 +1644,54 @@ if ($("#mgrid")) {
     const id = card.dataset.id;
     // 卡片上的两个小按钮各自独立：选用 = 换当前上阵；★ = 标记已闪
     if (ev.target.closest("[data-pick]")) { pickProfile(id); return; }
+    if (ev.target.closest("[data-switch]")) { openQuickPicker(ev.target.closest(".moncard")); return; }
     if (ev.target.closest("[data-flag]")) { toggleShinyMark(id); return; }
     // 点卡片本体 = 只打开这一只的配置，不动当前上阵
     openCfgFor(id);
   });
 }
+
+let _quickPop = null;
+function closeQuickPicker() {
+  if (_quickPop) { _quickPop.remove(); _quickPop = null; }
+}
+function openQuickPicker(anchor) {
+  closeQuickPicker();
+  const rows = (S.profiles || []).filter((p) => {
+    const hasRoute = !!String(p.route_id || "").trim() || !!String(p.seed || "").trim();
+    return hasRoute && !String(p.shiny_mark || "").trim();
+  });
+  if (!rows.length) { toast("没有「已有路线且未标记闪光」的宝可梦", true); return; }
+  const box = document.createElement("div");
+  box.className = "quickpick";
+  box.innerHTML = `<div class="qphead"><b>快速切换</b><span>已有路线 · 未标记闪光</span></div>
+    <div class="qpgrid">` + rows.map((p) => `
+      <button type="button" class="qpitem${p.id === S.currentId ? " on" : ""}" data-qid="${esc(p.id)}">
+        <span class="qpav" style="${tileStyle(TYPES[p.species] || [])}">${spriteImg(p.species, p.name[0])}</span>
+        <span class="qpt"><b>${esc(p.name)}</b><i>#${p.species}${p.seed ? " · " + esc(String(p.seed).slice(0, 12)) : ""}</i></span>
+      </button>`).join("") + `</div>`;
+  document.body.appendChild(box);
+  const r = anchor ? anchor.getBoundingClientRect() : { left: 80, bottom: 100, top: 100 };
+  const w = Math.min(box.offsetWidth || 440, window.innerWidth - 24);
+  const left = Math.max(12, Math.min(r.left, window.innerWidth - w - 12));
+  let top = r.bottom + 8;
+  if (top + box.offsetHeight > window.innerHeight - 12) top = Math.max(12, r.top - box.offsetHeight - 8);
+  box.style.left = left + "px";
+  box.style.top = top + "px";
+  requestAnimationFrame(() => box.classList.add("show"));
+  _quickPop = box;
+  box.addEventListener("click", (ev) => {
+    const item = ev.target.closest("[data-qid]");
+    if (!item) return;
+    pickProfile(item.dataset.qid);
+    closeQuickPicker();
+  });
+}
+document.addEventListener("click", (ev) => {
+  if (_quickPop && !ev.target.closest(".quickpick") && !ev.target.closest("[data-switch]")) closeQuickPicker();
+}, true);
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeQuickPicker(); });
+document.addEventListener("scroll", () => closeQuickPicker(), true);
 
 /* 打开某只的配置抽屉（不改变当前上阵） */
 function openCfgFor(id) {

@@ -3461,3 +3461,78 @@ html[data-theme="dark"] .mp-pill.err{background:rgba(219,68,55,.20)!important;co
 .settings-overlay.closing .settings-dialog{animation:settingsFall .18s ease both}
 @keyframes settingsRise{from{opacity:0;transform:translateY(14px) scale(.992)}to{opacity:1;transform:none}}
 @keyframes settingsFall{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-10px) scale(.995)}}
+
+
+/* 宝可梦卡片加大 + 快捷切换 */
+.monsgrid{grid-template-columns:repeat(auto-fill,minmax(min(190px,100%),1fr))!important;gap:14px!important}
+.moncard{padding:18px 12px 14px!important;gap:8px!important}
+.moncard .sprite{width:124px!important;height:124px!important;padding:7px!important}
+.moncard .sprite img{width:112px!important;height:112px!important}
+.moncard .mc-name{font-size:15.5px!important}
+.moncard .mc-no{font-size:10px!important}
+.moncard .mc-stats{font-size:10.5px!important;gap:11px!important}
+.mc-switch{width:30px;flex:0 0 30px;background:var(--blue);color:#fff}
+.quickpick{position:fixed;z-index:280;width:min(460px,92vw);max-height:min(480px,70vh);overflow:auto;
+  padding:14px;border-radius:16px;background:var(--card);color:var(--ink);
+  box-shadow:0 22px 60px rgba(8,10,14,.28),inset 0 0 0 1px var(--line);
+  opacity:0;transform:translateY(8px);transition:opacity .16s var(--ease),transform .16s var(--ease)}
+.quickpick.show{opacity:1;transform:none}
+.qphead{display:flex;align-items:baseline;gap:9px;padding:0 2px 10px;border-bottom:1px solid var(--line)}
+.qphead b{font-size:15px;font-weight:900}
+.qphead span{font-size:10.5px;color:var(--ink3)}
+.qpgrid{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding-top:9px}
+.qpitem{display:flex;align-items:center;gap:9px;padding:8px;border:0;border-radius:10px;background:transparent;color:var(--ink);cursor:pointer;text-align:left}
+.qpitem:hover,.qpitem.on{background:var(--card2)}
+.qpav{width:38px;height:38px;flex:0 0 auto;display:grid;place-items:center;border-radius:9px;overflow:hidden}
+.qpav img{width:38px;height:38px;object-fit:contain}
+.qpav .fallback{font-style:normal;font-size:12px;font-weight:900}
+.qpt{min-width:0;display:flex;flex-direction:column;gap:1px}
+.qpt b{font-size:12px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qpt i{font-style:normal;font-size:9.5px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+
+/* 运行页：操作按钮沉底右侧；原位改为小窗识字 */
+.pacts{justify-content:flex-end;align-items:center;padding-top:10px;border-top:1px solid var(--line)}
+.pacts .cta{flex:0 1 320px}
+.pacts .sub{flex:0 0 104px}
+.ocrpeek{display:flex;align-items:center;gap:12px;padding:10px 13px;background:var(--card2);
+  box-shadow:inset 0 0 0 1px var(--line);min-width:0}
+.ocrpeek .lab{flex:0 0 auto;margin:0}
+.ocrpeek b{font-size:12px;font-weight:700;color:var(--ink2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:760px){.pacts{flex-wrap:wrap}.pacts .cta{flex:1 1 100%}.pacts .sub{flex:1 1 100%}}
+
+
+/* 作者信息 */
+.settings-author{margin-top:7px;font-size:11.5px;color:var(--ink3);line-height:1.6}
+.settings-author a{color:var(--blue);text-decoration:none;font-weight:700}
+.settings-author a:hover{text-decoration:underline}
+
+/* 界面缩放 */
+body{zoom:var(--ui-zoom,1)}
+
+/* 窄窗口状态灯折叠 */
+.statusfold{display:none}
+@media(max-width:1080px){
+  .top{position:relative}
+  .top>.sbar{display:none}
+  .top>.sbar.open{display:flex;position:absolute;right:16px;top:78px;z-index:95;
+    flex-direction:column;align-items:stretch;gap:6px;padding:9px;background:var(--card);
+    box-shadow:0 12px 30px rgba(10,14,20,.2),inset 0 0 0 1px var(--line);border-radius:12px}
+  .statusfold{display:inline-flex;gap:6px;height:38px;padding:0 12px;align-items:center}
+  .statusfold b{font-size:10.5px}
+  .statusfold span{font-size:10px;color:var(--ink3)}
+}
+@media(max-width:760px){
+  .settings-author{font-size:10.5px}
+  .settings-dialog{height:94vh}
+}
+
+
+.mc-pick,.mc-flag,.mc-switch{height:26px;border:0;cursor:pointer;display:grid;place-items:center;
+  font-family:inherit;font-size:10.5px;font-weight:900;letter-spacing:.6px;
+  clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px)}
+.mc-pick{flex:1;background:var(--ink);color:var(--card)}
+.mc-switch{flex:0 0 30px;background:var(--blue);color:#fff}
+.mc-flag{flex:0 0 30px;background:var(--card2);color:var(--ink3)}
+.mc-flag.on{background:var(--gold);color:#fff}
+@media(max-width:760px){.moncard .sprite{width:100px!important;height:100px!important}.moncard .sprite img{width:90px!important;height:90px!important}}

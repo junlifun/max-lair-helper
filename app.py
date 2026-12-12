@@ -50,7 +50,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.3.18"     # 启动日志和界面右上角都会显示
+APP_VERSION = "0.3.18-v1"     # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -1621,7 +1621,7 @@ class Api:
         return {"ok": True, "added": added, "profiles": rows}
 
     def export_preset(self, profile: dict[str, Any]) -> dict[str, Any]:
-        """弹出保存对话框，让用户选择导出位置。"""
+        """用 pywebview 的原生保存对话框导出；不用 tkinter（打包运行时缺 Tcl 数据）。"""
         import json as _json
         import re as _re
         if not isinstance(profile, dict) or not profile:
@@ -1633,25 +1633,22 @@ class Api:
         initial = Path.home() / "Downloads"
         if not initial.is_dir():
             initial = Path.home()
-        path = ""
         try:
-            import tkinter as tk
-            from tkinter import filedialog
-            root = tk.Tk()
-            root.withdraw()
-            try:
-                root.attributes("-topmost", True)
-            except Exception:
-                pass
-            path = filedialog.asksaveasfilename(
-                parent=root, title="导出宝可梦预设",
-                initialdir=str(initial), initialfile=filename,
-                defaultextension=".json",
-                filetypes=[("JSON 文件", "*.json"), ("所有文件", "*.*")],
-            ) or ""
-            root.destroy()
+            import webview
+            wins = getattr(webview, "windows", None) or []
+            win = wins[0] if wins else globals().get("_APP_WINDOW")
+            if win is None:
+                return {"ok": False, "error": "窗口还没准备好，稍后再试"}
+            result = win.create_file_dialog(
+                webview.SAVE_DIALOG, directory=str(initial),
+                save_filename=filename,
+                file_types=("JSON 文件 (*.json)", "所有文件 (*.*)"),
+            )
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": f"打开保存对话框失败：{exc}"}
+        if not result:
+            return {"ok": False, "cancelled": True}
+        path = result[0] if isinstance(result, (list, tuple)) else str(result)
         if not path:
             return {"ok": False, "cancelled": True}
         try:
@@ -2550,6 +2547,7 @@ def main() -> None:
         window = webview.create_window(WINDOW_TITLE, html=SPLASH, width=1217, height=877,
                                        min_size=(420, 300))
         state["window"] = window
+        globals()["_APP_WINDOW"] = window
         try:
             window.events.resized += lambda *_: _clamp_window(window)
         except Exception:
