@@ -55,6 +55,19 @@
       "file": "pokemon/0793-虚吾伊德/sp793-route.json"
     },
     {
+      "route_id": "sp794-route",
+      "species": 794,
+      "name": "爆肌蚊",
+      "boss": "爆肌蚊",
+      "seed": "A923B0E7F1620244",
+      "author": "JunLi",
+      "version": 1,
+      "updated": "2026-12-12",
+      "active": true,
+      "notes": "",
+      "file": "pokemon/0794-爆肌蚊/sp794-route.json"
+    },
+    {
       "route_id": "sp798-route",
       "species": 798,
       "name": "纸御剑",

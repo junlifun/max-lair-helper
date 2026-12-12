@@ -1,0 +1,132 @@
+{
+  "en": "Buzzwole",
+  "final": {
+    "ball_dir": "left",
+    "ball_name": "究极球",
+    "capture": "ball",
+    "dynamax": false,
+    "move": 3,
+    "move_mode": "fixed"
+  },
+  "name": "爆肌蚊",
+  "nodes": [
+    {
+      "ball_dir": "right",
+      "ball_name": "精灵球",
+      "capture": "skip",
+      "dynamax": true,
+      "encounter": 528,
+      "index": 1,
+      "move": 3,
+      "move_mode": "fixed",
+      "npc_bag": {
+        "ban": [
+          "一般宝石",
+          "青草种子",
+          "薄雾种子",
+          "电气种子",
+          "精神种子",
+          "苹野果"
+        ],
+        "mode": "skip",
+        "priority": [
+          "生命宝珠",
+          "达人带",
+          "吃剩的东西",
+          "气势披带",
+          "弱点保险",
+          "进化奇石"
+        ]
+      },
+      "npc_researcher": "none",
+      "route": 2,
+      "swap_after": false
+    },
+    {
+      "ball_dir": "right",
+      "ball_name": "精灵球",
+      "capture": "skip",
+      "dynamax": false,
+      "encounter": 701,
+      "index": 2,
+      "move": 1,
+      "move_mode": "fixed",
+      "npc_bag": {
+        "ban": [
+          "一般宝石",
+          "青草种子",
+          "薄雾种子",
+          "电气种子",
+          "精神种子",
+          "苹野果"
+        ],
+        "mode": "none",
+        "priority": [
+          "生命宝珠",
+          "达人带",
+          "吃剩的东西",
+          "气势披带",
+          "弱点保险",
+          "进化奇石"
+        ]
+      },
+      "npc_researcher": "none",
+      "route": 2,
+      "swap_after": false
+    },
+    {
+      "ball_dir": "right",
+      "ball_name": "精灵球",
+      "capture": "skip",
+      "dynamax": false,
+      "encounter": 123,
+      "index": 3,
+      "move": 3,
+      "move_mode": "fixed",
+      "npc_bag": {
+        "ban": [
+          "一般宝石",
+          "青草种子",
+          "薄雾种子",
+          "电气种子",
+          "精神种子",
+          "苹野果"
+        ],
+        "mode": "none",
+        "priority": [
+          "生命宝珠",
+          "达人带",
+          "吃剩的东西",
+          "气势披带",
+          "弱点保险",
+          "进化奇石"
+        ]
+      },
+      "npc_researcher": "none",
+      "route": 1,
+      "swap_after": false
+    }
+  ],
+  "notes": "",
+  "rental": 3,
+  "retry": {
+    "max": 0,
+    "on_fail": true
+  },
+  "route_id": "sp794-route",
+  "seed": "A923B0E7F1620244",
+  "settle": {
+    "take": "shiny"
+  },
+  "shiny": {
+    "legend": "stop",
+    "road": "keep"
+  },
+  "species": 794,
+  "id": "sp794-route",
+  "boss": "爆肌蚊",
+  "author": "JunLi",
+  "version": 1,
+  "updated": "2026-12-12",
+  "active": true
+}
