@@ -1679,48 +1679,6 @@ if ($("#mgrid")) {
   });
 }
 
-let _quickPop = null;
-function closeQuickPicker() {
-  if (_quickPop) { _quickPop.remove(); _quickPop = null; }
-}
-function openQuickPicker(anchor) {
-  closeQuickPicker();
-  const rows = (S.profiles || []).filter((p) => {
-    const hasRoute = !!String(p.route_id || "").trim() || !!String(p.seed || "").trim();
-    return hasRoute && !String(p.shiny_mark || "").trim();
-  });
-  if (!rows.length) { toast("没有「已有路线且未标记闪光」的宝可梦", true); return; }
-  const box = document.createElement("div");
-  box.className = "quickpick";
-  box.innerHTML = `<div class="qphead"><b>快速切换</b><span>已有路线 · 未标记闪光</span></div>
-    <div class="qpgrid">` + rows.map((p) => `
-      <button type="button" class="qpitem${p.id === S.currentId ? " on" : ""}" data-qid="${esc(p.id)}">
-        <span class="qpav" style="${tileStyle(TYPES[p.species] || [])}">${spriteImg(p.species, p.name[0])}</span>
-        <span class="qpt"><b>${esc(p.name)}</b><i>#${p.species}${p.seed ? " · " + esc(String(p.seed).slice(0, 12)) : ""}</i></span>
-      </button>`).join("") + `</div>`;
-  document.body.appendChild(box);
-  const r = anchor ? anchor.getBoundingClientRect() : { left: 80, bottom: 100, top: 100 };
-  const w = Math.min(box.offsetWidth || 440, window.innerWidth - 24);
-  const left = Math.max(12, Math.min(r.left, window.innerWidth - w - 12));
-  let top = r.bottom + 8;
-  if (top + box.offsetHeight > window.innerHeight - 12) top = Math.max(12, r.top - box.offsetHeight - 8);
-  box.style.left = left + "px";
-  box.style.top = top + "px";
-  requestAnimationFrame(() => box.classList.add("show"));
-  _quickPop = box;
-  box.addEventListener("click", (ev) => {
-    const item = ev.target.closest("[data-qid]");
-    if (!item) return;
-    pickProfile(item.dataset.qid);
-    closeQuickPicker();
-  });
-}
-document.addEventListener("click", (ev) => {
-  if (_quickPop && !ev.target.closest(".quickpick") && !ev.target.closest("[data-switch]")) closeQuickPicker();
-}, true);
-document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeQuickPicker(); });
-document.addEventListener("scroll", () => closeQuickPicker(), true);
-
 /* 打开某只的配置抽屉（不改变当前上阵） */
 function openCfgFor(id) {
   if (S.editingId === id && $("#cfgDrawer") && !$("#cfgDrawer").hidden) {
