@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tkinter as tk
@@ -164,19 +165,35 @@ class App:
 
     def add_dialog(self) -> None:
         dlg = tk.Toplevel(self.root)
-        dlg.title("新增 / 替换路线")
-        dlg.geometry("620x420")
+        dlg.title("新增 / 批量上传路线")
+        dlg.geometry("780x720")
+        dlg.minsize(680, 600)
+        dlg.resizable(True, True)
         dlg.transient(self.root)
         dlg.grab_set()
-        frm = ttk.Frame(dlg, padding=14)
-        frm.pack(fill="both", expand=True)
-        vars = {k: tk.StringVar() for k in ("file", "id", "name", "author")}
-        replace = tk.BooleanVar(value=False)
 
-        ttk.Label(frm, text="路线来源：程序「导出方案」得到的 JSON，或手写的路线 JSON。",
+        # 内容较多，放进可滚动区域，避免小屏/缩放时被截断
+        shell = ttk.Frame(dlg)
+        shell.pack(fill="both", expand=True)
+        canvas = tk.Canvas(shell, highlightthickness=0)
+        ysb = ttk.Scrollbar(shell, orient="vertical", command=canvas.yview)
+        frm = ttk.Frame(canvas, padding=16)
+        win = canvas.create_window((0, 0), window=frm, anchor="nw")
+        canvas.configure(yscrollcommand=ysb.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        ysb.pack(side="right", fill="y")
+        frm.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win, width=e.width))
+
+        vars = {k: tk.StringVar() for k in ("file", "id", "name", "author")}
+        vars["author"].set("JunLi")
+        replace = tk.BooleanVar(value=False)
+        selected: list[str] = []
+
+        ttk.Label(frm, text="路线来源：程序「导出方案」得到的 JSON，或手写的路线 JSON。支持一次选多个。",
                   foreground="#555").pack(anchor="w", pady=(0, 2))
         ttk.Label(frm, text="上传时自动去掉：已刷次数、闪光统计、手动闪光标记、私人更新时间和旧版 ball_right。",
-                  foreground="#8A6D1D", wraplength=560).pack(anchor="w", pady=(0, 6))
+                  foreground="#8A6D1D", wraplength=700).pack(anchor="w", pady=(0, 6))
 
         def row(label: str, key: str, browse=False, hint: str = ""):
             ttk.Label(frm, text=label).pack(anchor="w", pady=(8, 2))
@@ -184,41 +201,93 @@ class App:
             box.pack(fill="x")
             ttk.Entry(box, textvariable=vars[key]).pack(side="left", fill="x", expand=True)
             if browse:
-                ttk.Button(box, text="选择…", command=lambda: browse_file(key)).pack(side="left", padx=(6, 0))
+                ttk.Button(box, text="选择多个…", command=browse_file).pack(side="left", padx=(6, 0))
             if hint:
-                ttk.Label(frm, text=hint, foreground="#777").pack(anchor="w", pady=(2, 0))
+                ttk.Label(frm, text=hint, foreground="#777", wraplength=700).pack(anchor="w", pady=(2, 0))
 
-        def browse_file(key: str):
-            p = filedialog.askopenfilename(
-                parent=dlg, title="选择路线 JSON / 导出的方案 JSON",
+        def browse_file():
+            paths = filedialog.askopenfilenames(
+                parent=dlg, title="选择路线 JSON / 导出的方案 JSON（可多选）",
                 filetypes=[("JSON", "*.json"), ("所有文件", "*.*")],
             )
-            if p:
-                vars[key].set(p)
-                try:
-                    data = json.loads(Path(p).read_text(encoding="utf-8-sig"))
-                    if not vars["name"].get():
-                        vars["name"].set(str(data.get("name") or ""))
-                    if not vars["id"].get():
-                        vars["id"].set(str(data.get("route_id") or ""))
-                except Exception:
-                    pass
+            if not paths:
+                return
+            selected[:] = list(paths)
+            vars["file"].set(str(paths[0]) if len(paths) == 1 else f"已选择 {len(paths)} 个文件")
+            try:
+                data = json.loads(Path(paths[0]).read_text(encoding="utf-8-sig"))
+                if len(paths) == 1 and not vars["name"].get():
+                    vars["name"].set(str(data.get("name") or ""))
+                if len(paths) == 1 and not vars["id"].get():
+                    vars["id"].set(str(data.get("route_id") or ""))
+            except Exception:
+                pass
 
-        row("路线文件", "file", True, "点「选择…」选一个 .json 文件")
-        row("路线 ID（可留空）", "id", hint="英文/数字唯一标识，例如 zygarde-01；留空自动生成")
-        row("路线显示名", "name", hint="显示在路线库里的名字，例如「基格尔德 · 稳定路线」")
-        row("作者", "author", hint="例如 JunLi；可留空")
+        row("路线文件", "file", True, "单条：选 1 个；批量：一次选多个，下面会显示数量")
+        row("路线 ID（可留空）", "id", hint="路线唯一标识，不是图鉴号。用于判断重复/更新；例如 kartana-01。批量时留空，自动生成。")
+        row("路线显示名", "name", hint="给别人看的名字，例如「纸御剑 · 稳定路线」。批量时留空会使用文件自己的名字。")
+        row("作者", "author", hint="默认 JunLi；可修改")
         ttk.Label(frm, text="备注").pack(anchor="w", pady=(8, 2))
-        ttk.Label(frm, text="会随路线文件上传；下载后显示在路线详情里。", foreground="#777").pack(anchor="w", pady=(0, 2))
-        notes = tk.Text(frm, height=6, wrap="word")
-        notes.pack(fill="both", expand=True)
-        ttk.Checkbutton(frm, text="route_id 已存在时替换", variable=replace).pack(anchor="w", pady=(8, 0))
+        ttk.Label(frm, text="会随路线上传；批量时填写会应用到全部。", foreground="#777").pack(anchor="w", pady=(0, 2))
+        notes = tk.Text(frm, height=5, wrap="word")
+        notes.pack(fill="x", expand=False)
+        ttk.Checkbutton(frm, text="route_id 已存在时替换（仅单条）", variable=replace).pack(anchor="w", pady=(8, 0))
+
+        def next_id(path: str, used: set[str]) -> str:
+            try:
+                data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+            except Exception:
+                data = {}
+            base = str(data.get("route_id") or "").strip()
+            if not base:
+                sp = int(data.get("species") or 0)
+                nm = re.sub(r"[^0-9A-Za-z_-]+", "-", str(data.get("name") or "route")).strip("-").lower()
+                base = f"sp{sp}-{nm[:28] or 'route'}"
+            cand, n = base, 2
+            while cand in used:
+                cand = f"{base}-{n}"
+                n += 1
+            used.add(cand)
+            return cand
+
+        def do_one(path: str, rid: str, name: str, author: str, note: str, repl: bool) -> tuple[bool, str]:
+            args = ["add", "--input", path, "--id", rid]
+            if name:
+                args += ["--name", name]
+            if author:
+                args += ["--author", author]
+            if note:
+                args += ["--notes", note]
+            if repl:
+                args.append("--replace")
+            return run_cli(*args)
 
         def ok():
-            path = vars["file"].get().strip()
-            if not path:
+            files = list(selected) if selected else ([vars["file"].get().strip()] if vars["file"].get().strip() else [])
+            if not files or not Path(files[0]).is_file():
                 messagebox.showwarning("缺少文件", "请选择路线 JSON", parent=dlg)
                 return
+            if len(files) > 1:
+                if replace.get():
+                    messagebox.showinfo("批量模式", "批量上传不会替换已有路线，重复 ID 会自动加后缀。", parent=dlg)
+                used = {str(x.get("route_id") or "") for x in load_index().get("routes", [])}
+                failures = []
+                for path in files:
+                    rid = next_id(path, used)
+                    good, out = do_one(path, rid, vars["name"].get().strip(),
+                                       vars["author"].get().strip(),
+                                       notes.get("1.0", "end").strip(), False)
+                    self.log_write(out or f"{Path(path).name}: {'成功' if good else '失败'}")
+                    if not good:
+                        failures.append(f"{Path(path).name}: {out[:120]}")
+                self.refresh()
+                if failures:
+                    messagebox.showerror("批量上传部分失败", "\n".join(failures[:8]), parent=dlg)
+                else:
+                    messagebox.showinfo("批量上传完成", f"已上传 {len(files)} 条路线", parent=dlg)
+                    dlg.destroy()
+                return
+            path = files[0]
             args = ["add", "--input", path]
             if vars["id"].get().strip():
                 args += ["--id", vars["id"].get().strip()]
@@ -240,7 +309,7 @@ class App:
 
         acts = ttk.Frame(frm)
         acts.pack(fill="x", pady=(12, 0))
-        ttk.Button(acts, text="保存", command=ok).pack(side="right")
+        ttk.Button(acts, text="保存 / 批量上传", command=ok).pack(side="right")
         ttk.Button(acts, text="取消", command=dlg.destroy).pack(side="right", padx=(0, 8))
 
     def delete_selected(self) -> None:

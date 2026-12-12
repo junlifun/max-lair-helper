@@ -225,7 +225,7 @@ def main() -> None:
     p.add_argument("--input", required=True, help="导出方案或路线 JSON")
     p.add_argument("--id", help="稳定 route_id；不填自动生成")
     p.add_argument("--name", help="路线显示名")
-    p.add_argument("--author", default="", help="作者")
+    p.add_argument("--author", default="JunLi", help="作者（默认 JunLi）")
     p.add_argument("--notes", help="备注（覆盖输入文件里的 notes）")
     p.add_argument("--replace", action="store_true", help="route_id 已存在时替换")
     p.set_defaults(func=cmd_add)
