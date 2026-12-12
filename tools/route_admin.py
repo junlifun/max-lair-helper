@@ -21,6 +21,13 @@ import sys
 import time
 from pathlib import Path
 
+# Windows 控制台默认 GBK；路线名里的「・」等字符会导致打印报错，统一用 UTF-8。
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 ROOT = Path(__file__).resolve().parents[1]
 ROUTES = ROOT / "routes"
 INDEX = ROUTES / "index.json"

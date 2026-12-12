@@ -31,9 +31,13 @@ def python_exe() -> str:
 
 def run_cli(*args: str) -> tuple[bool, str]:
     try:
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUTF8"] = "1"
         p = subprocess.run(
             [python_exe(), str(CLI), *args], cwd=str(ROOT),
             capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except Exception as exc:  # noqa: BLE001
@@ -166,9 +170,17 @@ class App:
     def add_dialog(self) -> None:
         dlg = tk.Toplevel(self.root)
         dlg.title("新增 / 批量上传路线")
-        dlg.geometry("780x720")
+        # 先按屏幕给一个足够大的尺寸；Windows 下再最大化，避免高分屏缩放后内容被截断。
+        sw, sh = dlg.winfo_screenwidth(), dlg.winfo_screenheight()
+        dlg.geometry(f"{min(900, max(700, sw - 120))}x{min(840, max(620, sh - 100))}")
         dlg.minsize(680, 600)
         dlg.resizable(True, True)
+        def _maximize():
+            try:
+                dlg.state("zoomed")
+            except tk.TclError:
+                pass
+        dlg.after(30, _maximize)
         dlg.transient(self.root)
         dlg.grab_set()
 
@@ -279,7 +291,7 @@ class App:
                                        notes.get("1.0", "end").strip(), False)
                     self.log_write(out or f"{Path(path).name}: {'成功' if good else '失败'}")
                     if not good:
-                        failures.append(f"{Path(path).name}: {out[:120]}")
+                        failures.append(f"{Path(path).name}: {out[:500]}")
                 self.refresh()
                 if failures:
                     messagebox.showerror("批量上传部分失败", "\n".join(failures[:8]), parent=dlg)
