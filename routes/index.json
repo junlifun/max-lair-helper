@@ -1,5 +1,71 @@
-﻿{
-  "schema": 1,
-  "updated": "2026-12-10",
-  "routes": []
+{
+  "schema": 2,
+  "updated": "2026-12-12",
+  "routes": [
+    {
+      "route_id": "sp718-route",
+      "species": 718,
+      "name": "基格尔德",
+      "boss": "基格尔德",
+      "seed": "034D15587BD9B562",
+      "author": "JunLi",
+      "version": 1,
+      "updated": "2026-12-12",
+      "active": true,
+      "notes": "已验证可用",
+      "file": "pokemon/0718-基格尔德/sp718-route.json"
+    },
+    {
+      "route_id": "sp787-route",
+      "species": 787,
+      "name": "卡璞・哞哞",
+      "boss": "卡璞・哞哞",
+      "seed": "D087EBCF60829C29",
+      "author": "JunLi",
+      "version": 1,
+      "updated": "2026-12-12",
+      "active": true,
+      "notes": "已验证可用",
+      "file": "pokemon/0787-卡璞・哞哞/sp787-route.json"
+    },
+    {
+      "route_id": "sp792-route",
+      "species": 792,
+      "name": "露奈雅拉",
+      "boss": "露奈雅拉",
+      "seed": "8733786CF07305D2",
+      "author": "JunLi",
+      "version": 1,
+      "updated": "2026-12-12",
+      "active": true,
+      "notes": "已验证可用",
+      "file": "pokemon/0792-露奈雅拉/sp792-route.json"
+    },
+    {
+      "route_id": "sp793-route",
+      "species": 793,
+      "name": "虚吾伊德",
+      "boss": "虚吾伊德",
+      "seed": "F6B628FA2F5E5863",
+      "author": "JunLi",
+      "version": 1,
+      "updated": "2026-12-12",
+      "active": true,
+      "notes": "已验证可用",
+      "file": "pokemon/0793-虚吾伊德/sp793-route.json"
+    },
+    {
+      "route_id": "sp798-route",
+      "species": 798,
+      "name": "纸御剑",
+      "boss": "纸御剑",
+      "seed": "9A46B928CD0DB142",
+      "author": "JunLi",
+      "version": 1,
+      "updated": "2026-12-12",
+      "active": true,
+      "notes": "已验证可用",
+      "file": "pokemon/0798-纸御剑/sp798-route.json"
+    }
+  ]
 }

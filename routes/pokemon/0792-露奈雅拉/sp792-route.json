@@ -1,0 +1,132 @@
+{
+  "en": "Lunala",
+  "final": {
+    "ball_dir": "right",
+    "ball_name": "月亮球",
+    "capture": "ball",
+    "dynamax": true,
+    "move": 1,
+    "move_mode": "fixed"
+  },
+  "name": "露奈雅拉",
+  "nodes": [
+    {
+      "ball_dir": "right",
+      "ball_name": "精灵球",
+      "capture": "ball",
+      "dynamax": false,
+      "encounter": 105,
+      "index": 1,
+      "move": 1,
+      "move_mode": "fixed",
+      "npc_bag": {
+        "ban": [
+          "一般宝石",
+          "青草种子",
+          "薄雾种子",
+          "电气种子",
+          "精神种子",
+          "苹野果"
+        ],
+        "mode": "none",
+        "priority": [
+          "生命宝珠",
+          "达人带",
+          "吃剩的东西",
+          "气势披带",
+          "弱点保险",
+          "进化奇石"
+        ]
+      },
+      "npc_researcher": "keep",
+      "route": 1,
+      "swap_after": false
+    },
+    {
+      "ball_dir": "right",
+      "ball_name": "精灵球",
+      "capture": "ball",
+      "dynamax": false,
+      "encounter": 873,
+      "index": 2,
+      "move": 1,
+      "move_mode": "fixed",
+      "npc_bag": {
+        "ban": [
+          "一般宝石",
+          "青草种子",
+          "薄雾种子",
+          "电气种子",
+          "精神种子",
+          "苹野果"
+        ],
+        "mode": "none",
+        "priority": [
+          "生命宝珠",
+          "达人带",
+          "吃剩的东西",
+          "气势披带",
+          "弱点保险",
+          "进化奇石"
+        ]
+      },
+      "npc_researcher": "none",
+      "route": 1,
+      "swap_after": false
+    },
+    {
+      "ball_dir": "right",
+      "ball_name": "精灵球",
+      "capture": "ball",
+      "dynamax": false,
+      "encounter": 760,
+      "index": 3,
+      "move": 3,
+      "move_mode": "fixed",
+      "npc_bag": {
+        "ban": [
+          "一般宝石",
+          "青草种子",
+          "薄雾种子",
+          "电气种子",
+          "精神种子",
+          "苹野果"
+        ],
+        "mode": "none",
+        "priority": [
+          "生命宝珠",
+          "达人带",
+          "吃剩的东西",
+          "气势披带",
+          "弱点保险",
+          "进化奇石"
+        ]
+      },
+      "npc_researcher": "none",
+      "route": 1,
+      "swap_after": false
+    }
+  ],
+  "notes": "已验证可用",
+  "rental": 2,
+  "retry": {
+    "max": 0,
+    "on_fail": true
+  },
+  "route_id": "sp792-route",
+  "seed": "8733786CF07305D2",
+  "settle": {
+    "take": "shiny"
+  },
+  "shiny": {
+    "legend": "stop",
+    "road": "keep"
+  },
+  "species": 792,
+  "id": "sp792-route",
+  "boss": "露奈雅拉",
+  "author": "JunLi",
+  "version": 1,
+  "updated": "2026-12-12",
+  "active": true
+}
