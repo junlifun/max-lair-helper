@@ -3585,3 +3585,53 @@ html[data-theme="dark"] #page-run .pacts{background:rgba(27,34,43,.95)}
 #page-run .runactions .pacts .sub{flex:0 0 92px!important;height:46px!important;min-width:0!important;padding:0!important}
 html[data-theme="dark"] #page-run .runactions .pacts{background:transparent!important}
 @media(max-width:760px){#page-run .runactions{padding:10px!important}}
+
+
+/* 路线库左侧：头像图标网格 */
+.route-list{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px!important;
+  align-content:start;padding:10px!important}
+.route-mon-block{display:contents}
+.route-mon.route-tile{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;
+  gap:3px;padding:10px 6px 8px;border-radius:12px;background:var(--card);text-align:center;
+  box-shadow:inset 0 0 0 1px var(--line);position:relative;min-width:0}
+.route-mon.route-tile:hover,.route-mon.route-tile.on{background:var(--blue-l);box-shadow:inset 0 0 0 1px rgba(47,107,196,.35)}
+.route-mon.route-tile .rm-av{width:56px;height:56px;border-radius:10px;background:var(--card2)}
+.route-mon.route-tile .rm-av img{width:56px;height:56px}
+.route-mon.route-tile .rm-name{font-size:11.5px;font-weight:900;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.route-mon.route-tile .rm-count{font-style:normal;font-size:9.5px;color:var(--ink3)}
+.route-mon.route-tile.is-shiny .rm-name{color:#9A6B00}
+.route-mon.route-tile .rm-star{position:absolute;right:7px;top:7px;font-size:12px}
+
+
+/* 配置弹窗：更大 + 上下淡入淡出 */
+.cfgdrawer{width:min(1500px,96vw)!important;height:min(1100px,94vh)!important}
+.cfgdrawer.closing{animation:cfgModalOut .18s ease both!important}
+@keyframes cfgModalOut{from{opacity:1;transform:translate(-50%,-50%) scale(1)}to{opacity:0;transform:translate(-50%,-46%) scale(.99)}}
+.cfgmask.closing{animation:maskOut .18s ease both}
+@keyframes maskOut{to{opacity:0}}
+
+/* 路线库弹窗：上下淡入淡出 */
+.route-overlay{opacity:0;transition:opacity .18s var(--ease)}
+.route-overlay.show{opacity:1}
+.route-overlay[hidden]{display:none!important}
+.route-dialog{transform:translateY(16px);opacity:0;transition:transform .2s var(--ease),opacity .2s var(--ease)}
+.route-overlay.show .route-dialog{transform:none;opacity:1}
+.route-overlay.closing{opacity:0}
+.route-overlay.closing .route-dialog{transform:translateY(14px);opacity:0}
+
+/* 卡片刷新不重播入场；已闪只做轻微底色区分 */
+.monsgrid.no-anim .moncard{animation:none!important}
+.monsgrid.no-anim .moncard.just-picked{animation:pickFlash .7s var(--ease) backwards!important}
+.moncard.is-shiny{background:linear-gradient(180deg,#FFFDF6,#FFF8E8)!important;
+  box-shadow:inset 0 0 0 1px rgba(210,160,34,.42),var(--sh)!important}
+.moncard.is-shiny:hover{box-shadow:inset 0 0 0 1px rgba(210,160,34,.55),0 16px 30px rgba(20,23,28,.12)!important}
+html[data-theme="dark"] .moncard.is-shiny{background:linear-gradient(180deg,#28251C,#211F18)!important;
+  box-shadow:inset 0 0 0 1px rgba(232,181,58,.34)!important}
+.moncard .mc-stats{font-size:12px!important;gap:12px!important}
+.moncard .mc-stats b{font-size:14px!important}
+
+/* 路线库左侧图标、名字在下、路线数在下 */
+.route-list{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+.route-mon.route-tile .rm-av{width:64px!important;height:64px!important}
+.route-mon.route-tile .rm-av img{width:64px!important;height:64px!important}
+.route-mon.route-tile .rm-name{font-size:12px!important}

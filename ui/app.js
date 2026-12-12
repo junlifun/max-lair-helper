@@ -1313,17 +1313,27 @@ S.routeCurrent = "";
 S.routeSpecies = "";
 S.routeCache = {};
 
+let _routeCloseTimer = 0;
 async function openRouteLib() {
   const modal = document.getElementById("routeLib");
   if (!modal) return;
+  clearTimeout(_routeCloseTimer);
+  modal.classList.remove("closing");
   modal.hidden = false;
+  requestAnimationFrame(() => modal.classList.add("show"));
   await loadProfiles();
   await refreshRouteLib();
 }
 
 function closeRouteLib() {
   const modal = document.getElementById("routeLib");
-  if (modal) modal.hidden = true;
+  if (!modal || modal.hidden) return;
+  modal.classList.remove("show");
+  modal.classList.add("closing");
+  _routeCloseTimer = setTimeout(() => {
+    modal.hidden = true;
+    modal.classList.remove("closing");
+  }, 180);
 }
 
 async function refreshRouteLib() {
@@ -1393,9 +1403,10 @@ function renderRouteList() {
   list.innerHTML = rows.map(([sp, info]) => {
     const routes = by.get(sp) || [];
     const open = String(sp) === String(S.routeSpecies);
-    return `<button type="button" class="route-mon${open ? " on" : ""}${info.mark ? " is-shiny" : ""}" data-rsp="${sp}">
+    return `<button type="button" class="route-mon route-tile${open ? " on" : ""}${info.mark ? " is-shiny" : ""}" data-rsp="${sp}">
         <span class="rm-av">${spriteImg(sp, String(info.name || sp).slice(0, 1))}</span>
-        <span class="rm-t"><b>${esc(info.name)}</b><i>#${sp} · ${routes.length} 条</i></span>
+        <b class="rm-name">${esc(info.name)}</b>
+        <i class="rm-count">${routes.length} 条路线</i>
         ${info.mark ? '<span class="rm-star">★</span>' : ""}
       </button>`;
   }).join("");
@@ -1599,9 +1610,10 @@ function loadProfilesIfNeeded() {
 /* 宝可梦页：图鉴墙（图标 + 名字铺满，点卡片进配置抽屉） */
 S.monFilter = S.monFilter || "all";
 
-function renderMons() {
+function renderMons(animate = true) {
   const grid = $("#mgrid");
   if (!grid) return;
+  grid.classList.toggle("no-anim", !animate);
   const q = ($("#monSearch").value || "").trim().toLowerCase();
   const f = S.monFilter || "all";
   S.profiles.forEach((p) => { if (!p.stats) p.stats = {}; });
@@ -1642,7 +1654,6 @@ function renderMons() {
           ${isCur ? `<span class="mc-cur">当前</span>` : ""}
           <span class="sprite" style="${tileStyle(t)}">${spriteImg(p.species, p.name[0])}</span>
           <span class="mc-name">${esc(p.name)}</span>
-          <span class="mc-no">#${p.species}</span>
           <span class="mc-stats"><span><b>${runs}</b> 趟</span><span class="sh"><b>${sh}</b> 闪</span>${presetN > 1 ? `<span class="pc">${presetN} 套</span>` : ""}</span>
           <span class="mc-seed${String(p.seed || "").trim() ? " on" : ""}"></span>
           <span class="mc-acts">
@@ -1689,7 +1700,7 @@ function openCfgFor(id) {
   S.editingId = id;
   S.current = null;
   S.dirty = false;
-  renderMons();
+  $$(".moncard").forEach((card) => card.classList.toggle("is-editing", card.dataset.id === id));
   renderPresets();
   renderPlan();
   openCfg();
@@ -1702,7 +1713,7 @@ function pickProfile(id) {
   if (S.currentId === id) { toast(`${p.name} 已经是当前上阵`); return; }
   S.currentId = id;
   try { localStorage.setItem("gd_active", id); } catch (e) { /* 忽略 */ }
-  renderMons();
+  renderMons(false);
   try { renderChrome(S.state || {}); } catch (e) { /* 忽略 */ }
   try { renderRun(S.state || {}); } catch (e) { /* 忽略 */ }
   const el = document.querySelector(`.moncard[data-id="${id}"]`);
@@ -1725,7 +1736,7 @@ async function toggleShinyMark(id) {
       if (i >= 0) S.profiles[i] = { ...S.profiles[i], shiny_mark: item.shiny_mark };
     }
     if (S.current && S.current.id === id) S.current.shiny_mark = item.shiny_mark;
-    renderMons();
+    renderMons(false);
     toast(on ? `已标记 ${p.name} 出闪` : `已取消 ${p.name} 的标记`);
   } catch (e) {
     toast("标记没存上：" + e.message, true);
@@ -1739,7 +1750,9 @@ function selectProfile(id) { openCfgFor(id); }
 function openCfg() {
   const d = $("#cfgDrawer"), m = $("#cfgMask");
   if (!d) return;
-  if (m) m.hidden = false;
+  clearTimeout(S._cfgCloseTimer);
+  d.classList.remove("closing");
+  if (m) { m.hidden = false; m.classList.remove("closing"); }
   d.hidden = false;
   d.setAttribute("aria-hidden", "false");
   requestAnimationFrame(() => d.classList.add("open"));
@@ -1747,11 +1760,16 @@ function openCfg() {
 
 function closeCfg() {
   const d = $("#cfgDrawer"), m = $("#cfgMask");
-  if (!d) return;
+  if (!d || d.hidden) return;
   d.classList.remove("open");
+  d.classList.add("closing");
+  if (m) m.classList.add("closing");
   d.setAttribute("aria-hidden", "true");
-  d.hidden = true;
-  if (m) m.hidden = true;
+  S._cfgCloseTimer = setTimeout(() => {
+    d.hidden = true;
+    d.classList.remove("closing");
+    if (m) { m.hidden = true; m.classList.remove("closing"); }
+  }, 180);
 }
 
 if ($("#btnCfgClose")) $("#btnCfgClose").addEventListener("click", closeCfg);
@@ -1836,7 +1854,7 @@ async function presetNew() {
     S.editingId = item.id;
     S.current = JSON.parse(JSON.stringify(S.profiles.find((x) => x.id === item.id) || item));
     S.dirty = false;
-    renderMons(); renderPresets(); renderPlan();
+    renderMons(false); renderPresets(); renderPlan();
     toast("已新建一套预设（改动后记得保存）");
   } catch (e) { toast("新建失败：" + e.message, true); }
 }
@@ -2379,7 +2397,7 @@ $("#btnSavePlan").addEventListener("click", async () => {
     $("#planDirty").textContent = "已保存";
     $("#planFoot").textContent = `上次保存：${(saved && saved.updated) || "刚刚"}`;
     $("#btnSavePlan").disabled = true;
-    renderMons();
+    renderMons(false);
     renderPresets();
     toast("方案已保存（下一趟生效）");
   } catch (err) { toast(err.message, true); }
