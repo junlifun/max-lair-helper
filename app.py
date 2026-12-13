@@ -50,7 +50,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.4.0"      # 启动日志和界面右上角都会显示
+APP_VERSION = "0.4.1"      # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -434,6 +434,15 @@ class Api:
 
     def update_install(self) -> dict[str, Any]:
         return self.updater.install()
+
+    def update_pause(self) -> dict[str, Any]:
+        return self.updater.pause()
+
+    def update_resume(self) -> dict[str, Any]:
+        return self.updater.resume()
+
+    def update_cancel(self) -> dict[str, Any]:
+        return self.updater.cancel()
 
     def update_status(self) -> dict[str, Any]:
         return self.updater.status()

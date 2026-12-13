@@ -3902,10 +3902,12 @@ function setUpdatePanel(kind, title, meta, pct, hint, cls = "") {
   const h = document.getElementById("updateHint");
   const check = document.getElementById("btnUpdateCheck");
   const ins = document.getElementById("btnUpdateInstall");
+  const pause = document.getElementById("btnUpdatePause");
+  const stop = document.getElementById("btnUpdateStop");
   if (panel) panel.className = "updpanel " + cls;
   if (t) t.textContent = title;
   if (m) m.textContent = meta || "";
-  const showProgress = kind === "downloading" || kind === "installing";
+  const showProgress = ["downloading", "paused", "cancelling", "installing"].includes(kind);
   if (p) {
     p.hidden = !showProgress;
     p.textContent = showProgress && pct !== null && pct !== undefined ? `${Math.max(0, Math.min(100, Math.round(pct)))}%` : "";
@@ -3915,13 +3917,25 @@ function setUpdatePanel(kind, title, meta, pct, hint, cls = "") {
   if (bar) bar.style.width = `${Math.max(0, Math.min(100, Number(pct) || 0))}%`;
   if (h) h.textContent = hint || "";
   if (check) {
-    check.disabled = ["checking", "downloading", "installing"].includes(kind);
+    check.disabled = ["checking", "downloading", "paused", "cancelling", "installing"].includes(kind);
     check.textContent = kind === "checking" ? "检查中…" : "检查更新";
   }
   if (ins) {
     ins.disabled = kind !== "available";
     ins.textContent = kind === "downloading" ? "正在下载…"
+      : kind === "paused" ? "下载已暂停"
+      : kind === "cancelling" ? "正在停止…"
       : kind === "installing" ? "正在安装…" : "下载并安装";
+    ins.hidden = ["downloading", "paused", "cancelling", "installing"].includes(kind);
+  }
+  if (pause) {
+    pause.hidden = !["downloading", "paused"].includes(kind);
+    pause.disabled = kind === "cancelling";
+    pause.textContent = kind === "paused" ? "继续下载" : "暂停下载";
+  }
+  if (stop) {
+    stop.hidden = !["downloading", "paused", "cancelling"].includes(kind);
+    stop.disabled = kind === "cancelling";
   }
 }
 
@@ -3951,6 +3965,20 @@ async function refreshUpdateStatus() {
         `v${r.current} → v${r.latest}${mb ? " · " + mb : ""}`,
         pct, "请保持程序打开；下载完成后会自动退出、安装并重启。", "");
       S._updPoll = setTimeout(refreshUpdateStatus, 1000);
+      return;
+    }
+    if (r.status === "paused") {
+      const pct = Number(r.progress || 0);
+      setUpdatePanel("paused", "下载已暂停",
+        `v${r.current} → v${r.latest}${mb ? " · " + mb : ""}`,
+        pct, "可以继续下载，或停止下载后保留当前版本。", "");
+      return;
+    }
+    if (r.status === "cancelling") {
+      setUpdatePanel("cancelling", "正在停止下载",
+        `v${r.current} → v${r.latest}`, null,
+        "正在关闭下载连接…", "");
+      S._updPoll = setTimeout(refreshUpdateStatus, 800);
       return;
     }
     if (r.status === "installing") {
@@ -4054,6 +4082,31 @@ function bindUpdateButtons() {
     } catch (err) {
       setUpdatePanel("error", "开始下载失败", "", 0, String(err.message || err), "bad");
       toast("安装失败：" + err.message, true);
+    }
+  });
+  const pause = document.getElementById("btnUpdatePause");
+  if (pause) pause.addEventListener("click", async () => {
+    const resuming = pause.textContent.includes("继续");
+    try {
+      const r = await api(resuming ? "update_resume" : "update_pause");
+      if (r && r.ok === false) throw new Error(r.error || "操作失败");
+      await refreshUpdateStatus();
+    } catch (err) {
+      toast((resuming ? "继续下载失败：" : "暂停下载失败：") + err.message, true);
+    }
+  });
+  const stop = document.getElementById("btnUpdateStop");
+  if (stop) stop.addEventListener("click", async () => {
+    const yes = await askConfirm("停止下载更新", "停止本次更新下载？当前程序会继续运行，不会安装。", "停止下载", "继续下载");
+    if (!yes) return;
+    try {
+      const r = await api("update_cancel");
+      if (r && r.ok === false) throw new Error(r.error || "操作失败");
+      setUpdatePanel("cancelling", "正在停止下载", "", null, "正在关闭下载连接…", "");
+      await refreshUpdateStatus();
+      S._updPoll = setTimeout(refreshUpdateStatus, 800);
+    } catch (err) {
+      toast("停止下载失败：" + err.message, true);
     }
   });
 }

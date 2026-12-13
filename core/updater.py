@@ -30,6 +30,10 @@ APP_ITEMS = ("app.py", "launcher.py", "README.md", "LICENSE", "LICENSES.md", "AG
              "requirements.txt", "requirements-host.txt", "core", "ui", "resources", "docs")
 
 
+class UpdateCancelled(Exception):
+    """用户暂停后选择停止更新。"""
+
+
 def _ver(value: str) -> tuple[int, int, int, int]:
     """版本排序，支持本地测试版后缀。
 
@@ -62,9 +66,13 @@ class Updater:
         self._lock = threading.RLock()
         self._worker: threading.Thread | None = None
         self.on_shutdown: Callable[[str], Any] | None = None
+        self._pause_gate = threading.Event()
+        self._pause_gate.set()
+        self._cancel = threading.Event()
         self._state: dict[str, Any] = {"status": "idle", "error": "", "latest": "",
                                        "notes": "", "asset": None, "progress": 0,
-                                       "mode": "full", "incremental": False, "size": 0}
+                                       "mode": "full", "incremental": False, "size": 0,
+                                       "paused": False}
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -82,7 +90,9 @@ class Updater:
         return f"py{sys.version_info.major}{sys.version_info.minor}"
 
     def _manifest(self) -> dict[str, Any]:
-        req = urllib.request.Request(MANIFEST, headers={"User-Agent": UA})
+        # GitHub Release 资产会被 CDN 缓存；加时间戳避免刚发布的 update.json 仍读到旧版本。
+        url = f"{MANIFEST}?t={int(time.time())}"
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
         with urllib.request.urlopen(req, timeout=15) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"HTTP {resp.status}")
@@ -150,11 +160,42 @@ class Updater:
             if not asset:
                 return {"ok": False, "error": "请先检查更新"}
             mode = str(self._state.get("mode") or "full")
-            self._state.update({"status": "downloading", "progress": 0, "error": ""})
+            self._cancel.clear()
+            self._pause_gate.set()
+            self._state.update({"status": "downloading", "progress": 0, "error": "", "paused": False})
             self._worker = threading.Thread(target=self._run_install, args=(asset, mode),
                                             daemon=True, name="updater")
             self._worker.start()
         return {"ok": True}
+
+    def pause(self) -> dict[str, Any]:
+        with self._lock:
+            if not (self._worker and self._worker.is_alive()):
+                return {"ok": False, "error": "当前没有正在下载的更新"}
+            if self._state.get("status") != "downloading":
+                return {"ok": False, "error": "当前状态不能暂停"}
+            self._pause_gate.clear()
+            self._state.update({"status": "paused", "paused": True})
+        return {"ok": True, **self.status()}
+
+    def resume(self) -> dict[str, Any]:
+        with self._lock:
+            if not (self._worker and self._worker.is_alive()):
+                return {"ok": False, "error": "当前没有暂停的更新"}
+            if self._state.get("status") != "paused":
+                return {"ok": False, "error": "当前状态不能继续"}
+            self._pause_gate.set()
+            self._state.update({"status": "downloading", "paused": False})
+        return {"ok": True, **self.status()}
+
+    def cancel(self) -> dict[str, Any]:
+        with self._lock:
+            if not (self._worker and self._worker.is_alive()):
+                return {"ok": False, "error": "当前没有正在下载的更新"}
+            self._cancel.set()
+            self._pause_gate.set()
+            self._state.update({"status": "cancelling", "paused": False})
+        return {"ok": True, **self.status()}
 
     def _download(self, asset: dict[str, Any]) -> Path:
         url = str(asset.get("url") or "")
@@ -167,6 +208,13 @@ class Updater:
             total = int(resp.headers.get("Content-Length") or 0)
             got = 0
             while True:
+                if self._cancel.is_set():
+                    raise UpdateCancelled()
+                self._pause_gate.wait(timeout=0.3)
+                if self._cancel.is_set():
+                    raise UpdateCancelled()
+                if not self._pause_gate.is_set():
+                    continue
                 chunk = resp.read(256 * 1024)
                 if not chunk:
                     break
@@ -222,6 +270,13 @@ class Updater:
                     pass
             time.sleep(3)
             os._exit(0)
+        except UpdateCancelled:
+            with self._lock:
+                self._state.update({"status": "available", "progress": 0, "error": "", "paused": False})
+            try:
+                self.log("info", "更新下载已停止")
+            except Exception:  # noqa: BLE001
+                pass
         except Exception as exc:  # noqa: BLE001
             with self._lock:
                 self._state.update({"status": "error", "error": str(exc)[:200]})
