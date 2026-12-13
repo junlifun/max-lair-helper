@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated": "2026-12-12",
+  "updated": "2026-12-13",
   "routes": [
     {
       "route_id": "sp718-route",
@@ -23,9 +23,9 @@
       "seed": "D087EBCF60829C29",
       "author": "JunLi",
       "version": 1,
-      "updated": "2026-12-12",
+      "updated": "2026-12-13",
       "active": true,
-      "notes": "已验证可用",
+      "notes": "",
       "file": "pokemon/0787-卡璞・哞哞/sp787-route.json"
     },
     {
