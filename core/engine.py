@@ -2787,36 +2787,37 @@ class Engine:
         return ""
 
     def _pick_ball(self, target: str, direction: str = "right") -> bool:
-        """按指定方向逐颗读球名；指定球找不到就停，绝不用别的球顶替。
+        """按一个方向找指定球；绕回第一颗球就停在那里并使用它。
 
-        只有 target=精灵球（默认球）时，才允许绕一圈后使用当前球；
-        指定了友友球、究极球等，如果 OCR 没确认到，必须停止，避免投错球。
+        判定一圈：打开列表时先记下第一颗球的名字；按同一个方向多次后，
+        再次读到这颗球（或第一颗就是精灵球时再次读到精灵球），就是绕完一圈。
+        找不到指定球时使用当前的第一颗球，不再停下。
         """
         target = str(target or "精灵球").strip() or "精灵球"
         direction = "left" if str(direction or "right").lower() == "left" else "right"
         if target not in BALL_NAMES:
             self.log("error", f"选球失败：未知球名「{target}」，已停止")
             return False
-        seen: list[str] = []
-        for i in range(32):
-            name = self._read_ball_name(strict=(target != "精灵球"))
+
+        first = ""
+        for i in range(40):
+            name = self._read_ball_name()
             if name:
+                if not first:
+                    first = name
+                    self.log("see", f"选球：第一颗是「{first}」（方向 {direction}）")
                 if name == target:
                     self.log("see", f"选球：识别到「{target}」（方向 {direction}）")
                     return True
-                if name in seen and i > 0:
-                    if target != "精灵球":
-                        self.log("error", f"球列表已绕一圈，仍没找到「{target}」→ 停止，绝不改投「{name}」；已识别：{','.join(seen)}")
-                        return False
-                    self.log("warn", f"球列表已绕一圈，没找到「{target}」→ 使用当前「{name}」")
+                # 经过至少一次移动后，再次读到第一颗 = 已绕完一圈
+                if i > 0 and first and name == first:
+                    self.log("warn", f"球列表已绕回第一颗「{first}」，没找到「{target}」→ 使用第一颗")
                     return True
-                seen.append(name)
             self.press(direction.upper(), note=f"下一颗球（{direction}）", wait_ms=300)
             self._sleep(150)
-        if target != "精灵球":
-            self.log("error", f"转完球列表仍没确认到「{target}」→ 停止，避免投错球；已识别：{','.join(seen)}")
-            return False
-        self.log("warn", f"没确认到「{target}」，转一圈后使用当前球（方向 {direction}）")
+
+        # OCR 没读到第一颗/没识别出绕圈：按约定仍使用当前球，不直接停下
+        self.log("warn", f"没确认到「{target}」，也未识别出绕圈，使用当前球（方向 {direction}）")
         return True
 
     def _stage_capture(self, node: dict[str, Any], final: bool) -> None:
