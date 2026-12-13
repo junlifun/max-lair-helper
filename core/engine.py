@@ -2758,21 +2758,21 @@ class Engine:
         return best_slot
 
     def _read_ball_name(self, strict: bool = False) -> str:
-        """读选球列表里当前高亮那颗球的名字；strict 时只接受精确球名，避免近似误判。"""
-        hit = self._ocr_here("ball_name", BALL_NAMES)
-        if hit in BALL_NAMES:
-            return hit
-        raw = str((self._last_see.get("ball_name") or {}).get("text") or "").strip()
+        """读选球列表当前球名；只解析 OCR 原文，不把描述里的其他球名当当前球。"""
+        # 这里故意不传关键词：关键词匹配会把描述里的「超级球」等误当成当前球。
+        self._ocr_here("ball_name", ())
+        info = self._last_see.get("ball_name") or {}
+        raw = str(info.get("raw") or info.get("text") or "").strip()
         compact = "".join(raw.split())
         if not compact:
             return ""
-        # 1) 直接包含（OCR 常见：多读了价格/数量等后缀）
-        for name in BALL_NAMES:
-            if name in compact:
-                return name
+        # 按“第一次出现的位置”取球名：标题在最上面，描述在后面。
+        found = [(compact.find(name), name) for name in BALL_NAMES if name in compact]
+        if found:
+            return min(found, key=lambda x: x[0])[1]
         if strict:
             return ""
-        # 2) 近似匹配（OCR 偶尔把「月亮球」读成「月壳球」/「月光球」）
+        # 近似匹配只做兜底；阈值提高，避免高级/等级、速度/快速互相误判
         try:
             import difflib
             best, ratio = "", 0.0
@@ -2780,7 +2780,6 @@ class Engine:
                 r = difflib.SequenceMatcher(None, name, compact).ratio()
                 if r > ratio:
                     best, ratio = name, r
-            # 0.66 会把「高级球/等级球」「速度球/快速球」等互相误判；只接受更接近的结果
             if ratio >= 0.80:
                 return best
         except Exception:  # noqa: BLE001
