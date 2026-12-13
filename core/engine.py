@@ -2757,8 +2757,8 @@ class Engine:
             self.log("see", f"自动选招：读到属性词 [{detail}]，没有克制加成 → 用第 1 招")
         return best_slot
 
-    def _read_ball_name(self) -> str:
-        """读选球列表里当前高亮那颗球的名字；读不到返回空串。"""
+    def _read_ball_name(self, strict: bool = False) -> str:
+        """读选球列表里当前高亮那颗球的名字；strict 时只接受精确球名，避免近似误判。"""
         hit = self._ocr_here("ball_name", BALL_NAMES)
         if hit in BALL_NAMES:
             return hit
@@ -2770,6 +2770,8 @@ class Engine:
         for name in BALL_NAMES:
             if name in compact:
                 return name
+        if strict:
+            return ""
         # 2) 近似匹配（OCR 偶尔把「月亮球」读成「月壳球」/「月光球」）
         try:
             import difflib
@@ -2778,33 +2780,43 @@ class Engine:
                 r = difflib.SequenceMatcher(None, name, compact).ratio()
                 if r > ratio:
                     best, ratio = name, r
-            if ratio >= 0.66:
+            # 0.66 会把「高级球/等级球」「速度球/快速球」等互相误判；只接受更接近的结果
+            if ratio >= 0.80:
                 return best
         except Exception:  # noqa: BLE001
             pass
         return ""
 
     def _pick_ball(self, target: str, direction: str = "right") -> bool:
-        """按指定方向逐颗读球名；找不到时不投错，绕一圈后用当前第一颗。"""
+        """按指定方向逐颗读球名；指定球找不到就停，绝不用别的球顶替。
+
+        只有 target=精灵球（默认球）时，才允许绕一圈后使用当前球；
+        指定了友友球、究极球等，如果 OCR 没确认到，必须停止，避免投错球。
+        """
         target = str(target or "精灵球").strip() or "精灵球"
         direction = "left" if str(direction or "right").lower() == "left" else "right"
+        if target not in BALL_NAMES:
+            self.log("error", f"选球失败：未知球名「{target}」，已停止")
+            return False
         seen: list[str] = []
-        first = ""
         for i in range(32):
-            name = self._read_ball_name()
+            name = self._read_ball_name(strict=(target != "精灵球"))
             if name:
-                if not first:
-                    first = name
                 if name == target:
                     self.log("see", f"选球：识别到「{target}」（方向 {direction}）")
                     return True
                 if name in seen and i > 0:
+                    if target != "精灵球":
+                        self.log("error", f"球列表已绕一圈，仍没找到「{target}」→ 停止，绝不改投「{name}」；已识别：{','.join(seen)}")
+                        return False
                     self.log("warn", f"球列表已绕一圈，没找到「{target}」→ 使用当前「{name}」")
                     return True
                 seen.append(name)
             self.press(direction.upper(), note=f"下一颗球（{direction}）", wait_ms=300)
             self._sleep(150)
-        # 一圈内没读到重复/没找到目标：当前停在哪颗就用哪颗（用户要求）
+        if target != "精灵球":
+            self.log("error", f"转完球列表仍没确认到「{target}」→ 停止，避免投错球；已识别：{','.join(seen)}")
+            return False
         self.log("warn", f"没确认到「{target}」，转一圈后使用当前球（方向 {direction}）")
         return True
 
@@ -2889,8 +2901,8 @@ class Engine:
                 raise StopRequested
         if target != "精灵球":
             if not self._pick_ball(target, direction):
-                self.last_error = (f"选球失败：没确认到「{target}」或「精灵球」，"
-                                   "为避免投错球，已停下（请检查球列表/OCR）")
+                self.last_error = (f"选球失败：没有确认到指定球「{target}」，"
+                                   "为避免投错球，已停下（不会改投其他球；请检查球列表/OCR）")
                 self.log("error", self.last_error)
                 self._dump_frame("ball_pick_fail")
                 raise StopRequested
