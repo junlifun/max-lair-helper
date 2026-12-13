@@ -901,6 +901,7 @@ function openSettings(tab) {
   modal.classList.remove("closing");
   modal.hidden = false;
   document.body.classList.add("settings-open");
+  renderRunBubble(S.state || {});
   fillSettings().catch(() => {});
   $$("#page-settings .setgroup").forEach((g) => { g.open = true; });
   showSettingsTab(tab || localStorage.getItem("dsh.settingsTab") || "device");
@@ -914,6 +915,7 @@ function closeSettings() {
   setTimeout(() => {
     modal.hidden = true;
     modal.classList.remove("closing");
+    renderRunBubble(S.state || {});
   }, 190);
 }
 
@@ -1256,11 +1258,6 @@ function renderRun(s) {
   const runCard = document.querySelector(".progcard");
   if (runCard) runCard.classList.toggle("live", !!e.running && !e.paused);
   renderTimeline(e);
-  const sumBatch = document.getElementById("sumBatch");
-  if (sumBatch) {
-    const idx = Number(e.stage_step);
-    sumBatch.textContent = Number.isFinite(idx) && idx >= 0 ? ["前置准备", "第 1 批", "第 2 批", "第 3 批", "最终"][Math.min(4, idx)] : "尚未开始";
-  }
   const sumTime = document.getElementById("sumTime");
   if (sumTime) sumTime.textContent = fmtDur(e.stage_elapsed || 0);
 }
@@ -1743,6 +1740,7 @@ function renderHome() {
   set("homeBoss", sum.boss);
   set("homeMarked", sum.marked);
   set("homeSpecies", `/${sum.species}`);
+  set("homeProgress", `${sum.marked} / ${sum.species}`);
   set("homeAvg", sum.boss ? `${(sum.runs / sum.boss).toFixed(1)} 趟` : "—");
   const ring = document.getElementById("homeRing");
   if (ring) {
@@ -1752,8 +1750,8 @@ function renderHome() {
 
   const recent = document.getElementById("homeRecent");
   if (recent) {
-    const shots = (S.shots || []).filter((x) => x && (x.url || x.mon || x.name)).slice(0, 5);
-    const fallback = (S.profiles || []).filter((p) => String(p.shiny_mark || "").trim()).slice(0, 5);
+    const shots = (S.shots || []).filter((x) => x && (x.url || x.mon || x.name)).slice(0, 6);
+    const fallback = (S.profiles || []).filter((p) => String(p.shiny_mark || "").trim()).slice(0, 6);
     const recentSig = `${S.spriteVersion}|` + (shots.length
       ? shots.map((x) => `${x.url}:${x.mon}:${x.time}`).join("|")
       : fallback.map((p) => `${p.id}:${p.shiny_mark}`).join("|"));
@@ -1779,20 +1777,6 @@ function renderHome() {
     }
     }
   }
-
-  const eff = document.getElementById("homeEff");
-  if (eff) {
-    const effSig = `${sum.runs}:${sum.normal}:${sum.boss}:${sum.marked}:${sum.species}`;
-    if (S._homeEffSig !== effSig) {
-      S._homeEffSig = effSig;
-      eff.innerHTML = `
-      <div><span>平均关底闪</span><b>${sum.boss ? `${(sum.runs / sum.boss).toFixed(1)} 趟` : "—"}</b><i>${sum.boss ? `${sum.boss} 次关底闪光` : "还没有关底闪"}</i></div>
-      <div><span>普通闪光</span><b>${sum.normal}</b><i>不含关底 BOSS</i></div>
-      <div><span>关底闪光</span><b class="pink">${sum.boss}</b><i>只统计关底 BOSS</i></div>
-      <div><span>收集进度</span><b>${sum.marked}<small> / ${sum.species}</small></b><i>手动标记已闪</i></div>`;
-    }
-  }
-  set("homeEffHint", `已刷 ${sum.runs.toLocaleString("zh-CN")} 趟`);
 
   const quick = document.getElementById("homeQuick");
   if (quick) {
@@ -2253,7 +2237,10 @@ async function refreshShots(silent = true) {
 async function openShots(mon) {
   const box = $("#shots");
   if (!box) return;
+  if (S._shotsCloseTimer) { clearTimeout(S._shotsCloseTimer); S._shotsCloseTimer = 0; }
+  box.classList.remove("closing");
   box.hidden = false;
+  requestAnimationFrame(() => box.classList.add("show"));
   S.shotFilter = mon || "";
   await refreshShots(false);
   if (!S.shotsTimer) {
@@ -2298,7 +2285,15 @@ function renderShots() {
 
 function closeShots() {
   const box = $("#shots");
-  if (box) box.hidden = true;
+  if (box) {
+    box.classList.remove("show");
+    box.classList.add("closing");
+    S._shotsCloseTimer = setTimeout(() => {
+      box.hidden = true;
+      box.classList.remove("closing");
+      S._shotsCloseTimer = 0;
+    }, 180);
+  }
   if (S.shotsTimer) { clearInterval(S.shotsTimer); S.shotsTimer = 0; }
   const lb = $("#lightbox");
   if (lb) lb.hidden = true;
@@ -3453,12 +3448,22 @@ function renderRunBubble(s) {
   if (!bub) return;
   const e = (s.engine || {}).engine || (s.engine || {});
   const eng = s.engine || {};
-  const show = !!eng.running && S.page !== "run";
+  const settingsOpen = !!document.getElementById("page-settings") && !document.getElementById("page-settings").hidden;
+  const show = !!eng.running && (S.page !== "run" || settingsOpen);
   bub.hidden = !show;
   if (!show) return;
   const bits = [eng.paused ? "已暂停" : "运行中", eng.state || "…"];
   if (eng.next_hint) bits.push(eng.next_hint);
   bub.textContent = bits.join(" · ");
+}
+
+const runBubbleEl = document.getElementById("runBubble");
+if (runBubbleEl) {
+  runBubbleEl.title = "回到运行界面";
+  runBubbleEl.addEventListener("click", () => {
+    closeSettings();
+    go("run");
+  });
 }
 
 

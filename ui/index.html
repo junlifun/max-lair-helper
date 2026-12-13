@@ -76,17 +76,16 @@
         <div class="homehero-main">
           <div class="hh-k">总览</div>
           <div class="hh-runs"><span>累计趟数</span><b id="homeRuns">0</b><i>所有宝可梦合计</i></div>
-          <div class="hh-mini">
-            <div><span>普通闪光</span><b id="homeNormal">0</b><i>不含关底 BOSS</i></div>
-            <div><span>关底闪光</span><b id="homeBoss">0</b><i>只统计关底 BOSS</i></div>
-          </div>
+        </div>
+        <div class="hh-stats">
+          <div><span>平均关底闪</span><b id="homeAvg">—</b></div>
+          <div><span>普通闪光</span><b id="homeNormal">0</b></div>
+          <div><span>关底闪光</span><b class="pink" id="homeBoss">0</b></div>
+          <div><span>收集进度</span><b id="homeProgress">0<small> / 47</small></b></div>
         </div>
         <div class="hh-ringwrap">
           <div class="hh-ring" id="homeRing"><span><b id="homeMarked">0</b><i id="homeSpecies">/47</i></span></div>
-          <div><b>已闪宝可梦</b><span>手动标记收集进度</span></div>
-        </div>
-        <div class="hh-side">
-          <div><span>平均关底闪</span><b id="homeAvg">—</b><i>按关底 BOSS 闪光计算</i></div>
+          <div><b>已闪宝可梦</b><span>手动标记</span></div>
         </div>
       </section>
 
@@ -95,11 +94,6 @@
           <section class="card homerecent">
             <div class="homeh"><div><b>最近闪光</b><span>有截图优先显示截图</span></div><button class="homelink" id="homeAllShots" type="button">查看全部 →</button></div>
             <div class="homerecent-grid" id="homeRecent"></div>
-          </section>
-
-          <section class="card homeeff">
-            <div class="homeh"><div><b>刷闪效率</b><span>只按关底 BOSS 闪光计算</span></div><span class="homelink" id="homeEffHint">—</span></div>
-            <div class="homeeff-grid" id="homeEff"></div>
           </section>
         </div>
 
@@ -127,9 +121,9 @@
     <section class="runhero">
       <div class="rh-info">
         <div class="rh-headline">
-          <span class="rh-live" id="rhLive" hidden><i></i><b id="rhLiveText">运行中</b><em id="rhLiveSub"></em></span>
           <button class="rh-target" id="curMonCard" type="button" title="打开这只宝可梦的方案"><b id="curMonName">未选宝可梦</b></button>
           <span class="rh-meta" id="curMonMeta">点这里去挑一只</span>
+          <span class="rh-live" id="rhLive" hidden><i></i><b id="rhLiveText">运行中</b><em id="rhLiveSub"></em></span>
         </div>
         <div class="rh-stats">
           <div><span>本趟用时</span><b id="hudTime">00:00</b></div>
@@ -141,7 +135,6 @@
           <span class="rh-outcome"><i>成功</i><b id="outWins">0</b></span>
           <span class="rh-outcome"><i>失败</i><b id="outFails">0</b></span>
           <span class="rh-outcome"><i>重开</i><b id="outRecoveries">0</b></span>
-          <span class="rh-outcome-meta">批次 <b id="sumBatch">尚未开始</b></span>
         </div>
       </div>
       <div class="rh-art"><img id="curMonArt" alt="" onerror="this.style.display='none'"></div>
