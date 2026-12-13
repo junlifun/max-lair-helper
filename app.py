@@ -50,7 +50,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.3.23"     # 启动日志和界面右上角都会显示
+APP_VERSION = "0.4.0"      # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -163,7 +163,8 @@ class Api:
         # 开机自动拉起手柄服务（可在设置页关掉）；失败只记日志，不影响其他功能
         threading.Thread(target=self._pad_boot, daemon=True, name="pad-boot").start()
         threading.Thread(target=self._cap_watch, daemon=True, name="cap-watch").start()
-        atexit.register(self.pad_service.stop)
+        if not _mock_hardware_mode():
+            atexit.register(self.pad_service.stop)
         atexit.register(self.capture.stop)
         atexit.register(self.host.stop)
 
@@ -440,14 +441,19 @@ class Api:
     def sprite_status(self) -> dict[str, Any]:
         return {"ok": True, **self.sprites.status()}
 
-    def sprite_download(self, kind: str = "all") -> dict[str, Any]:
+    def sprite_style(self, style: str = "") -> dict[str, Any]:
+        if not str(style or "").strip():
+            return {"ok": True, **self.sprites.status()}
+        return self.sprites.set_style(style)
+
+    def sprite_download(self, kind: str = "all", style: str = "") -> dict[str, Any]:
         kind = str(kind or "all").strip().lower()
         if kind not in ("all", "legendary", "normal"):
             kind = "all"
-        return self.sprites.start(only_missing=True, kind=kind)
+        return self.sprites.start(only_missing=True, kind=kind, style=style)
 
-    def sprite_clear(self) -> dict[str, Any]:
-        return self.sprites.clear()
+    def sprite_clear(self, style: str = "") -> dict[str, Any]:
+        return self.sprites.clear(style)
 
     def _on_guard_stop(self, reason: str) -> None:
         """保护停止后，如果用户允许，就自动重启程序（不自动继续任务）。"""
@@ -528,8 +534,11 @@ class Api:
         except Exception:  # noqa: BLE001
             pass
         def _stop_all() -> None:
-            for name, fn in (("engine", self.engine.stop), ("capture", self.capture.stop),
-                             ("host", self.host.stop), ("pad", self.pad_service.stop)):
+            items = [("engine", self.engine.stop), ("capture", self.capture.stop),
+                     ("host", self.host.stop)]
+            if not _mock_hardware_mode():
+                items.append(("pad", self.pad_service.stop))
+            for name, fn in items:
                 try:
                     fn()
                 except Exception as exc:  # noqa: BLE001
@@ -542,7 +551,8 @@ class Api:
         worker = threading.Thread(target=_stop_all, daemon=True)
         worker.start()
         worker.join(timeout=6.0)
-        _kill_leftovers()
+        if not _mock_hardware_mode():
+            _kill_leftovers()
         os._exit(0)
 
     def _cap_watch(self) -> None:
@@ -1016,6 +1026,8 @@ class Api:
 
     def pad_service_start(self) -> dict[str, Any]:
         """手动拉起手柄服务（pokeldn.pad.service），然后自动去连板子。"""
+        if _mock_hardware_mode():
+            return {"ok": True, "test_mode": True, "note": "源码测试模式：不启动真实手柄服务"}
         ok, note = self.pad_service.start()
         if not ok:
             self.log("error", f"手柄服务启动失败：{note}")
@@ -1025,6 +1037,8 @@ class Api:
         return {"ok": True, "note": note, **self.pad_service.status()}
 
     def pad_service_stop(self) -> dict[str, Any]:
+        if _mock_hardware_mode():
+            return {"ok": True, "test_mode": True, "note": "源码测试模式：不停止真实手柄服务"}
         self.pad.close()
         self.pad_service.stop()
         self.log("info", "手柄服务已停止")
@@ -2277,7 +2291,7 @@ def create_app(api: Api) -> Flask:
 
     @app.route("/api/sprite/<int:idx>.png")
     def sprite_png(idx: int):
-        path = api.sprites.path_for(idx)
+        path = api.sprites.display_path(idx)
         try:
             if path.is_file():
                 return send_file(path, mimetype="image/png", max_age=3600)
@@ -2335,7 +2349,8 @@ def _kill_leftovers() -> None:
     try:
         from core.proc import kill_python
         kill_python("capworker.py")
-        kill_python("pokeldn.pad.service")
+        if not (_TEST_UI or _mock_hardware_mode()):
+            kill_python("pokeldn.pad.service")
         kill_python("swsh_host.py")
     except Exception:  # noqa: BLE001
         pass

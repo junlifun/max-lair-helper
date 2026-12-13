@@ -24,7 +24,6 @@
       </span>
       <span class="bt"><b>极巨大冒险</b><i>AUTO</i><span class="ver" id="appVer"></span></span>
     </button>
-    <span class="testbadge" id="testBadge" hidden>测试模式</span>
     <button class="padbtn" id="btnPad" type="button" title="手动按键">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8h10a5 5 0 0 1 4.6 7l-.8 1.7a3 3 0 0 1-5 .7L14 15h-4l-1.8 2.4a3 3 0 0 1-5-.7L2.4 15A5 5 0 0 1 7 8Z"/><path d="M8 11v3M6.5 12.5h3"/><circle cx="16" cy="11.6" r=".9" fill="currentColor" stroke="none"/><circle cx="17.8" cy="13.2" r=".9" fill="currentColor" stroke="none"/></svg>
     </button>
@@ -43,7 +42,10 @@
   <div class="dockwrap">
     <div class="dock" id="nav">
       <i class="dglow" id="dglow"></i>
-      <button class="dtab on" data-page="run" type="button">
+      <button class="dtab on" data-page="home" type="button">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 7.2 8 2.6l5.5 4.6v5.6a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1z"/><path d="M6 13.8V9.5h4v4.3"/></svg><span>主页</span>
+      </button>
+      <button class="dtab" data-page="run" type="button">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.1"/><path d="M6.6 5.4 10.9 8l-4.3 2.6z" fill="currentColor" stroke="none"/></svg><span>运行</span>
       </button>
       <button class="dtab" data-page="plan" type="button">
@@ -67,8 +69,86 @@
 </div>
 
 <main>
+  <!-- ================= 主页 ================= -->
+  <section class="view page on" id="page-home">
+    <div class="homev2">
+      <section class="homehero">
+        <div class="homehero-main">
+          <div class="hh-k">总览</div>
+          <div class="hh-runs"><span>累计趟数</span><b id="homeRuns">0</b><i>所有宝可梦合计</i></div>
+          <div class="hh-mini">
+            <div><span>普通闪光</span><b id="homeNormal">0</b><i>不含关底 BOSS</i></div>
+            <div><span>关底闪光</span><b id="homeBoss">0</b><i>只统计关底 BOSS</i></div>
+          </div>
+        </div>
+        <div class="hh-ringwrap">
+          <div class="hh-ring" id="homeRing"><span><b id="homeMarked">0</b><i id="homeSpecies">/47</i></span></div>
+          <div><b>已闪宝可梦</b><span>手动标记收集进度</span></div>
+        </div>
+        <div class="hh-side">
+          <div><span>平均关底闪</span><b id="homeAvg">—</b><i>按关底 BOSS 闪光计算</i></div>
+        </div>
+      </section>
+
+      <div class="homegrid">
+        <div class="homeleft">
+          <section class="card homerecent">
+            <div class="homeh"><div><b>最近闪光</b><span>有截图优先显示截图</span></div><button class="homelink" id="homeAllShots" type="button">查看全部 →</button></div>
+            <div class="homerecent-grid" id="homeRecent"></div>
+          </section>
+
+          <section class="card homeeff">
+            <div class="homeh"><div><b>刷闪效率</b><span>只按关底 BOSS 闪光计算</span></div><span class="homelink" id="homeEffHint">—</span></div>
+            <div class="homeeff-grid" id="homeEff"></div>
+          </section>
+        </div>
+
+        <aside class="homeright">
+          <section class="card homequickcard">
+            <div class="homeh"><div><b>快速选择</b><span>全部宝可梦 · 未闪优先 · 滚轮查看更多</span></div><button class="homelink" id="homeGoPlan" type="button">全部宝可梦 →</button></div>
+            <div class="homequick" id="homeQuick"></div>
+          </section>
+
+          <section class="card homestart">
+            <div class="hs-top">
+              <span class="hs-av" id="homeMonAv">?</span>
+              <div><b id="homeMonName">未选宝可梦</b><span id="homeMonMeta">先去宝可梦页挑一只</span></div>
+            </div>
+            <button class="cta hs-btn" id="homeStart" type="button">开始刷</button>
+            <div class="hs-note" id="homeStartNote">开始后会切到运行页</div>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </section>
+
   <!-- ================= 运行 ================= -->
-  <section class="view page on" id="page-run">
+  <section class="view page" id="page-run">
+    <section class="runhero">
+      <div class="rh-info">
+        <div class="rh-headline">
+          <span class="rh-live" id="rhLive" hidden><i></i><b id="rhLiveText">运行中</b><em id="rhLiveSub"></em></span>
+          <button class="rh-target" id="curMonCard" type="button" title="打开这只宝可梦的方案"><b id="curMonName">未选宝可梦</b></button>
+          <span class="rh-meta" id="curMonMeta">点这里去挑一只</span>
+        </div>
+        <div class="rh-stats">
+          <div><span>本趟用时</span><b id="hudTime">00:00</b></div>
+          <div><span>累计趟数</span><b id="statRuns">0</b></div>
+          <button class="rh-statbtn" id="statShinyBox" type="button" title="查看闪光截图"><span>普通闪光</span><b id="statShiny">0</b></button>
+          <div><span>关底闪光</span><b id="statBoss">0</b></div>
+        </div>
+        <div class="rh-outcomes">
+          <span class="rh-outcome"><i>成功</i><b id="outWins">0</b></span>
+          <span class="rh-outcome"><i>失败</i><b id="outFails">0</b></span>
+          <span class="rh-outcome"><i>重开</i><b id="outRecoveries">0</b></span>
+          <span class="rh-outcome-meta">批次 <b id="sumBatch">尚未开始</b></span>
+        </div>
+      </div>
+      <div class="rh-art"><img id="curMonArt" alt="" onerror="this.style.display='none'"></div>
+      <button class="rh-link" id="btnRunCfg" type="button">查看当前配置 →</button>
+      <b hidden id="statAvg">—</b>
+    </section>
+
     <div class="runv2">
       <div class="runmain">
 
@@ -81,8 +161,8 @@
               <div class="pjudge" id="hudJudge">—</div>
             </div>
             <div class="pch-r">
-              <span class="lab">本趟用时</span>
-              <b class="ptime" id="hudTime">00:00</b>
+              <span class="lab">阶段用时</span>
+              <b class="ptime" id="stageTime">00:00</b>
             </div>
           </div>
 
@@ -109,11 +189,7 @@
             <b id="ocrPeek">—</b>
           </div>
 
-          <div class="plog">
-            <div class="row"><span class="lab">实时日志</span><span class="lab" id="feedCount">最近 0 条</span></div>
-            <ul id="feed"></ul>
-            <button class="more" id="btnAllLogs" type="button">打开全部日志 →</button>
-          </div>
+          <div class="run-timeline" id="runTimeline"></div>
 
         </div>
 
@@ -135,45 +211,30 @@
       </div>
 
       <aside class="siderun">
-        <div class="card tripsum">
-          <div class="row"><span class="lab">这一趟</span><b class="pill" id="tripLabel">第 0 趟</b></div>
-          <div class="tripsub" id="tripSummary">选好宝可梦后开始</div>
-        </div>
-
-        <button class="card curmon" id="curMonCard" type="button" title="打开这只宝可梦的方案">
-          <span class="avatar" id="curMonAv">?</span>
-          <span class="cm-t"><b id="curMonName">未选宝可梦</b><span id="curMonMeta">点这里去挑一只</span></span>
-          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>
-        </button>
-
-        <div class="card statcard">
-          <div class="row"><span class="lab">累计</span><span class="lab" id="statFor">—</span></div>
-          <div class="nums">
-            <div><b class="num" id="statRuns">0</b><span>已刷趟数</span></div>
-            <div class="clickable" id="statShinyBox" title="查看所有闪光截图"><b class="num pink" id="statShiny">0</b><span>闪光 ↗</span></div>
+        <div class="card runoptions">
+          <div class="ro-sec resumecard">
+            <div class="row"><span class="lab">从半路接上</span><i class="small muted">中途停了才用</i></div>
+            <div class="resumerow">
+              <select class="inp" id="resumeWave">
+                <option value="">从头开始（进洞）</option>
+                <option value="1">第 1 波</option>
+                <option value="2">第 2 波</option>
+                <option value="3">第 3 波</option>
+                <option value="final">最终战</option>
+              </select>
+              <button class="sub" id="btnResume" type="button">继续刷</button>
+            </div>
           </div>
-          <div class="whyline" id="statSub">本次已经跑了 0 趟</div>
-          <div class="whyline" id="statExtra">成功 0 · 失败 0 · 重开 0</div>
-          <div hidden><b id="statAvg">—</b></div>
-        </div>
-
-        <div class="card resumecard">
-          <div class="row"><span class="lab">从半路接上</span><i class="small muted">中途停了才用</i></div>
-          <div class="resumerow">
-            <select class="inp" id="resumeWave">
-              <option value="">从头开始（进洞）</option>
-              <option value="1">第 1 波</option>
-              <option value="2">第 2 波</option>
-              <option value="3">第 3 波</option>
-              <option value="final">最终战</option>
-            </select>
-            <button class="sub" id="btnResume" type="button">继续刷</button>
+          <div class="ro-sec swcard">
+            <label class="sw runsw"><input type="checkbox" id="runAutoRecover"><i></i> 出错自动重开游戏</label>
+            <label class="sw runsw"><input type="checkbox" id="runBossExit"><i></i> 关底闪退出程序</label>
           </div>
         </div>
 
-        <div class="card swcard">
-          <label class="sw runsw"><input type="checkbox" id="runAutoRecover"><i></i> 出错自动重开游戏</label>
-          <label class="sw runsw"><input type="checkbox" id="runBossExit"><i></i> 关底闪退出程序</label>
+        <div class="plog sideplog">
+          <div class="row"><span class="lab">实时日志</span><span class="lab" id="feedCount">最近 0 条</span></div>
+          <ul id="feed"></ul>
+          <button class="more" id="btnAllLogs" type="button">打开全部日志 →</button>
         </div>
 
         <div class="card runactions">
@@ -437,6 +498,13 @@
             <div class="sc2">
               <div class="shd"><b>宝可梦图片</b><i>传说 + 普通宝可梦，按需下载</i></div>
               <div class="why">图片来自 PokeAPI（非官方）；包含 47 只传说 BOSS 和路上会遇到的普通宝可梦，共约 262 张。只在点按钮后联网；缺图时用名字首字占位。</div>
+              <div class="row" style="margin-top:8px"><span class="lab">图片风格</span>
+                <select class="inp" id="spriteStyle" style="width:auto;min-width:150px">
+                  <option value="pixel">像素图标</option>
+                  <option value="official">官方原画</option>
+                  <option value="home">HOME 立绘</option>
+                </select>
+              </div>
               <div class="row"><span class="lab">本地缓存</span><b class="pill" id="spriteStat">0 / 0</b></div>
               <div class="updbar spritebar"><i id="spriteBar"></i></div>
               <div class="why" id="spriteProgress">尚未下载图片。</div>
@@ -444,7 +512,8 @@
                 <button class="sub" id="btnSpriteAll" type="button">下载全部缺失</button>
                 <button class="sub" id="btnSpriteLegend" type="button">下载传说图片</button>
                 <button class="sub" id="btnSpriteNormal" type="button">下载普通图片</button>
-                <button class="sub" id="btnSpriteClear" type="button">清空缓存</button>
+                <button class="sub" id="btnSpriteClear" type="button">清空当前风格</button>
+                <button class="sub" id="btnSpriteClearAll" type="button">清空全部风格</button>
               </div>
             </div>
           </div>
@@ -771,6 +840,10 @@
         <span>总 <b id="mpTotalTop">00:00</b></span>
       </div>
     </div>
+    <div class="mp2-mon" id="mpHeroMon" hidden>
+      <img id="mpHeroMonImg" alt="">
+      <span id="mpHeroMonName"></span>
+    </div>
   </div>
 
   <div class="mp-steps" id="mpProg">
@@ -822,6 +895,7 @@
   <div class="mp-video" id="mpVideo">
     <img id="mpFrame" alt="">
     <div class="mp-vnone" id="mpVnone">无画面</div>
+    <div class="mp-monwrap" id="mpMonWrap" hidden><img id="mpMon" alt=""><b id="mpMonName"></b></div>
   </div>
 
   <div class="mp-mask" id="mpMask" hidden></div>
