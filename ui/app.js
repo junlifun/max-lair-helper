@@ -712,7 +712,7 @@ async function restartBluetooth(btn) {
     try { info = await apiOk("bluetooth_info"); } catch (e) { /* 拿不到设备列表也继续 */ }
     const others = (info.devices || []).map((d) => d.name).filter((n) => !/xbox|手柄|pad|controller/i.test(n));
     if (others.length) {
-      const ok = confirm("重启蓝牙服务会短暂断开这些设备：\n· " + others.join("\n· ") + "\n\n继续吗？");
+    const ok = await askConfirm("重启蓝牙服务", "会短暂断开以下设备：\n· " + others.join("\n· ") + "\n\n继续吗？", "重启", "取消");
       if (!ok) return;
     }
     if (btn) btn.textContent = "重启中（关 3 秒）…";
@@ -1030,7 +1030,7 @@ $("#pop").addEventListener("click", async (ev) => {
     }
     else if (tool === "quit") {
       const e = (S.state || {}).engine || {};
-      if (!confirm(e.running ? "任务还在运行，确定退出并停止所有后台？" : "确定退出程序？")) return;
+      if (!await askConfirm("退出程序", e.running ? "任务还在运行，确定退出并停止所有后台？" : "确定退出程序？", "退出", "取消")) return;
       await api("quit");
       setTimeout(() => { try { window.close(); } catch (err) {} }, 500);
     }
@@ -1575,7 +1575,7 @@ async function previewRoute(item) {
 async function importSelectedRoutes() {
   const items = S.routeItems.filter((x) => S.routeSel.has(x.id));
   if (!items.length) return;
-  if (!confirm(`将导入 ${items.length} 条路线作为新预设。\n不会覆盖现有 seed/路线，导入前会备份 profiles.json。继续吗？`)) return;
+  if (!await askConfirm("导入路线", `将导入 ${items.length} 条路线作为新预设。\n不会覆盖现有 seed/路线，导入前会备份 profiles.json。继续吗？`, "导入", "取消")) return;
   const all = [];
   for (const item of items) {
     try {
@@ -1604,7 +1604,7 @@ async function importSelectedRoutes() {
 async function downloadAllRoutes() {
   const n = (S.routeItems || []).length;
   if (!n) { toast("路线库为空", true); return; }
-  if (!confirm(`下载全部 ${n} 条路线，并作为新预设导入？\n会先备份 profiles.json，不覆盖现有方案。`)) return;
+  if (!await askConfirm("下载全部路线", `下载全部 ${n} 条路线，并作为新预设导入？\n会先备份 profiles.json，不覆盖现有方案。`, "下载并导入", "取消")) return;
   const btn = document.getElementById("btnRouteAll");
   const old = btn ? btn.textContent : "";
   if (btn) { btn.disabled = true; btn.dataset.busy = "1"; btn.textContent = "下载中…"; }
@@ -1948,12 +1948,12 @@ if ($("#mgrid")) {
 }
 
 /* 打开某只的配置抽屉（不改变当前上阵） */
-function openCfgFor(id) {
+async function openCfgFor(id) {
   if (S.editingId === id && $("#cfgDrawer") && !$("#cfgDrawer").hidden) {
     renderPlan();
     return;
   }
-  if (S.dirty && !confirm("这只的改动还没保存，确定换一只？")) return;
+  if (S.dirty && !await askConfirm("切换宝可梦", "这只的改动还没保存，确定换一只？", "切换", "取消")) return;
   S.editingId = id;
   S.current = null;
   S.dirty = false;
@@ -2136,7 +2136,7 @@ if ($("#btnPresetDel")) {
     if (!editId) return;
     const rows = speciesProfiles();
     if (rows.length <= 1) { toast("至少保留一套预设", true); return; }
-    if (!confirm("删除正在编辑的这套预设？这只宝可梦的其他预设不受影响。")) return;
+    if (!await askConfirm("删除预设", "删除正在编辑的这套预设？这只宝可梦的其他预设不受影响。", "删除", "取消")) return;
     try {
       const wasCurrent = editId === S.currentId;
       const r = await api("profile_delete", [editId]);
@@ -2891,7 +2891,7 @@ $("#page-settings").addEventListener("input", (ev) => {
 const dbgBtn = document.getElementById("btnDebugRecover");
 if (dbgBtn) {
   dbgBtn.addEventListener("click", async () => {
-    if (!confirm("调试用：会关闭当前游戏再重新打开，然后按 A 直到出现「要保存」提示。\n\n确定执行？")) return;
+    if (!await askConfirm("调试恢复", "会关闭当前游戏再重新打开，然后按 A 直到出现「要保存」提示。\n\n确定执行？", "执行", "取消")) return;
     if (dbgBtn.dataset.busy === "1") return;
     dbgBtn.dataset.busy = "1";
     const old = dbgBtn.textContent;
@@ -3020,7 +3020,7 @@ bind("#swTheme", (ev) => {
 });
 bind("#btnQuit", async () => {
   const e = (S.state || {}).engine || {};
-  if (!confirm(e.running ? "任务还在运行，确定退出并停止所有后台？" : "确定退出程序？")) return;
+  if (!await askConfirm("退出程序", e.running ? "任务还在运行，确定退出并停止所有后台？" : "确定退出程序？", "退出", "取消")) return;
   try { await api("quit"); } catch (err) { toast(err.message, true); }
   setTimeout(() => { try { window.close(); } catch (err) {} }, 500);
 });
@@ -3082,7 +3082,7 @@ window.addEventListener("beforeunload", (ev) => {
 
 bind("#btnFlashPad", async () => {
   const img = ($("#setFlashImage").value || "").trim();
-  if (!confirm("烧录会先停手柄服务、板子会重启。确定现在烧？")) return;
+    if (!await askConfirm("烧录板子", "会先停手柄服务、板子会重启。确定现在烧？", "烧录", "取消")) return;
   try {
     const r = await api("board_flash", [img, ""]);
     toast(r.ok ? "开始烧录…" : (r.error || "烧录没起来"), !r.ok);
@@ -4482,7 +4482,7 @@ bind("#btnToolPad", async () => {
   catch (e) { toast(e.message, true); }
 });
 bind("#btnToolBoard", async () => {
-  if (!confirm("软复位板子：会断开蓝牙约 4 秒并自动重连，确定？")) return;
+  if (!await askConfirm("软复位板子", "会断开蓝牙约 4 秒并自动重连，确定？", "复位", "取消")) return;
   try {
     const r = await api("board_soft_reset");
     toast(r.ok ? "板子已重置并重连" : (r.error || "重置失败"), !r.ok);
