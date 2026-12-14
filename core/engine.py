@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """一趟极巨大冒险的状态机。
 
 写成脚本式线程：每个阶段用“等标签 → 按键”的顺序推进，节奏参考 v2.7 脚本，
@@ -3017,13 +3017,10 @@ class Engine:
         # 用户实测：这一页「不交换」= 按 B 直接取消；「交换」= 按 A。
         # 两处都不需要方向键/摇杆，按 B 也不会误选「替换同行」。
         if swap:
-            # 铁律：绝不自动在队伍页选人。默认光标通常是第一只，
-            # 一按 A 就会换错；这里停在替换页，让人自己选。
-            self.last_error = ("需要换人：工具不会自动选择队伍里的宝可梦，"
-                               "已停在替换页；请手动换好后点「继续刷」")
-            self.log("error", self.last_error)
-            self._dump_frame("swap_manual")
-            raise StopRequested
+            # 用户确认：捕获后的「是否带走宝可梦进行战斗」页，
+            # 默认光标就在「带走」，选带走只需要按 A。
+            self.log("info", "捕获后带走：按 A 确认")
+            self.press("A", note="带走宝可梦（A 确认）", wait_ms=1200)
         else:
             # 用户实测：这一页「不交换」= 按 B 直接取消，不需要方向键。
             # B 同时也不会选中「替换同行」，最安全。
@@ -3041,7 +3038,7 @@ class Engine:
                 raise StopRequested
             self._sleep(400)
         else:
-            self.last_error = ("按 B（不换）后替换界面一直没消失；继续下去下一步 A 会确认「替换同行」，"
+            self.last_error = ("确认带走/不带走后替换界面一直没消失；继续下去下一步 A 会确认「替换同行」，"
                                "已停下，请手动处理")
             self.log("error", self.last_error)
             self._dump_frame("swap_fail")

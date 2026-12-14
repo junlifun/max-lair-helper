@@ -349,6 +349,8 @@ body.running .idle{display:none}
 .seg{display:inline-flex;gap:2px;padding:2.5px;border-radius:12px;background:var(--card3);box-shadow:inset 0 0 0 1px var(--line),inset 0 1px 2px rgba(20,23,28,.05)}
 .seg b{min-width:28px;height:25px;display:inline-flex;align-items:center;justify-content:center;padding:0 9px;border-radius:9px;font-size:11px;font-weight:900;color:var(--ink3);cursor:pointer;transition:background 140ms var(--ease),color 140ms var(--ease),box-shadow 140ms var(--ease)}
 .seg b:hover{color:var(--ink)}
+.seg b.disabled,.seg[data-disabled="1"] b{opacity:.35;cursor:not-allowed;pointer-events:none;filter:grayscale(1)}
+.seg[data-disabled="1"] b:hover{color:var(--ink3)}
 .seg b.on{background:var(--ink);color:#fff;box-shadow:0 2px 0 rgba(0,0,0,.25),0 6px 12px rgba(20,23,28,.16)}
 .seg b.on.pink{background:var(--pink);color:#fff;box-shadow:0 2px 0 var(--pink-d),0 6px 14px rgba(226,62,87,.28)}
 

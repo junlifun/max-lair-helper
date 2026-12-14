@@ -36,7 +36,7 @@ const MOVE_LABEL = ["第 1 招", "第 2 招", "第 3 招", "第 4 招"];
 const RIGHT_LABEL = ["第 1 条", "第 2 条", "第 3 条"];
 const BALL_OPTS = Array.from({ length: 9 }, (_, i) => [String(i), String(i)]);
 const BATCH_NAME = ["第一批", "第二批", "第三批"];
-const batchLine = (n) => `${RIGHT_LABEL[n.route - 1]} · 第 ${n.move} 招 · ${n.capture === "ball" ? (n.swap_after ? "抓·换(手动)" : "抓·不换") : "不抓"}`;
+const batchLine = (n) => `${RIGHT_LABEL[n.route - 1]} · 第 ${n.move} 招 · ${n.capture === "ball" ? (n.swap_after ? "抓·带走" : "抓·不带走") : "不抓"}`;
 
 /* ---------------- 基础 ---------------- */
 const TEST_FAKE_APIS = new Set([
@@ -2094,7 +2094,7 @@ if ($("#presetList")) {
   });
 }
 
-/* 新建预设：复制当前方案，换一个 id；完全复用 profile_save */
+/* 新建预设：全新空白配置，只保留当前宝可梦 */
 function newPresetId(species) {
   return `sp${species}-${Math.random().toString(16).slice(2, 8)}`;
 }
@@ -2102,19 +2102,16 @@ function newPresetId(species) {
 async function presetNew() {
   const cur = S.current || activeProfile();
   if (!cur) { toast("先在图鉴墙点一只宝可梦", true); return; }
-  const item = JSON.parse(JSON.stringify(cur));
-  item.id = newPresetId(cur.species);
-  item.enabled = false;
-  item.stats = { runs: 0, shinies: 0, boss_shinies: 0, first_run: "" };
-  item.updated = "";
   try {
-    const r = await api("profile_save", [item]);
+    const r = await api("profile_new", [cur.id]);
+    if (r && r.ok === false) throw new Error(r.error || "新建失败");
+    const item = { id: r.id };
     S.profiles = r.profiles || S.profiles;
     S.editingId = item.id;
-    S.current = JSON.parse(JSON.stringify(S.profiles.find((x) => x.id === item.id) || item));
+    S.current = JSON.parse(JSON.stringify(S.profiles.find((x) => x.id === item.id) || {}));
     S.dirty = false;
     renderMons(false); renderPresets(); renderPlan();
-    toast("已新建一套预设（改动后记得保存）");
+    toast("已新建空白预设（改动后记得保存）");
   } catch (e) { toast("新建失败：" + e.message, true); }
 }
 
@@ -2350,15 +2347,15 @@ const NODE_ROWS = [
   { k: "招式", f: "move", opts: [[1, "1"], [2, "2"], [3, "3"], [4, "4"]] },
   { k: "极巨", f: "dynamax", opts: [[true, "用"], [false, "不用"]] },
   { k: "打完", f: "capture", opts: [["skip", "不抓"], ["ball", "抓"]] },
-  { k: "抓后", f: "swap_after", opts: [[false, "不换"], [true, "换(手动)"]] },
+  { k: "抓后", f: "swap_after", opts: [[false, "不带走"], [true, "带走"]] },
   { k: "战后研究员", f: "npc_researcher", opts: [["none", "无"], ["keep", "不换"], ["swap", "换"]] },
   { k: "战后背包客", f: "bag_mode", opts: [["none", "无"], ["skip", "空手"], ["pick", "清单"]], get: (n) => (n.npc_bag || {}).mode || "none" },
 ];
 
-function segHTML(field, opts, value, extra) {
-  const attrs = extra ? ` ${extra}` : "";
+function segHTML(field, opts, value, extra, disabled = false) {
+  const attrs = (extra ? ` ${extra}` : "") + (disabled ? ' data-disabled="1"' : "");
   return `<div class="seg sm" data-f="${field}"${attrs}>` +
-    opts.map(([v, t]) => `<b data-v="${v}" class="${String(v) === String(value) ? "on" : ""}">${esc(t)}</b>`).join("") +
+    opts.map(([v, t]) => `<b data-v="${v}" class="${String(v) === String(value) ? "on" : ""}${disabled ? " disabled" : ""}">${esc(t)}</b>`).join("") +
     `</div>`;
 }
 
@@ -2493,10 +2490,10 @@ function renderPlan() {
       <div class="f"><span>极巨化</span><span class="ctl">${segHTML("dynamax", [[false, "不用"], [true, "用"]], n.dynamax, `data-batch="${i}"`)}</span></div>
       <div class="f"><span>捕捉</span><span class="ctl">${segHTML("capture", [["skip", "跳过"], ["ball", "丢球"]], n.capture, `data-batch="${i}"`)}</span></div>
       <div class="ballrow"><span class="bl">用球</span>${ballChip(n.ball_name, n.capture !== "ball", "batch", i)}</div>
-      <div class="f"><span>抓后换人</span><span class="ctl">${segHTML("swap_after", [[false, "不换"], [true, "换(手动)"]], n.swap_after, `data-batch="${i}"`)}</span></div>
+      <div class="f"><span>抓后带走</span><span class="ctl">${segHTML("swap_after", [[false, "不带走"], [true, "带走"]], n.swap_after, `data-batch="${i}"`, n.capture !== "ball")}</span></div>
       <div class="f"><span>战后研究员</span><span class="ctl">${segHTML("npc_researcher", [["none", "无"], ["keep", "不换"], ["swap", "换"]], n.npc_researcher, `data-batch="${i}"`)}</span></div>
       <div class="f"><span>战后背包客</span><span class="ctl">${segHTML("bag_mode", [["none", "无"], ["skip", "空手"], ["pick", "清单"]], (n.npc_bag || {}).mode || "none", `data-batch="${i}"`)}</span></div>
-      <div class="nodehint">抓后「换(手动)」= 捕获后停在替换页，等你自己选，不会自动换第一只；事件在本批打完后、下一次选路后处理。</div>
+      <div class="nodehint">仅「捕捉=丢球」时可设置「抓后带走」。带走=捕获后自动按 A，不带走=按 B；未捕获时不按键，交给 NPC 自动结束。</div>
     </div>`;
 
   $("#pBody").innerHTML =
@@ -2578,6 +2575,7 @@ $("#pBody").addEventListener("click", (ev) => {
   const p = ensureCurrent();
   if (!p) return;
   const seg = b.parentElement;
+  if (seg.dataset.disabled === "1") return;
   const field = seg.dataset.f;
   const raw = b.dataset.v;
   const scope = seg.dataset.scope;
@@ -2609,7 +2607,10 @@ $("#pBody").addEventListener("click", (ev) => {
   // 只原地更新受影响的那颗球按钮（整页重绘会让画面“闪一下”）
   if (field === "capture") {
     if (scope === "final") updateBallBtn("final", 0);
-    else if (batch !== undefined) updateBallBtn("batch", Number(batch));
+    else if (batch !== undefined) {
+      updateBallBtn("batch", Number(batch));
+      updateSwapSeg(Number(batch));
+    }
   }
   [0, 120].forEach((ms) => setTimeout(syncSegs, ms));
   refreshSummary();
@@ -2632,6 +2633,18 @@ function updateBallBtn(scope, idx) {
   btn.style.setProperty("--c2", ball[2]);
   const label = btn.querySelector("span");
   if (label) label.textContent = name;
+}
+
+function updateSwapSeg(idx) {
+  const p = ensureCurrent();
+  if (!p) return;
+  const node = (p.nodes || [])[Number(idx)] || {};
+  const seg = document.querySelector(`#pBody .seg[data-f="swap_after"][data-batch="${idx}"]`);
+  if (!seg) return;
+  const disabled = String(node.capture) !== "ball";
+  seg.dataset.disabled = disabled ? "1" : "0";
+  seg.querySelectorAll("b").forEach((b) => b.classList.toggle("disabled", disabled));
+  seg.title = disabled ? "先选「丢球」才能设置抓后带走" : "";
 }
 
 function markDirty() {

@@ -39,7 +39,7 @@ from core.pad import PadClient, build_report
 from core.padservice import PadService
 from core.sprites import SpriteManager
 from core.updater import Updater
-from core.profiles import ProfileStore, species_table
+from core.profiles import ProfileStore, new_profile, species_table
 from core.templates import ALL_GROUPS, GROUPS, TemplateSet
 
 # OpenCV 默认线程池会在两次调用之间空转（每个线程 ~75%），空闲时也能吃掉 10+ 核。
@@ -50,7 +50,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.4.2"      # 启动日志和界面右上角都会显示
+APP_VERSION = "0.4.3"      # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -1700,6 +1700,19 @@ class Api:
         item = copy.deepcopy(src)
         item["id"] = f"{src['id'].split('-')[0]}-{uuid.uuid4().hex[:6]}"
         item["name"] = src["name"] + "·副本"
+        item["enabled"] = False
+        return {"profiles": self.store.upsert(item), "id": item["id"]}
+
+    def profile_new(self, profile_id: str) -> dict[str, Any]:
+        """新建一套空白预设，只继承当前宝可梦，不复制任何配置。"""
+        src = self._profile(profile_id)
+        if src is None:
+            return {"ok": False, "error": "找不到方案"}
+        item = new_profile({
+            "id": src["species"],
+            "zh": src.get("name", ""),
+            "en": src.get("en", ""),
+        })
         item["enabled"] = False
         return {"profiles": self.store.upsert(item), "id": item["id"]}
 
