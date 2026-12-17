@@ -245,10 +245,13 @@
 
 通常有两种：
 
-- **安装版**：`极巨大冒险助手-<版本>-安装版.exe`
+- **安装版**：`MaxLairHelper-<版本>-Setup.exe`
   适合日常使用；支持应用内更新；数据保存在 `%LOCALAPPDATA%\MaxLairHelper`。
-- **便携版**：`极巨大冒险助手-<版本>-便携版.zip`
+- **便携版**：`MaxLairHelper-<版本>-Portable.zip`
   解压即用；程序和用户数据都在解压目录的 `data\` 下；升级时保留 `data\`。
+- **程序更新包**：`MaxLairHelper-<版本>-Update.zip`
+
+GitHub Release 上的文件名使用英文，程序内容和界面仍是完整中文版。
 
 卸载安装版时，程序会询问是否保留用户数据；默认保留。删除数据前会二次确认。
 
