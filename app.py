@@ -50,7 +50,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.4.6"   # 启动日志和界面右上角都会显示
+APP_VERSION = "0.4.7-v1"   # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -136,7 +136,7 @@ class Api:
         self.engine.host_status = lambda: self.host.status()
         self.engine.on_boss_shiny = self._on_boss_shiny
         self.engine.on_notify = self._on_notify
-        self.engine.set_dialog_capture(bool((self.settings.get("dialog") or {}).get("enabled", True)))
+        self.engine.set_dialog_capture(bool((self.settings.get("dialog") or {}).get("enabled", False)))
         # 观察模式：复用同一个 OCR 实例，只读判页、不发按键
         self.observer = Observer(self.engine.ocr, self.templates)
         # 过载 / 卡死保护：过载先暂停，持续过载或长时间没动作再安全停止
@@ -730,6 +730,199 @@ class Api:
                 "id": self.log_seq, "time": time.strftime("%H:%M:%S"),
                 "level": "info", "message": "日志已清空", "data": {},
             })
+
+    # ---------- 诊断文件：查看 / 清理 ----------
+    @staticmethod
+    def _dir_usage(root: Path) -> tuple[int, int]:
+        """返回目录的 (总字节数, 文件数)。只统计，不读取文件内容。"""
+        total = 0
+        count = 0
+        if not root.is_dir():
+            return total, count
+        try:
+            for base, _dirs, names in os.walk(root, followlinks=False):
+                for name in names:
+                    p = Path(base) / name
+                    try:
+                        st = p.stat()
+                    except OSError:
+                        continue
+                    if p.is_file():
+                        total += int(st.st_size)
+                        count += 1
+        except OSError:
+            pass
+        return total, count
+
+    def logs_info(self) -> dict[str, Any]:
+        """列出日志/诊断占用的空间和可查看的日志文件。只读。"""
+        categories = [
+            ("logs", "运行日志", paths.logs_dir(), True),
+            ("dialog", "对话截图与日志", paths.dialog_dir(), True),
+            ("updates", "更新包缓存", paths.cache_dir() / "updates", True),
+            ("captures", "闪光截图（保留）", paths.captures_dir(), False),
+            ("sprites", "宝可梦图片（保留）", paths.sprites_dir(), False),
+            ("webview", "网页缓存（保留）", paths.webview_dir(), False),
+            ("backups", "方案备份（保留）", paths.data_dir() / "backups", False),
+        ]
+        items = []
+        for key, label, root, cleanable in categories:
+            size, count = self._dir_usage(root)
+            items.append({"key": key, "label": label, "bytes": size,
+                          "files": count, "cleanable": cleanable})
+
+        base = paths.logs_dir()
+        files: list[dict[str, Any]] = []
+        text_ext = {".log", ".txt", ".jsonl", ".json"}
+        try:
+            top = [p for p in base.iterdir() if p.is_file()] if base.is_dir() else []
+            step_root = base / "steps"
+            steps = (sorted((p for p in step_root.rglob("*.jsonl") if p.is_file()),
+                            key=lambda p: p.stat().st_mtime, reverse=True)[:20]
+                     if step_root.is_dir() else [])
+            for p in top + steps:
+                try:
+                    st = p.stat()
+                    files.append({
+                        "rel": p.relative_to(base).as_posix(),
+                        "name": p.name,
+                        "bytes": int(st.st_size),
+                        "mtime": int(st.st_mtime),
+                        "viewable": p.suffix.lower() in text_ext,
+                        "steps": step_root in p.parents,
+                    })
+                except OSError:
+                    continue
+        except OSError:
+            pass
+        files.sort(key=lambda x: x["mtime"], reverse=True)
+        running = bool(self.engine.running)
+        update_status = ""
+        try:
+            update_status = str(self.updater.status().get("status") or "")
+        except Exception:  # noqa: BLE001
+            pass
+        return {"items": items, "files": files, "running": running,
+                "update_status": update_status, "data_dir": str(paths.data_dir())}
+
+    def log_tail(self, rel: str = "engine.log", max_bytes: int = 65536) -> dict[str, Any]:
+        """读取 logs/ 下某个文本日志的最后一段。路径必须严格在 logs 内。"""
+        base = paths.logs_dir().resolve()
+        try:
+            target = (base / str(rel or "")).resolve()
+            if target == base or base not in target.parents:
+                return {"ok": False, "error": "只能查看日志目录内的文件"}
+            if not target.is_file():
+                return {"ok": False, "error": "日志文件不存在"}
+            if target.suffix.lower() not in {".log", ".txt", ".jsonl", ".json"}:
+                return {"ok": False, "error": "图片日志请打开日志目录查看"}
+            size = target.stat().st_size
+            limit = max(8192, min(262144, int(max_bytes or 65536)))
+            with target.open("rb") as fh:
+                fh.seek(max(0, size - limit))
+                raw = fh.read(limit)
+            return {"ok": True, "name": target.name,
+                    "rel": target.relative_to(base).as_posix(),
+                    "bytes": size, "text": raw.decode("utf-8", errors="replace"),
+                    "truncated": size > limit}
+        except OSError as exc:
+            return {"ok": False, "error": f"读取日志失败：{exc}"}
+
+    @staticmethod
+    def _clear_contents(root: Path, preserve: set[Path] | None = None,
+                        truncate_suffixes: set[str] | None = None) -> dict[str, int]:
+        """清空一个目录的内容，保留目录本身和 preserve 中的已暂存更新包。
+
+        正在被进程占用的文本日志不能 unlink，但可以清空内容；这样清空日志后，
+        后续仍然会继续写入同一文件，不会让正在运行的服务失去日志句柄。
+        """
+        out = {"removed": 0, "bytes": 0, "failed": 0, "kept": 0, "truncated": 0}
+        if not root.is_dir():
+            return out
+        keep = {p.resolve() for p in (preserve or set())}
+        truncate = {str(x).lower() for x in (truncate_suffixes or set())}
+        try:
+            entries = sorted(root.rglob("*"), key=lambda p: len(p.parts), reverse=True)
+        except OSError:
+            out["failed"] += 1
+            return out
+        for p in entries:
+            try:
+                if p.is_symlink() or p.is_file():
+                    if p.resolve() in keep:
+                        out["kept"] += 1
+                        continue
+                    size = 0
+                    try:
+                        size = p.stat().st_size
+                    except OSError:
+                        pass
+                    try:
+                        p.unlink()
+                        out["removed"] += 1
+                        out["bytes"] += size
+                    except OSError:
+                        if p.is_symlink() or p.suffix.lower() not in truncate:
+                            raise
+                        # Windows 上被打开的日志不能删除，但可以 truncate。
+                        with p.open("wb"):
+                            pass
+                        out["removed"] += 1
+                        out["bytes"] += size
+                        out["truncated"] += 1
+                elif p.is_dir():
+                    p.rmdir()
+            except OSError:
+                out["failed"] += 1
+        return out
+
+    def clear_diagnostics(self, scope: str = "all") -> dict[str, Any]:
+        """清空诊断文件。只动 logs/dialog/updates 三类；不动截图、方案、备份和设置。"""
+        if self.engine.running:
+            return {"ok": False, "error": "自动化正在运行，先停止后再清理诊断文件"}
+        scopes = {
+            "all": ("logs", "dialog", "updates"),
+            "logs": ("logs",),
+            "dialog": ("dialog",),
+            "updates": ("updates",),
+        }.get(str(scope or "all"), ())
+        if not scopes:
+            return {"ok": False, "error": "不支持的清理范围"}
+        if "updates" in scopes:
+            status = str(self.updater.status().get("status") or "")
+            if status in {"downloading", "paused", "installing", "cancelling"}:
+                return {"ok": False, "error": "更新任务正在进行，稍后再清理更新包缓存"}
+        targets = {
+            "logs": paths.logs_dir(),
+            "dialog": paths.dialog_dir(),
+            "updates": paths.cache_dir() / "updates",
+        }
+        preserve: set[Path] = set()
+        manual = getattr(self.local_update, "_manual", None)
+        if "updates" in scopes and isinstance(manual, dict):
+            try:
+                staged = Path(str(manual.get("path") or "")).resolve()
+                if staged.is_file() and targets["updates"].resolve() in staged.parents:
+                    preserve.add(staged)
+            except OSError:
+                pass
+        details: dict[str, dict[str, int]] = {}
+        for key in scopes:
+            details[key] = self._clear_contents(
+                targets[key], preserve if key == "updates" else None,
+                {".log", ".txt", ".jsonl", ".json"} if key in {"logs", "dialog"} else set(),
+            )
+        if "logs" in scopes:
+            self.clear_logs()
+        return {
+            "ok": True,
+            "removed": sum(x["removed"] for x in details.values()),
+            "bytes": sum(x["bytes"] for x in details.values()),
+            "failed": sum(x["failed"] for x in details.values()),
+            "kept": sum(x["kept"] for x in details.values()),
+            "truncated": sum(x["truncated"] for x in details.values()),
+            "details": details,
+        }
 
     # ---------- 每只神兽的账本 ----------
     def _load_stat(self, profile: dict[str, Any]) -> None:

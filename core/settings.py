@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """全局设置：采集卡、手柄服务、pokeldn 路径、开房参数、状态机节奏。"""
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ DEFAULTS: dict[str, Any] = {
     "flow": {
         "shiny_check": True,       # 结算前逐只查看能力判断闪光
         "speed": "normal",         # ns2 / normal / ns1：按键后的等待倍数
-        "auto_recover": False,     # 卡死时自动重启游戏
+        "auto_recover": True,      # 卡死时自动重启游戏
         "boss_shiny_exit": True,   # 关底 BOSS 闪光 → 直接退出程序（最高优先）
         "load_guard": True,        # 过载 / 卡死保护（先暂停，持续过载再停止）
         "guard_level": "normal",   # strict / normal / loose
@@ -152,4 +152,3 @@ def python_exe(settings: dict[str, Any] | None = None) -> str:
         if cand.is_file():
             return str(cand)
     return sys.executable
-

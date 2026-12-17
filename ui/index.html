@@ -631,6 +631,14 @@
                 <button class="sub" id="btnCopyDiag" type="button">复制诊断信息</button>
               </div>
             </div>
+            <div class="sc2" id="cardStorage">
+              <div class="shd"><b>日志与空间</b><i>查看占用，必要时一键清理</i></div>
+              <div class="vhint" id="storageHint">可清理运行日志、对话采集和更新包缓存；闪光截图、宝可梦图片、方案备份会保留。</div>
+              <div class="acts">
+                <button class="sub" id="btnLogsManage" type="button">查看日志与占用</button>
+                <button class="sub danger" id="btnDiagnosticsClean" type="button">一键清理诊断文件</button>
+              </div>
+            </div>
           </div>
         </details>
 
@@ -813,8 +821,15 @@
 
   <div class="dbody2" id="drawerLogs" hidden>
     <div class="srow">
-      <button class="sub" id="btnClearLogs" type="button">清空日志</button>
+      <button class="sub" id="btnClearLogs" type="button">清空本页日志</button>
+      <button class="sub danger" id="btnDiagnosticsClean2" type="button">一键清理诊断文件</button>
       <button class="sub" id="btnLogDir2" type="button">打开日志目录</button>
+    </div>
+    <div class="logsum" id="logStorageSummary">正在统计日志占用…</div>
+    <div class="logfiles" id="logFiles"></div>
+    <div class="logpeek" id="logPeek" hidden>
+      <div class="logpeek-h"><b id="logPeekName"></b><button class="sub xs" id="btnLogPeekClose" type="button">关闭</button></div>
+      <pre id="logPeekText"></pre>
     </div>
     <div class="loglist" id="logList"></div>
   </div>

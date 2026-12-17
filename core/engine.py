@@ -217,7 +217,7 @@ class Engine:
         # 暂停不计入计时：用 active clock，而不是 time.time()。
         self._pause_started = 0.0
         self._paused_total = 0.0
-        self._dlg_enabled = bool((settings_mod.load().get("dialog") or {}).get("enabled", True))
+        self._dlg_enabled = bool((settings_mod.load().get("dialog") or {}).get("enabled", False))
         # 本趟捕获到的宝可梦（按顺序，最后一个是关底）：结算时用来数「有几只可以检查」
         self._trip_catches: list[dict[str, Any]] = []
         self.boss_shinies = 0
@@ -1297,7 +1297,7 @@ class Engine:
             flow = settings_mod.load().get("flow") or {}
             self._speed = {"ns2": 0.85, "normal": 1.0, "ns1": 1.3}.get(
                 str(flow.get("speed") or "normal"), 1.0)
-            self._auto_recover = bool(flow.get("auto_recover", False))
+            self._auto_recover = bool(flow.get("auto_recover", True))
         except Exception:  # noqa: BLE001
             self._speed = 1.0
         self.step = 0

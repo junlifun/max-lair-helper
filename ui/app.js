@@ -18,6 +18,7 @@ const S = {
   current: null,
   dirty: false,
   logs: [],
+  logInfo: null,
   lastLogId: 0,
   feedIds: new Set(),
   observing: false,
@@ -239,6 +240,14 @@ function fmtDur(sec) {
   const s = t % 60;
   // 满 1 小时就以小时为最大单位：1:05:32
   return h > 0 ? `${h}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
+}
+
+function fmtStorage(n) {
+  const v = Math.max(0, Number(n) || 0);
+  if (v >= 1073741824) return (v / 1073741824).toFixed(2) + " GB";
+  if (v >= 1048576) return (v / 1048576).toFixed(1) + " MB";
+  if (v >= 1024) return Math.round(v / 1024) + " KB";
+  return Math.round(v) + " B";
 }
 
 /* 名字 → 固定色相：40 多只神兽不用图片也能一眼区分 */
@@ -2938,7 +2947,7 @@ async function fillSettings() {
     S.settings = s;
     const cap = s.capture || {}, pad = s.pad || {}, host = s.host || {}, flow = s.flow || {};
     const nf = s.notify || {}, ne = nf.email || {};
-    if ($("#swDialogCap")) $("#swDialogCap").checked = !(s.dialog && s.dialog.enabled === false);
+    if ($("#swDialogCap")) $("#swDialogCap").checked = !!(s.dialog && s.dialog.enabled);
     if ($("#swShinyCheck")) $("#swShinyCheck").checked = !(flow.shiny_check === false);
     setV("#setCapIndex", cap.index ?? 0);
     setV("#setCapSize", `${cap.width ?? 1920}x${cap.height ?? 1080}`);
@@ -3334,9 +3343,20 @@ bind("#btnNextStep", () => actBtn("#btnNextStep", "走一步…", async () => {
 bind("#btnLogDir", () => api("folder", ["logs"]).catch((e) => toast(e.message, true)));
 bind("#btnLogDir2", () => api("folder", ["logs"]).catch((e) => toast(e.message, true)));
 bind("#btnClearLogs", async () => {
-  try { await api("clear_logs"); S.logs = []; renderLogDrawer(); toast("日志已清空"); }
+  try { await api("clear_logs"); S.logs = []; renderLogDrawer(); toast("本页日志已清空"); }
   catch (e) { toast(e.message, true); }
 });
+bind("#btnLogsManage", () => openDrawer("logs"));
+bind("#btnDiagnosticsClean", cleanDiagnostics);
+bind("#btnDiagnosticsClean2", cleanDiagnostics);
+bind("#btnLogPeekClose", hideLogPeek);
+{
+  const filesEl = $("#logFiles");
+  if (filesEl) filesEl.addEventListener("click", (ev) => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest("[data-log-file]") : null;
+    if (btn) viewLogFile(btn.getAttribute("data-log-file") || "");
+  });
+}
 
 /* ---------------- 抽屉 ---------------- */
 function openDrawer(kind) {
@@ -3348,11 +3368,12 @@ function openDrawer(kind) {
   $("#drawer").classList.add("show");
   $("#dmask").classList.add("show");
   $("#drawer").setAttribute("aria-hidden", "false");
-  if (kind === "logs") renderLogDrawer();
+  if (kind === "logs") { renderLogDrawer(); refreshLogInfo(); }
   if (kind === "vision") { setupCanvas(); pollProbe(); }
 }
 function closeDrawer() {
   S.drawer = "";
+  hideLogPeek();
   $("#drawer").classList.remove("show");
   $("#dmask").classList.remove("show");
   $("#drawer").setAttribute("aria-hidden", "true");
@@ -3415,6 +3436,99 @@ function renderLogDrawer() {
   }).join("") || `<div class="empty">还没有日志</div>`;
   // 翻看历史时不跳走；在底部时才跟随最新
   el.scrollTop = nearBottom ? el.scrollHeight : prevTop;
+}
+
+function hideLogPeek() {
+  const box = $("#logPeek");
+  if (box) box.hidden = true;
+  const text = $("#logPeekText");
+  if (text) text.textContent = "";
+}
+
+function renderLogInfo(info) {
+  const sum = $("#logStorageSummary");
+  const filesEl = $("#logFiles");
+  if (!sum || !filesEl) return;
+  const items = (info && info.items) || [];
+  const cleanBytes = items.filter((x) => x.cleanable)
+    .reduce((a, x) => a + Number(x.bytes || 0), 0);
+  const rows = items.map((x) => (
+    `<div class="logstat ${x.cleanable ? "clean" : "keep"}"><span>${esc(x.label)}</span>` +
+    `<b>${fmtStorage(x.bytes)}</b><i>${Number(x.files || 0)} 个文件</i></div>`
+  )).join("");
+  sum.innerHTML = `<div class="logsum-h"><span>可清理占用</span><b>${fmtStorage(cleanBytes)}</b></div>${rows}` +
+    `<div class="vhint">${info && info.running ? "自动化正在运行，先停止后再清理。" : "清理不会删除：闪光截图、宝可梦图片、方案、统计、备份和设置。"}</div>`;
+  const files = (info && info.files) || [];
+  filesEl.innerHTML = files.length ? files.map((f) => {
+    const view = f.viewable
+      ? `<button class="sub xs" data-log-file="${esc(f.rel)}" type="button">查看</button>` : "";
+    return `<div class="logfile"><span class="lname" title="${esc(f.rel)}">${esc(f.rel)}</span>` +
+      `<span class="lsize">${fmtStorage(f.bytes)}</span>${view}</div>`;
+  }).join("") : `<div class="empty">还没有磁盘日志</div>`;
+}
+
+async function refreshLogInfo() {
+  try {
+    const info = await api("logs_info");
+    S.logInfo = info;
+    renderLogInfo(info);
+    return info;
+  } catch (err) {
+    const el = $("#logStorageSummary");
+    if (el) el.textContent = "统计日志占用失败：" + err.message;
+    return null;
+  }
+}
+
+async function viewLogFile(rel) {
+  try {
+    const r = await api("log_tail", [rel, 65536]);
+    if (!r || r.ok === false) {
+      toast((r && r.error) || "读取日志失败", true);
+      return;
+    }
+    const box = $("#logPeek");
+    const name = $("#logPeekName");
+    const text = $("#logPeekText");
+    if (box) box.hidden = false;
+    if (name) name.textContent = r.rel + (r.truncated ? " · 末尾 64 KB" : "");
+    if (text) text.textContent = r.text || "(空)";
+  } catch (err) {
+    toast("读取日志失败：" + err.message, true);
+  }
+}
+
+async function cleanDiagnostics() {
+  let info = S.logInfo;
+  if (!info) info = await refreshLogInfo();
+  if (info && info.running) {
+    toast("自动化正在运行，先停止后再清理诊断文件", true);
+    return;
+  }
+  const cleanBytes = info
+    ? (info.items || []).filter((x) => x.cleanable).reduce((a, x) => a + Number(x.bytes || 0), 0)
+    : 0;
+  const ok = await askConfirm(
+    "清空诊断文件",
+    `将清空运行日志、对话截图与日志、更新包缓存，共约 ${fmtStorage(cleanBytes)}。\n\n` +
+    "不会删除：闪光截图、宝可梦图片、方案、统计、备份和设置。\n\n确定清空？",
+    "清空", "取消",
+  );
+  if (!ok) return;
+  try {
+    const r = await apiOk("clear_diagnostics", ["all"]);
+    S.logs = [];
+    hideLogPeek();
+    renderLogDrawer();
+    await refreshLogInfo();
+    let msg = `已清理 ${Number(r.removed || 0)} 个文件，释放 ${fmtStorage(r.bytes)}`;
+    if (r.truncated) msg += `；${r.truncated} 个正在使用的日志已清空`;
+    if (r.failed) msg += `；${r.failed} 个文件正在使用，停止后重试`;
+    if (r.kept) msg += "；已保留正在选择的更新包";
+    toast(msg);
+  } catch (err) {
+    toast("清理失败：" + err.message, true);
+  }
 }
 
 /* ---------------- 识别调试 ---------------- */
