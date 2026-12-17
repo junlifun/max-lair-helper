@@ -30,7 +30,7 @@ const S = {
   autoTimer: 0,
   bannerKey: "",
   spriteVersion: 0,
-  spriteStyle: "pixel",
+  spriteStyle: "official",
 };
 
 const MOVE_LABEL = ["第 1 招", "第 2 招", "第 3 招", "第 4 招"];
@@ -956,11 +956,17 @@ function openSettings(tab) {
   showSettingsTab(tab || localStorage.getItem("dsh.settingsTab") || "device");
 }
 
-function closeSettings() {
+function closeSettings(immediate = false) {
   const modal = $("#page-settings");
   if (!modal || modal.hidden) return;
-  modal.classList.add("closing");
   document.body.classList.remove("settings-open");
+  if (immediate) {
+    modal.hidden = true;
+    modal.classList.remove("closing");
+    renderRunBubble(S.state || {});
+    return;
+  }
+  modal.classList.add("closing");
   setTimeout(() => {
     modal.hidden = true;
     modal.classList.remove("closing");
@@ -973,8 +979,8 @@ const SETTINGS_INTRO = {
   flow: "进洞节奏、闪光检查、失败与过载保护；改完下一趟生效。",
   notify: "出闪时发 QQ 邮箱通知，不用一直守着。",
   update: "在线更新与宝可梦图片下载；图片只在点按钮后联网。",
-  interface: "主题、画面预览、日志目录等本机显示设置。",
-  debug: "识别调试、手动按键、连接诊断和退出程序。",
+  interface: "主题、界面大小等本机显示设置。",
+  debug: "识别调试、手动按键、对话采集、画面预览、日志和退出程序。",
 };
 
 function showSettingsTab(name) {
@@ -3360,6 +3366,8 @@ bind("#btnLogPeekClose", hideLogPeek);
 
 /* ---------------- 抽屉 ---------------- */
 function openDrawer(kind) {
+  const sm = $("#page-settings");
+  if (sm && !sm.hidden) closeSettings(true);
   S.drawer = kind;
   $("#drawerTitle").textContent = kind === "vision" ? "识别调试" : (kind === "keys" ? "手动按键" : "全部日志");
   $("#drawerVision").hidden = kind !== "vision";
@@ -3498,25 +3506,76 @@ async function viewLogFile(rel) {
   }
 }
 
+let _cleanRunning = false;
+
+function showCleanProgress(label = "准备中…") {
+  const box = $("#cleanProgress");
+  if (!box) return;
+  box.hidden = false;
+  const status = $("#cleanStatus");
+  if (status) status.textContent = label;
+  const bar = $("#cleanBar");
+  if (bar) bar.style.width = "0%";
+  const num = $("#cleanNum");
+  if (num) num.textContent = "";
+}
+
+function renderCleanProgress(st) {
+  const total = Math.max(0, Number(st && st.total_bytes) || 0);
+  const done = Math.min(total, Math.max(0, Number(st && st.done_bytes) || 0));
+  const pct = total > 0 ? Math.min(100, Math.round(done / total * 100)) : (st && st.running ? 0 : 100);
+  const bar = $("#cleanBar");
+  if (bar) bar.style.width = pct + "%";
+  const status = $("#cleanStatus");
+  if (status) status.textContent = (st && st.label) || (st && st.running ? "正在清理…" : "清理完成");
+  const num = $("#cleanNum");
+  if (num) {
+    num.textContent = total > 0
+      ? `${pct}% · ${fmtStorage(done)} / ${fmtStorage(total)}`
+      : (st && st.running ? "正在统计文件数量…" : "没有可清理的诊断文件");
+  }
+}
+
+function hideCleanProgress() {
+  const box = $("#cleanProgress");
+  if (box) box.hidden = true;
+}
+
 async function cleanDiagnostics() {
-  let info = S.logInfo;
-  if (!info) info = await refreshLogInfo();
-  if (info && info.running) {
+  if (_cleanRunning) return;
+  const eng = (S.state && S.state.engine) || {};
+  if (eng.running) {
     toast("自动化正在运行，先停止后再清理诊断文件", true);
     return;
   }
+  const info = S.logInfo;
   const cleanBytes = info
     ? (info.items || []).filter((x) => x.cleanable).reduce((a, x) => a + Number(x.bytes || 0), 0)
     : 0;
   const ok = await askConfirm(
     "清空诊断文件",
-    `将清空运行日志、对话截图与日志、更新包缓存，共约 ${fmtStorage(cleanBytes)}。\n\n` +
+    "将清空运行日志、对话截图与日志、更新包缓存" +
+    (cleanBytes > 0 ? `，共约 ${fmtStorage(cleanBytes)}` : "") + "。\n\n" +
     "不会删除：闪光截图、宝可梦图片、方案、统计、备份和设置。\n\n确定清空？",
     "清空", "取消",
   );
   if (!ok) return;
+  _cleanRunning = true;
+  showCleanProgress("准备清理…");
   try {
-    const r = await apiOk("clear_diagnostics", ["all"]);
+    await apiOk("start_clear_diagnostics", ["all"]);
+    let st = null;
+    const started = Date.now();
+    while (Date.now() - started < 600000) {
+      await sleepMs(350);
+      st = await api("diagnostics_clean_status");
+      renderCleanProgress(st);
+      if (!st.running) break;
+    }
+    if (!st) throw new Error("没有收到清理状态");
+    if (st.running) throw new Error("清理仍在后台进行，请稍后重新打开日志查看结果");
+    if (st.error) throw new Error(st.error);
+    const r = st.result || {};
     S.logs = [];
     hideLogPeek();
     renderLogDrawer();
@@ -3528,6 +3587,9 @@ async function cleanDiagnostics() {
     toast(msg);
   } catch (err) {
     toast("清理失败：" + err.message, true);
+  } finally {
+    _cleanRunning = false;
+    hideCleanProgress();
   }
 }
 

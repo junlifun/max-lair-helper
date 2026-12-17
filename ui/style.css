@@ -3506,6 +3506,18 @@ html[data-theme="dark"] .mp-pill.err{background:rgba(219,68,55,.20)!important;co
 .confirm-acts{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 .confirm-acts .sub,.confirm-acts .cta{height:36px;padding:0 15px;font-size:12.5px}
 
+/* 清理诊断文件时的进度提示 */
+.clean-progress{position:fixed;inset:0;z-index:310;display:flex;align-items:center;justify-content:center;
+  padding:20px;background:rgba(12,15,21,.42);backdrop-filter:blur(2px)}
+.clean-progress[hidden]{display:none!important}
+.clean-card{width:min(430px,92vw);padding:22px 22px 18px;border-radius:14px;background:var(--card);color:var(--ink);
+  box-shadow:0 18px 50px rgba(8,10,14,.24),inset 0 0 0 1px var(--line)}
+.clean-card>b{display:block;font-size:17px;font-weight:900}
+.clean-status{margin-top:10px;min-height:19px;font-size:12px;line-height:1.6;color:var(--ink2)}
+.clean-bar{margin-top:12px;height:9px;border-radius:999px;background:var(--card3);overflow:hidden}
+.clean-bar i{display:block;height:100%;width:0;border-radius:inherit;background:var(--pink);transition:width .3s ease}
+.clean-num{margin-top:8px;min-height:16px;font-size:11px;color:var(--ink3);font-variant-numeric:tabular-nums}
+
 /* 设置打开/关闭：轻微上下过渡 */
 .settings-overlay{opacity:1;transition:opacity .18s var(--ease)}
 .settings-overlay.closing{opacity:0}

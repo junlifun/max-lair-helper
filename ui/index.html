@@ -273,6 +273,15 @@
   </div>
 </div>
 
+<div class="clean-progress" id="cleanProgress" hidden>
+  <div class="clean-card" role="dialog" aria-modal="true" aria-labelledby="cleanProgressTitle">
+    <b id="cleanProgressTitle">正在清理诊断文件</b>
+    <div class="clean-status" id="cleanStatus">准备中…</div>
+    <div class="clean-bar"><i id="cleanBar"></i></div>
+    <div class="clean-num" id="cleanNum"></div>
+  </div>
+</div>
+
 <!-- ================= 宝可梦 ================= -->
   <section class="view page" id="page-plan">
     <div class="monspage">
@@ -513,7 +522,7 @@
               <div class="row" style="margin-top:8px"><span class="lab">图片风格</span>
                 <select class="inp" id="spriteStyle" style="width:auto;min-width:150px">
                   <option value="pixel">像素图标</option>
-                  <option value="official">官方原画</option>
+                  <option value="official" selected>官方原画</option>
                   <option value="home">HOME 立绘</option>
                 </select>
               </div>
@@ -564,7 +573,7 @@
         <details class="setgroup" data-stab="interface">
           <summary>
             <span class="sg-i"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="10" rx="2"/><path d="M7 17h6"/></svg></span>
-            <span class="sg-t"><b>界面</b><i>主题、画面预览与显示</i></span>
+            <span class="sg-t"><b>界面</b><i>主题、字号与显示</i></span>
             <span class="sg-n">少用</span>
             <span class="chev">⌄</span>
           </summary>
@@ -583,22 +592,22 @@
                 </select>
               </label>
               <div class="why">只影响本机显示，不改变刷闪逻辑；窗口变窄时会自动收起顶栏状态灯。</div>
-              <label class="sw"><input type="checkbox" id="swDialogCap"><i></i> 对话采集（截图 + 日志）</label>
-              <label class="sw"><input type="checkbox" id="swPreview"><i></i> 运行页显示画面预览（用 OBS 看时关掉）</label>
               <div class="acts">
                 <button class="sub" id="btnRefreshUi" type="button">刷新界面</button>
-                <button class="sub" id="btnLogDir" type="button">打开日志目录</button>
-                <button class="sub" id="btnDialogDir" type="button">对话记录</button>
               </div>
             </div>
 
             <div class="sc2" id="cardDebug">
               <div class="shd"><b>调试</b><i>排查识别与按键</i></div>
+              <label class="sw"><input type="checkbox" id="swDialogCap"><i></i> 对话采集（截图 + 日志）</label>
+              <label class="sw"><input type="checkbox" id="swPreview"><i></i> 运行页显示画面预览（用 OBS 看时关掉）</label>
               <div class="acts">
                 <button class="sub" id="btnVision" type="button">识别调试</button>
                 <button class="sub" id="btnKeys" type="button">手动按键</button>
                 <button class="sub" id="btnDebugRecover" type="button">调试：退出游戏并重开</button>
                 <button class="sub" id="btnAllLogs2" type="button">全部日志</button>
+                <button class="sub" id="btnLogDir" type="button">打开日志目录</button>
+                <button class="sub" id="btnDialogDir" type="button">对话记录</button>
                 <button class="sub danger" id="btnQuit" type="button">退出程序</button>
               </div>
               <details class="adv"><summary>进阶：每步暂停 / 识别阈值</summary>

@@ -50,7 +50,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.4.7"   # 启动日志和界面右上角都会显示
+APP_VERSION = "0.4.8-v1"   # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -130,6 +130,11 @@ class Api:
         self.store = ProfileStore()
         self.logs: list[dict[str, Any]] = []
         self.log_seq = 0
+        self._diag_lock = threading.RLock()
+        self._diag_state: dict[str, Any] = {
+            "running": False, "label": "", "done_bytes": 0, "total_bytes": 0,
+            "done_files": 0, "total_files": 0, "error": "", "result": None,
+        }
         self.engine = Engine(self.capture, self.templates, self.pad, on_log=self.log,
                             on_stat=self._on_stat, on_host=self._ensure_host,
                             on_timing=self._on_timing)
@@ -830,7 +835,8 @@ class Api:
 
     @staticmethod
     def _clear_contents(root: Path, preserve: set[Path] | None = None,
-                        truncate_suffixes: set[str] | None = None) -> dict[str, int]:
+                        truncate_suffixes: set[str] | None = None,
+                        on_progress: Any = None) -> dict[str, int]:
         """清空一个目录的内容，保留目录本身和 preserve 中的已暂存更新包。
 
         正在被进程占用的文本日志不能 unlink，但可以清空内容；这样清空日志后，
@@ -861,6 +867,8 @@ class Api:
                         p.unlink()
                         out["removed"] += 1
                         out["bytes"] += size
+                        if on_progress:
+                            on_progress(size)
                     except OSError:
                         if p.is_symlink() or p.suffix.lower() not in truncate:
                             raise
@@ -870,6 +878,8 @@ class Api:
                         out["removed"] += 1
                         out["bytes"] += size
                         out["truncated"] += 1
+                        if on_progress:
+                            on_progress(size)
                 elif p.is_dir():
                     p.rmdir()
             except OSError:
@@ -923,6 +933,105 @@ class Api:
             "truncated": sum(x["truncated"] for x in details.values()),
             "details": details,
         }
+
+    def start_clear_diagnostics(self, scope: str = "all") -> dict[str, Any]:
+        """后台清理诊断文件，立即返回；前端轮询 diagnostics_clean_status 看进度。"""
+        if self.engine.running:
+            return {"ok": False, "error": "自动化正在运行，先停止后再清理诊断文件"}
+        scopes = {
+            "all": ("logs", "dialog", "updates"),
+            "logs": ("logs",),
+            "dialog": ("dialog",),
+            "updates": ("updates",),
+        }.get(str(scope or "all"), ())
+        if not scopes:
+            return {"ok": False, "error": "不支持的清理范围"}
+        if "updates" in scopes:
+            status = str(self.updater.status().get("status") or "")
+            if status in {"downloading", "paused", "installing", "cancelling"}:
+                return {"ok": False, "error": "更新任务正在进行，稍后再清理更新包缓存"}
+        with self._diag_lock:
+            if self._diag_state.get("running"):
+                return {"ok": False, "error": "已有清理任务正在进行，请稍候"}
+            self._diag_state = {
+                "running": True, "label": "正在统计占用…",
+                "done_bytes": 0, "total_bytes": 0,
+                "done_files": 0, "total_files": 0,
+                "error": "", "result": None,
+            }
+        threading.Thread(target=self._diagnostics_worker, args=(scopes,),
+                         daemon=True, name="clean-diagnostics").start()
+        return {"ok": True, "started": True}
+
+    def diagnostics_clean_status(self) -> dict[str, Any]:
+        with self._diag_lock:
+            return dict(self._diag_state)
+
+    def _diagnostics_worker(self, scopes: tuple[str, ...]) -> None:
+        targets = {
+            "logs": paths.logs_dir(),
+            "dialog": paths.dialog_dir(),
+            "updates": paths.cache_dir() / "updates",
+        }
+        labels = {"logs": "正在清理运行日志…",
+                  "dialog": "正在清理对话截图与日志…",
+                  "updates": "正在清理更新包缓存…"}
+        try:
+            totals: dict[str, tuple[int, int]] = {}
+            for key in scopes:
+                totals[key] = self._dir_usage(targets[key])
+            total_bytes = sum(x[0] for x in totals.values())
+            total_files = sum(x[1] for x in totals.values())
+            with self._diag_lock:
+                self._diag_state.update({
+                    "total_bytes": total_bytes, "total_files": total_files,
+                })
+            preserve: set[Path] = set()
+            manual = getattr(self.local_update, "_manual", None)
+            if "updates" in scopes and isinstance(manual, dict):
+                try:
+                    staged = Path(str(manual.get("path") or "")).resolve()
+                    if staged.is_file() and targets["updates"].resolve() in staged.parents:
+                        preserve.add(staged)
+                except OSError:
+                    pass
+            details: dict[str, dict[str, int]] = {}
+            for key in scopes:
+                with self._diag_lock:
+                    self._diag_state["label"] = labels[key]
+
+                def on_progress(size: int) -> None:
+                    with self._diag_lock:
+                        self._diag_state["done_bytes"] += int(size or 0)
+                        self._diag_state["done_files"] += 1
+
+                details[key] = self._clear_contents(
+                    targets[key], preserve if key == "updates" else None,
+                    {".log", ".txt", ".jsonl", ".json"} if key in {"logs", "dialog"} else set(),
+                    on_progress,
+                )
+            if "logs" in scopes:
+                self.clear_logs()
+            result = {
+                "ok": True,
+                "removed": sum(x["removed"] for x in details.values()),
+                "bytes": sum(x["bytes"] for x in details.values()),
+                "failed": sum(x["failed"] for x in details.values()),
+                "kept": sum(x["kept"] for x in details.values()),
+                "truncated": sum(x["truncated"] for x in details.values()),
+                "details": details,
+            }
+            with self._diag_lock:
+                self._diag_state.update({
+                    "running": False, "label": "清理完成",
+                    "done_bytes": total_bytes, "done_files": total_files,
+                    "result": result, "error": "",
+                })
+        except Exception as exc:  # noqa: BLE001
+            with self._diag_lock:
+                self._diag_state.update({
+                    "running": False, "label": "清理失败", "error": str(exc),
+                })
 
     # ---------- 每只神兽的账本 ----------
     def _load_stat(self, profile: dict[str, Any]) -> None:

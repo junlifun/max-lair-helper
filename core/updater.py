@@ -35,11 +35,11 @@ class UpdateCancelled(Exception):
     """用户暂停后选择停止更新。"""
 
 
-def _ver(value: str) -> tuple[int, int, int, int]:
+def _ver(value: str) -> tuple[int, int, int, int, int]:
     """版本排序，支持本地测试版后缀。
 
-    0.3.16 < 0.3.16-v1 < 0.3.16-v2 < 0.3.17
-    测试版后缀不参与正式版号，只排在同一个正式版之后。
+    0.3.16-v1 < 0.3.16-v2 < 0.3.16 < 0.3.17
+    测试版是正式版之前的构建；正式版可以覆盖同号的测试版。
     """
     raw = str(value).strip().lower().lstrip("v")
     m = re.match(r"^(\d+(?:\.\d+)*)(?:-v(\d+))?$", raw)
@@ -47,13 +47,15 @@ def _ver(value: str) -> tuple[int, int, int, int]:
         nums = [int(x) for x in re.findall(r"\d+", raw)[:3]]
     else:
         nums = [int(x) for x in m.group(1).split(".")]
-        beta = int(m.group(2) or 0)
+        beta = m.group(2)
         while len(nums) < 3:
             nums.append(0)
-        return nums[0], nums[1], nums[2], beta
+        if beta is not None:
+            return nums[0], nums[1], nums[2], 0, int(beta)
+        return nums[0], nums[1], nums[2], 1, 0
     while len(nums) < 3:
         nums.append(0)
-    return nums[0], nums[1], nums[2], 0
+    return nums[0], nums[1], nums[2], 1, 0
 
 
 def ps_quote(value: str) -> str:

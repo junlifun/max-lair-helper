@@ -36,7 +36,7 @@ class SpriteManager:
         self._stop = threading.Event()
         self._progress: dict[str, Any] = {
             "running": False, "total": 0, "done": 0, "failed": 0,
-            "current": "", "error": "", "style": STYLE_PIXEL,
+            "current": "", "error": "", "style": STYLE_OFFICIAL,
         }
         paths.sprites_dir().mkdir(parents=True, exist_ok=True)
         self._style = self._load_style()
@@ -50,7 +50,8 @@ class SpriteManager:
                 return style
         except (OSError, ValueError):
             pass
-        return STYLE_PIXEL
+        # 新安装默认展示官方原画（仍只在用户点下载后才联网）。
+        return STYLE_OFFICIAL
 
     def _save_style(self) -> None:
         try:
