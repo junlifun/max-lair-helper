@@ -24,9 +24,9 @@ SUFFIX = {
     "app": "程序更新.zip",
 }
 ASCII = {
-    "portable": "portable.zip",
+    "portable": "Portable.zip",
     "setup": "Setup.exe",
-    "app": "app.zip",
+    "app": "Update.zip",
 }
 
 
