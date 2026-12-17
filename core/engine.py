@@ -260,6 +260,10 @@ class Engine:
         self.session_started = 0.0   # 本次「开始」的时间（总用时）
         self.session_ended = 0.0
         self.stage_started = 0.0
+        # 显示用计时只在真正按下「现在就出发」后开始，且暂停不计。
+        self._ui_clock_started_at = 0.0
+        self._session_ui_started_at = 0.0
+        self._stage_ui_started_at = 0.0
         self._state_seen = ""
         self.last_result = ""
         self._door_missed = False
@@ -279,7 +283,24 @@ class Engine:
         now = time.time()
         if self.state != self._state_seen:      # 阶段变了，重置阶段计时
             self._state_seen = self.state
-            self.stage_started = now
+            # 暂停只是冻结时钟，不能把当前阶段已经用掉的时间清零。
+            if self.state != "已暂停":
+                self.stage_started = now
+                self._stage_ui_started_at = self._active_now() if self.running else 0.0
+        active_now = self._active_now() if self.running else 0.0
+        ui_started = float(getattr(self, "_ui_clock_started_at", 0.0) or 0.0)
+        elapsed = 0
+        if self.running and ui_started:
+            ui_end = active_now
+            if self._timing_finished and self._timing_finished_at:
+                ui_end = min(ui_end, self._timing_finished_at)
+            elapsed = int(max(0.0, ui_end - ui_started))
+        stage_ui_started = float(getattr(self, "_stage_ui_started_at", 0.0) or 0.0)
+        stage_elapsed = (int(max(0.0, active_now - max(stage_ui_started, ui_started)))
+                         if self.running and ui_started else 0)
+        session_ui_started = float(getattr(self, "_session_ui_started_at", 0.0) or 0.0)
+        session_elapsed = (int(max(0.0, active_now - session_ui_started))
+                           if self.running and session_ui_started else 0)
         return {
             "running": self.running,
             "state": self.state,
@@ -305,12 +326,9 @@ class Engine:
             "session_wins": self.session_wins,
             "session_fails": self.session_fails,
             "session_recoveries": self.session_recoveries,
-            "elapsed": int(((now if self.running else (self.trip_ended or now)) - self.trip_started))
-            if self.trip_started else 0,
-            "stage_elapsed": int(now - self.stage_started) if self.stage_started else 0,
-            "session_elapsed": int(
-                ((now if self.running else (self.session_ended or now)) - self.session_started)
-            ) if self.session_started else 0,
+            "elapsed": elapsed,
+            "stage_elapsed": stage_elapsed,
+            "session_elapsed": session_elapsed,
             "next_hint": self._next_hint(),
             "last_result": self.last_result,
             "dry_run": self._dry_run,
@@ -328,7 +346,7 @@ class Engine:
         玩家真正关心的是下一步预期，而不是我内部叫第几步。
         """
         if not self.running:
-            return "等待开始"
+            return "未开始"
         s = self.state or ""
         node = self.profile or {}
         if "进洞" in s:
@@ -428,6 +446,9 @@ class Engine:
         self.trip_started = 0.0
         self.trip_ended = 0.0
         self.stage_started = 0.0
+        self._ui_clock_started_at = 0.0
+        self._stage_ui_started_at = 0.0
+        self._session_ui_started_at = 0.0
         self._state_seen = ""
         self.last_result = ""
         # ===== 铁律（用户要求写死在日志里，任何一趟都能在日志开头看到）=====
@@ -610,6 +631,8 @@ class Engine:
         self._timing_finished_at = 0.0
         self._timing_mismatch = False
         self._timing_resume = False
+        self._ui_clock_started_at = 0.0
+        self._stage_ui_started_at = 0.0
 
     def _timing_begin(self) -> None:
         """开始位置：在洞口按下「现在就出发」的那一刻。"""
@@ -617,10 +640,15 @@ class Engine:
             return
         try:
             self._timing_resume = False
+            ui_started = self._active_now()
+            if not getattr(self, "_session_ui_started_at", 0.0):
+                self._session_ui_started_at = ui_started
+            self._ui_clock_started_at = ui_started
+            self._stage_ui_started_at = ui_started
             prof = self.profile or {}
             self._timing_seed = timing_mod.normalize_seed(prof.get("seed"))
             self._timing_cfg = timing_mod.config_fingerprint(prof)
-            self._timing_started_at = self._active_now()
+            self._timing_started_at = ui_started
             self._timing_last_at = self._timing_started_at
             self._timing_started = True
             self._timing_plan = timing_mod.select_plan(
@@ -1313,6 +1341,11 @@ class Engine:
         if resume:
             # 重启后从中间继续：跳过进洞/开房/选租借，按用户选的波次 + 画面识别接上
             self._timing_resume = True
+            ui_started = self._active_now()
+            self._ui_clock_started_at = ui_started
+            self._stage_ui_started_at = ui_started
+            if not getattr(self, "_session_ui_started_at", 0.0):
+                self._session_ui_started_at = ui_started
             return self._resume_wave(profile, resume)
         if not self._stage_enter_lair():
             self._door_missed = True

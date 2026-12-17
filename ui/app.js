@@ -1115,9 +1115,9 @@ function renderTimingProgress(e) {
     const ts = String((e && e.timing_state) || "");
     let pct = 0;
     let label = "—";
-    let text = "等待开始";
+    let text = "未开始";
     if (ts === "preparing") {
-      label = "准备中";
+      label = "等待开始";
       text = "等待选中「现在就出发」";
     } else if (e && e.timing_done) {
       pct = 100;
@@ -1160,7 +1160,7 @@ function renderRun(s) {
     $("#nextText").textContent = o.next || "等你操作";
     $("#nextWhy").textContent = o.cached ? "画面没变 · 复用上次判断" : (o.ms ? `判页耗时 ${o.ms}ms` : "");
   } else {
-    $("#hudState").textContent = e.running ? (e.paused ? "已暂停" : (e.state || "运行中")) : "等待开始";
+    $("#hudState").textContent = e.running ? (e.paused ? "已暂停" : (e.state || "运行中")) : "未开始";
     const top = Object.entries(e.scores || {})[0];
     $("#hudJudge").textContent = top ? `判据：${top[0]} ${Math.round(top[1])} 分` : (e.last_action ? `上一步：${e.last_action}` : "");
     // 没在跑的时候，"下一步"要说出卡在哪，而不是只说"去选神兽"
@@ -1371,7 +1371,7 @@ function renderTimeline(e) {
         tag: i === recent.length - 1 ? "当前" : "完成",
       }))
     : [
-        { cls: "done", title: "等待开始", meta: "—", tag: "待机" },
+        { cls: "done", title: "未开始", meta: "—", tag: "待机" },
         { cls: "wait", title: "开始后这里会显示已完成操作", meta: "—", tag: "等待" },
       ];
   const current = e && (e.detail || e.phase);
@@ -3941,7 +3941,7 @@ function renderMini(s, e) {
   if (!st) return;
   st.textContent = e.running ? (e.paused ? "已暂停" : "运行中") : "空闲";
   const sub = document.getElementById("mSub");
-  if (sub) sub.textContent = ($("#nextText") || {}).textContent || "等待开始";
+  if (sub) sub.textContent = ($("#nextText") || {}).textContent || "未开始";
   const runs = document.getElementById("mRuns"), shiny = document.getElementById("mShiny");
   if (runs) runs.textContent = String((S.stats || {}).runs ?? 0);
   if (shiny) shiny.textContent = String((S.stats || {}).shinies ?? 0);
@@ -4216,13 +4216,13 @@ function renderMiniPage(s, e) {
   const ring = document.getElementById("mpRing");
   if (ring) ring.style.strokeDashoffset = String(326.73 * (1 - pct / 100));
   const pctEl = document.getElementById("mpPct");
-  if (pctEl) pctEl.textContent = preparing ? "准备中" : Math.round(pct) + "%";
+  if (pctEl) pctEl.textContent = preparing ? "等待开始" : Math.round(pct) + "%";
   const eta = document.getElementById("mpEta");
   if (eta) {
     if (preparing) {
       eta.textContent = "等待选中「现在就出发」";
     } else if (!on) {
-      eta.textContent = e.error ? "已停止 · 看日志" : ((e.trips || 0) > 0 ? "本趟已结束" : "等待开始");
+      eta.textContent = e.error ? "已停止 · 看日志" : ((e.trips || 0) > 0 ? "本趟已结束" : "未开始");
     } else if (paused) {
       eta.textContent = "已暂停";
     } else if (e.timing_done) {
