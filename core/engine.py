@@ -20,6 +20,7 @@ import numpy as np
 
 from . import paths
 from . import settings as settings_mod
+from . import timing as timing_mod
 from .ocr import ITEM_SLOTS, LAIR_BOX, MOVE_ATTR_SLOTS, ROI, OcrReader, roi_label
 
 FLOW_KEYS = ("现在就出发", "选路", "战斗开始", "保存")
@@ -133,7 +134,8 @@ class StopRequested(Exception):
 class Engine:
     def __init__(self, capture, templates, pad, on_log: Callable[[str, str, dict], None] | None = None,
                  on_stat: Callable[[str, dict], None] | None = None,
-                 on_host: Callable[[], None] | None = None):
+                 on_host: Callable[[], None] | None = None,
+                 on_timing: Callable[[dict, list], None] | None = None):
         self.capture = capture
         self.templates = templates
         self.pad = pad
@@ -142,6 +144,7 @@ class Engine:
         self.on_host = on_host
         # on_stat("run" | "shiny", profile)：记账用，由 app 层写进 profiles.json
         self.on_stat = on_stat
+        self.on_timing = on_timing
 
         conf = settings_mod.load().get("ocr", {}) or {}
         self.ocr = OcrReader(
@@ -188,11 +191,32 @@ class Engine:
         self._guard_stop = False
         self._take_fail = False
         self.step_started = 0.0
+        self._step_started_active = 0.0
         self.progress = 0.0
         self._progress_at = 0.0
         self._tracked_step = None
         self._tracked_at = 0.0
         self._prog_group_cache = None
+        # 计时学习：只影响 UI 进度，不参与识别/按键决策。
+        self._timing_started = False
+        self._timing_finished = False
+        self._timing_failed = False
+        self._timing_outcome = ""
+        self._timing_seed = ""
+        self._timing_cfg = ""
+        self._timing_started_at = 0.0
+        self._timing_last_at = 0.0
+        self._timing_ops: list[dict[str, str]] = []
+        self._timing_times: list[float] = []
+        self._timing_plan: dict[str, Any] | None = None
+        self._timing_plan_idx = 0
+        self._timing_turn = 0
+        self._timing_finished_at = 0.0
+        self._timing_mismatch = False
+        self._timing_resume = False
+        # 暂停不计入计时：用 active clock，而不是 time.time()。
+        self._pause_started = 0.0
+        self._paused_total = 0.0
         self._dlg_enabled = bool((settings_mod.load().get("dialog") or {}).get("enabled", True))
         # 本趟捕获到的宝可梦（按顺序，最后一个是关底）：结算时用来数「有几只可以检查」
         self._trip_catches: list[dict[str, Any]] = []
@@ -225,6 +249,9 @@ class Engine:
         # 本次运行（点一次「开始」算一次）的计数，和 profiles.json 里的历史账本分开
         self.session_trips = 0
         self.session_shinies = 0
+        self.session_wins = 0
+        self.session_fails = 0
+        self.session_recoveries = 0
         self._safety_stop = False
         self._take_fail = False
         self._guard_stop = False
@@ -261,6 +288,10 @@ class Engine:
             "step_elapsed": round(time.time() - self.step_started, 1) if self.running and self.step_started else 0.0,
             # 进度按“当前阶段已过时间”实时算，而不是只等下一次按键才更新
             "progress": round(self._progress_pct(), 1) if self.running else round(float(getattr(self, "progress", 0.0)), 1),
+            "timing_state": self._timing_state(),
+            "timing_samples": len((self._timing_plan or {}).get("samples") or []),
+            "timing_total": round(float((self._timing_plan or {}).get("total_s") or 0.0), 1),
+            "timing_done": bool(self._timing_finished),
             "detail": self.detail,
             "step": self.step_index,
             "trips": self.trips,
@@ -271,6 +302,9 @@ class Engine:
             "auto_recover": bool(self._auto_recover),
             "session_trips": self.session_trips,
             "session_shinies": self.session_shinies,
+            "session_wins": self.session_wins,
+            "session_fails": self.session_fails,
+            "session_recoveries": self.session_recoveries,
             "elapsed": int(((now if self.running else (self.trip_ended or now)) - self.trip_started))
             if self.trip_started else 0,
             "stage_elapsed": int(now - self.stage_started) if self.stage_started else 0,
@@ -370,6 +404,8 @@ class Engine:
         self._resume = str(resume or "").strip().lower()
         self._alive.set()
         self._paused.clear()
+        self._pause_started = 0.0
+        self._paused_total = 0.0
         self._gate.set()
         self.step_index = 0
         self.last_error = ""
@@ -380,9 +416,13 @@ class Engine:
         self._take_fail = False
         self._guard_stop = False
         self._early_settle = False
+        self._timing_reset()
         # 每次「开始」清零本次计数，历史账本在 profiles.json 里不动
         self.session_trips = 0
         self.session_shinies = 0
+        self.session_wins = 0
+        self.session_fails = 0
+        self.session_recoveries = 0
         self.session_started = time.time()   # 本次「开始」的总用时起点
         self.session_ended = 0.0
         self.trip_started = 0.0
@@ -418,10 +458,15 @@ class Engine:
         self.state = "已停止"
 
     def pause(self) -> None:
+        if not self._paused.is_set():
+            self._pause_started = time.perf_counter()
         self._paused.set()
         self.state = "已暂停"
 
     def resume(self) -> None:
+        if self._paused.is_set() and self._pause_started:
+            self._paused_total += time.perf_counter() - self._pause_started
+            self._pause_started = 0.0
         self._paused.clear()
 
     def step(self) -> None:
@@ -493,17 +538,180 @@ class Engine:
         return result
 
     def _progress_pct(self) -> float:
-        """按历史中位数给当前操作算一个进度百分比（0~99）。"""
+        """按已学习时间轴平滑算进度；没学习过就退回粗粒度估算。"""
+        if self._timing_started:
+            if self._timing_finished:
+                return 100.0
+            if self._timing_plan:
+                try:
+                    now_elapsed = self._active_now() - self._timing_started_at
+                    last_elapsed = max(0.0, self._timing_last_at - self._timing_started_at)
+                    p = timing_mod.progress_pct(
+                        self._timing_plan, self._timing_ops,
+                        now_elapsed, last_elapsed, False)
+                    if p is not None:
+                        return round(min(99.0, max(0.0, p)), 1)
+                except Exception:  # noqa: BLE001
+                    self._timing_plan = None
+                    self._timing_mismatch = True
+        elif self.running and not getattr(self, "_timing_resume", False):
+            # 点开始后、还没按「现在就出发」之间是准备中，不计百分比。
+            return 0.0
+        # 第一次运行/时间轴不匹配：沿用原来的五段粗估。
         step = max(0, min(4, int(getattr(self, "step", 0))))
         lo = 0.0 if step == 0 else self._STEP_BOUNDS[step - 1]
         hi = self._STEP_BOUNDS[step]
         exp = self._STEP_SECONDS[step] or 1.0
         started = float(getattr(self, "step_started", 0.0) or 0.0)
-        frac = 0.0 if not started else min(1.0, max(0.0, (time.time() - started) / exp))
+        rough_started = float(getattr(self, "_step_started_active", 0.0) or 0.0)
+        if rough_started:
+            frac = min(1.0, max(0.0, (self._active_now() - rough_started) / exp))
+        else:
+            frac = 0.0 if not started else min(1.0, max(0.0, (time.time() - started) / exp))
         pct = lo + frac * (hi - lo)
         if any(w in str(getattr(self, "phase", "")) for w in ("结算", "收尾")):
             pct = max(pct, 96.0)
         return round(min(99.0, pct), 1)
+
+    # ---------- 进度时间轴（只影响 UI，不影响控制） ----------
+    def _active_now(self) -> float:
+        """不含暂停时间的单调时钟。"""
+        now = time.perf_counter()
+        paused_now = now - self._pause_started if self._paused.is_set() and self._pause_started else 0.0
+        return now - self._paused_total - paused_now
+
+    def _timing_state(self) -> str:
+        if self.running:
+            if not self._timing_started:
+                if getattr(self, "_timing_resume", False):
+                    return "rough"
+                return "preparing"
+            if self._timing_finished:
+                return "done"
+            if self._timing_plan:
+                return "learned"
+            return "mismatch" if self._timing_mismatch else "rough"
+        return "done" if self._timing_finished else "idle"
+
+    def _timing_reset(self) -> None:
+        self._timing_started = False
+        self._timing_finished = False
+        self._timing_failed = False
+        self._timing_outcome = ""
+        self._timing_seed = ""
+        self._timing_cfg = ""
+        self._timing_started_at = 0.0
+        self._timing_last_at = 0.0
+        self._timing_ops = []
+        self._timing_times = []
+        self._timing_plan = None
+        self._timing_plan_idx = 0
+        self._timing_turn = 0
+        self._timing_finished_at = 0.0
+        self._timing_mismatch = False
+        self._timing_resume = False
+
+    def _timing_begin(self) -> None:
+        """开始位置：在洞口按下「现在就出发」的那一刻。"""
+        if self._timing_started or self._timing_finished:
+            return
+        try:
+            self._timing_resume = False
+            prof = self.profile or {}
+            self._timing_seed = timing_mod.normalize_seed(prof.get("seed"))
+            self._timing_cfg = timing_mod.config_fingerprint(prof)
+            self._timing_started_at = self._active_now()
+            self._timing_last_at = self._timing_started_at
+            self._timing_started = True
+            self._timing_plan = timing_mod.select_plan(
+                prof.get("timings") or [], self._timing_seed, self._timing_cfg
+            ) if self._timing_seed else None
+            self._timing_plan_idx = 0
+            self._timing_mark("start", "开始")
+            self.log("info", "【进度】计时开始（按下了现在就出发）")
+        except Exception:  # noqa: BLE001
+            # 计时只是 UI 辅助：任何异常都不能拦住自动化。
+            self._timing_started = False
+            self._timing_plan = None
+            self._timing_ops = []
+            self._timing_times = []
+
+    def _timing_mark(self, op_id: str, label: str) -> None:
+        if not self._timing_started or self._timing_finished:
+            return
+        try:
+            now = self._active_now()
+            self._timing_ops.append({"id": op_id, "label": label})
+            self._timing_times.append(round(max(0.0, now - self._timing_started_at), 3))
+            self._timing_last_at = now
+            if self._timing_plan:
+                p_ops = self._timing_plan.get("ops") or []
+                if (self._timing_plan_idx < len(p_ops)
+                        and str(p_ops[self._timing_plan_idx].get("id") or "") == op_id):
+                    self._timing_plan_idx += 1
+                else:
+                    # 路线/事件/操作序列不一样：本次退回粗估，绝不套错时间轴。
+                    self._timing_plan = None
+                    self._timing_plan_idx = 0
+                    self._timing_mismatch = True
+        except Exception:  # noqa: BLE001
+            self._timing_plan = None
+            self._timing_mismatch = True
+
+    def _timing_finish(self, outcome: str) -> None:
+        """结束位置：最终结算需要按 A 带走 / B 不带走时。"""
+        if not self._timing_started or self._timing_finished:
+            return
+        try:
+            label = "结束·带走" if outcome == "take" else "结束·不带走"
+            self._timing_mark("finish." + outcome, label)
+            self._timing_finished_at = self._active_now()
+            self._timing_outcome = outcome
+            self.log("info", f"【进度】计时结束（{label}）")
+        except Exception:  # noqa: BLE001
+            self._timing_plan = None
+        self._timing_finished = True
+
+    def _timing_fail(self) -> None:
+        self._timing_failed = True
+
+    def _timing_commit(self, profile: dict[str, Any] | None = None) -> None:
+        """时间轴写入永远不能影响自动化；出任何错都静默放弃本次学习。"""
+        try:
+            self._timing_commit_impl(profile)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _timing_commit_impl(self, profile: dict[str, Any] | None = None) -> None:
+        """只保存正常结算且按 B 不带走的完整样本。"""
+        if (not self._timing_started or not self._timing_finished
+                or self._timing_failed or self._timing_outcome != "leave"
+                or not self._timing_seed or not self._timing_times):
+            return
+        prof = profile if isinstance(profile, dict) else (self.profile or {})
+        total = self._timing_times[-1]
+        if total <= 0.5:
+            return
+        sample = {
+            "ops": list(self._timing_ops),
+            "times": list(self._timing_times),
+            "total": total,
+        }
+        rows = timing_mod.add_sample(
+            prof.get("timings") or [], sample, self._timing_seed, self._timing_cfg
+        )
+        prof["timings"] = rows
+        path = timing_mod.path_fingerprint(self._timing_ops)
+        sample_count = next(
+            (len(x.get("samples") or []) for x in rows if x.get("path") == path), 0
+        )
+        try:
+            if self.on_timing:
+                self.on_timing(prof, rows)
+            self.log("info", "【进度】已保存一次正常结算时间轴"
+                             f"（样本 {sample_count}）")
+        except Exception:  # noqa: BLE001
+            pass
 
     def _update_progress(self) -> None:
         """进度只在“距上次更新满 5 秒后的第一次操作”时重算，避免每帧抖动。"""
@@ -548,6 +756,7 @@ class Engine:
             self._tracked_step = cur
             self._tracked_at = now
             self.step_started = now
+            self._step_started_active = self._active_now()
             return
         if cur == prev:
             return
@@ -575,6 +784,7 @@ class Engine:
         self._tracked_step = cur
         self._tracked_at = now
         self.step_started = now
+        self._step_started_active = self._active_now()
 
     def _notify(self, kind: str, name: str = "", score: float = 0.0,
                 boss: bool = False, extra: str = "", image: str = "") -> None:
@@ -973,6 +1183,7 @@ class Engine:
                             self.log("warn", "【恢复】普通闪带走失败 → 退出游戏、重新进入，继续刷")
                             if self._recover_game():
                                 self.recoveries += 1
+                                self.session_recoveries += 1
                                 self.last_error = ""
                                 continue
                         raise
@@ -982,9 +1193,11 @@ class Engine:
                     if not self._recover_game():
                         raise
                     self.recoveries += 1
+                    self.session_recoveries += 1
                     self.last_error = ""
                     continue
                 if not ok:
+                    self._timing_fail()
                     # 战斗异常结束但画面已经是「捉到宝可梦了」：先按结算页检查闪光，
                     # 不能直接“不带走”离开，否则列表里的闪会被静默丢掉。
                     if getattr(self, "_early_settle", False) and self._trip_catches:
@@ -1010,7 +1223,7 @@ class Engine:
                     # 以前直接开下一趟，于是新一趟在错误画面上按 A（会打开菜单/选走宝可梦）。
                     self.log("info", "上一趟没正常结束 → 先把画面推进到洞口/保存/目标列表")
                     try:
-                        if not self._stage_restart(60):
+                        if not self._stage_restart(90):
                             self._safety_stop = True
                             self.last_error = ("战斗失败后收尾没推进到洞口，已停下；"
                                                "不允许下一趟在替换页/结算列表上按 A")
@@ -1042,9 +1255,11 @@ class Engine:
                     break
                 if ok:
                     self.wins += 1
+                    self.session_wins += 1
                     fails = 0
                 else:
                     self.fails += 1
+                    self.session_fails += 1
                     fails += 1
                     if profile.get("retry", {}).get("on_fail", True) is False:
                         self.log("warn", "失败后不重开，已停止")
@@ -1067,10 +1282,12 @@ class Engine:
         """一趟 = ⓪ 进洞 → ① 开房入房 → ② 选租借 → ③④⑤⑥ 三批循环 → ⑦⑧ BOSS 与结算"""
         self._door_missed = False
         self.trip_started = time.time()
+        self._timing_reset()
         self._trip_catches = []
         self._notified = set()
         self._early_settle = False
         self.step_started = time.time()
+        self._step_started_active = self._active_now()
         self.progress = 0.0
         self._progress_at = 0.0
         self._tracked_step = 0
@@ -1095,6 +1312,7 @@ class Engine:
             self._ensure_host()      # 中途继续时不重开房（房间还在）
         if resume:
             # 重启后从中间继续：跳过进洞/开房/选租借，按用户选的波次 + 画面识别接上
+            self._timing_resume = True
             return self._resume_wave(profile, resume)
         if not self._stage_enter_lair():
             self._door_missed = True
@@ -1102,7 +1320,9 @@ class Engine:
         if not self._stage_open_room():
             self._door_missed = True
             return False
+        self._timing_mark("prep.room", "开房/匹配完成")
         self._pick_rental(profile)
+        self._timing_mark("prep.rental", "选择租借")
         nodes = profile.get("nodes") or []
         previous = None
         for node in nodes:
@@ -1114,7 +1334,10 @@ class Engine:
         if previous is not None:
             res = str(previous.get("npc_researcher") or "none")
             bag = str((previous.get("npc_bag") or {}).get("mode") or "none")
-            self._stage_event(previous, 25)
+            ev = self._stage_event(previous, 25)
+            if ev:
+                pi = int(previous.get("index") or 1)
+                self._timing_mark(f"b{pi}.event.{ev}", f"第 {pi} 批·事件·{ev}")
         return self._stage_final(profile)
 
     # ---------- ⓪ 结算后 → 研究员对话 → 进洞 → 匹配界面 ----------
@@ -1500,6 +1723,7 @@ class Engine:
                         self.press("UP", note="光标上移", wait_ms=300)
                 else:
                     self.log("see", "洞口菜单出现 → 按 A 选「现在就要出发」")
+                self._timing_begin()
                 self.press("A", note="现在就出发", wait_ms=300)
                 continue
 
@@ -1620,7 +1844,7 @@ class Engine:
                     if not hs.get("running") and not hs.get("ok"):
                         err = str(hs.get("error") or "")
                         self.last_error = ("开房进程已退出，房间不会出现（匹配界面会一直等待连接）。"
-                                           + ("原因：" + err if err else "多半是 COM5 被占用：关掉重复的手柄服务/开房进程后重试"))
+                                           + ("原因：" + err if err else "开房板状态异常：先重试；仍失败就重新插拔开房板并确认串口"))
                         self.log("error", self.last_error)
                         raise StopRequested
                 except StopRequested:
@@ -1704,6 +1928,7 @@ class Engine:
                 else:
                     self.log("see", "洞口出发确认 → 按 A 选「现在就要出发」")
                 self.say("出发确认中…")
+                self._timing_begin()
                 self.press("A", note="现在就要出发", wait_ms=300)
                 unknown = 0
                 continue
@@ -1904,7 +2129,7 @@ class Engine:
         if scene == "settle":
             if not self._stage_settle(profile):
                 return False
-            self._stage_restart(60)
+            self._stage_restart(90)
             return True
         # 接上之后**完全走正常阶段**，不再有“继续模式”的特殊流程
         if final:
@@ -1945,15 +2170,21 @@ class Engine:
         self.state = f"第 {index} 批"
         if not self._stage_route(node):
             return False
+        route = int(node.get("route") or 1)
+        self._timing_mark(f"b{index}.route.{route}", f"第 {index} 批·选路")
         # 用户实测：事件不在本批战斗前，而是在上一批打完后、本次选路后。
         # 第 1 批最初选路不会遇到事件，所以 previous 为空时直接开打。
         if previous is not None:
             res = str(previous.get("npc_researcher") or "none")
             bag = str((previous.get("npc_bag") or {}).get("mode") or "none")
-            self._stage_event(previous, 25)
+            ev = self._stage_event(previous, 25)
+            if ev:
+                pi = int(previous.get("index") or 1)
+                self._timing_mark(f"b{pi}.event.{ev}", f"第 {pi} 批·事件·{ev}")
         if not self._stage_battle(node, index, False):
             return False
         self._stage_capture(node, False)
+        self._timing_mark(f"b{index}.capture", f"第 {index} 批·捕捉")
         return True
 
     def _stage_route(self, node: dict[str, Any]) -> bool:
@@ -2025,10 +2256,11 @@ class Engine:
         if not self._stage_battle(node, 4, True):
             return False
         self._stage_capture(node, True)
+        self._timing_mark("final.capture", "最终战·捕捉")
         return self._stage_settle(profile)
 
     # ---------- ⑥ 战斗后事件 ----------
-    def _stage_event(self, node: dict[str, Any], timeout: float = 25.0) -> None:
+    def _stage_event(self, node: dict[str, Any], timeout: float = 25.0) -> str:
         """这批打完后路上的事件。树果不用管，研究员/背包客按本批设置处理。
 
         事件是"可能遇到、也可能什么都没遇到"，所以一边等事件词一边盯选路提示：
@@ -2052,7 +2284,7 @@ class Engine:
             self._check()
             if self._ocr_here("route_prompt", ("要走哪条路", "哪条路")):
                 self.log("see", "还在路线图上（提示未消失）→ 退回选路阶段，不按键")
-                return
+                return ""
             hit = self._ocr_here("event_panel", panel_kw)
             if hit in ("遇到了研究员", "交换成", "你希望交换"):
                 self.log("see", f"对话区命中「{hit}」→ 判为研究员事件")
@@ -2068,11 +2300,11 @@ class Engine:
                 break
             if hit == "要走哪条路":
                 self.log("see", "对话区命中「要走哪条路」→ 这段没遇到事件，直接到选路")
-                return
+                return ""
             # 已经进战斗页了：这段路上没有事件，交给战斗阶段
             if not hit and self._hit(("战斗", "捕捉", "助威"))[0]:
                 self.log("see", "已经出现战斗指令栏 → 这段没有事件，直接开打")
-                return
+                return ""
             # 背包客页的标题在左上角，不在对话区
             if self._ocr_here("bag_title", ("携带一个道具", "你可以让宝可梦")):
                 self.log("see", "左上标题命中「携带一个道具」→ 判为背包客事件")
@@ -2093,7 +2325,7 @@ class Engine:
                 self._sleep(300)
         if not hit:
             self.log("warn", "这段时间没看到事件，直接进战斗")
-            return
+            return ""
 
         self.log("info", f"→ 按第 {node.get('index') or 1} 批的设置处理「{hit}」")
         if "研究员" in hit:
@@ -2102,6 +2334,7 @@ class Engine:
             self._event_bag(node)
         else:
             self._event_berry()
+        return hit
 
     def _event_researcher(self, node: dict[str, Any]) -> None:
         """研究员：问要不要把同行宝可梦换成别的租用宝可梦。
@@ -2259,6 +2492,9 @@ class Engine:
         self.phase = "战斗中"
         self.step = 4 if final else index
         self.log("info", f"【④ 对战】{label}：认指令栏「战斗/助威/是否捕捉/冒险失败」")
+        key = "final" if final else f"b{index}"
+        self._timing_mark(f"{key}.battle", f"{label}·开始战斗")
+        self._timing_turn = 0
         self._dynamaxed = False      # 每场只能极巨一次
         # 每场战斗开始时游戏都会把招式光标重置到第 1 招（掉线重连后也会重置），
         # 所以"已经选过第 N 招"的标记必须每场清空，第一回合重新导航一次。
@@ -2481,6 +2717,10 @@ class Engine:
         # 两者一致 = 光标在敌方，按一次 A 确认；不一致绝不按方向键（怕打到队友），直接停。
         self._confirm_target()
         self.log("info", f"第 {slot} 招已出（目标确认完成），等回合结束")
+        self._timing_turn += 1
+        key = "final" if final else f"b{index}"
+        label = f"{'最终战' if final else f'第 {index} 批'}·第 {self._timing_turn} 次选择技能"
+        self._timing_mark(f"{key}.skill.{self._timing_turn}.m{slot}", f"{label}（第 {slot} 招）")
 
     def _read_roi_text(self, roi_key: str) -> str:
         frame = self._frame()
@@ -3145,7 +3385,7 @@ class Engine:
         self.log("error", "【恢复】失败：4 分钟内没进到游戏，已停下")
         return False
 
-    def _stage_restart(self, timeout: float = 60.0) -> bool:
+    def _stage_restart(self, timeout: float = 90.0) -> bool:
         """⑧ 收尾：把结算后的画面一路推进到洞口「现在就出发」。
 
         timeout=0：不做反应模式，只等玩家自己按到洞口（一个键都不按）。
@@ -3169,13 +3409,9 @@ class Engine:
         deadline = time.time() + max(1.0, float(timeout)) if driving else 0.0
         while True:
             self._check()
-            if driving and time.time() > deadline:
-                self.last_error = f"收尾超过 {timeout:.0f} 秒还没到洞口，已停下（避免无限按 A）"
-                self.log("error", self.last_error)
-                self._dump_frame("restart_timeout")
-                return False
             # ① 洞口 / 目标列表 / 存档询问：这三个是“下一轮”的锚点，必须最先查
-            if self._ocr_here("door_menu", ("现在就出发", "现在就要出发", "出发挑战")):
+            if self._hit(("现在就出发",))[0] or self._ocr_here(
+                    "door_menu", ("现在就出发", "现在就要出发", "出发挑战")):
                 self.log("see", "看到「现在就出发」→ 收尾完成，交给进洞阶段")
                 self.state = "等待下一轮"
                 return True
@@ -3199,6 +3435,13 @@ class Engine:
                 self.last_error = "收尾时发现还在替换界面，已停下（避免误换/误带走）"
                 self.log("error", self.last_error)
                 self._dump_frame("restart_in_swap")
+                return False
+
+            # 先认锚点，再检查超时：最后一秒刚好推进到洞口时不能误报失败。
+            if driving and time.time() > deadline:
+                self.last_error = f"收尾超过 {timeout:.0f} 秒还没到洞口，已停下（避免无限按 A）"
+                self.log("error", self.last_error)
+                self._dump_frame("restart_timeout")
                 return False
 
             if not driving:
@@ -3413,6 +3656,7 @@ class Engine:
             self.log("see", "已有「不带宝可梦」确认框 → 先按 B 取消")
             self.press("B", note="取消确认框", wait_ms=600)
         for attempt in range(2):
+            self._timing_finish("leave")
             self.press("B", note="不带走（退出）", wait_ms=700)
             if self._settle_menu_open():
                 self.log("error", "B 打开的是宝可梦菜单 → B 取消，绝不按 A")
@@ -3794,6 +4038,7 @@ class Engine:
         # ② 不移动光标：菜单打开时高亮固定在「选择」，A 就是带走。
         #    以前这里要读「高亮在第几项」，但菜单整体会跟着光标行上下浮动，
         #    写死坐标迟早失效；改成「A 后验证是不是详情页」，不用位置判断。
+        self._timing_finish("take")
         self.press("A", note="选择带走", wait_ms=900)
         if self._ocr_here("summary_panel", ("名字", "初训家", "ID")):
             self.log("warn", "A 打开的是详情页（高亮不在「选择」）→ B 返回，不带走")
@@ -4111,7 +4356,7 @@ class Engine:
                 raise StopRequested
             if outcome == "taken":
                 self.log("info", "普通闪光已带走（关底没动）")
-                if not self._stage_restart(60):
+                if not self._stage_restart(90):
                     self.last_error = "收尾没推进到洞口，已停下（避免下一轮在错误画面盲按）"
                     self.log("error", self.last_error)
                     raise StopRequested
@@ -4148,7 +4393,8 @@ class Engine:
             self.last_error = self.last_error or "结算页没退出，已停下（避免误按带走）"
             self.log("error", self.last_error)
             raise StopRequested
-        if not self._stage_restart(60):
+        self._timing_commit(profile)
+        if not self._stage_restart(90):
             self.last_error = "收尾没推进到洞口，已停下（避免下一轮在错误画面盲按）"
             self.log("error", self.last_error)
             raise StopRequested

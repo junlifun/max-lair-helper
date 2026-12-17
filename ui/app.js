@@ -144,6 +144,46 @@ function askConfirm(title, text, okText = "确定", cancelText = "取消") {
   });
 }
 
+function askText(title, text, value = "", okText = "确定", cancelText = "取消") {
+  return new Promise((resolve) => {
+    const box = document.getElementById("promptModal");
+    if (!box) { resolve(null); return; }
+    const t = document.getElementById("promptTitle");
+    const p = document.getElementById("promptText");
+    const input = document.getElementById("promptInput");
+    const ok = document.getElementById("promptOk");
+    const cancel = document.getElementById("promptCancel");
+    if (t) t.textContent = title;
+    if (p) p.textContent = text || "";
+    if (input) input.value = value || "";
+    if (ok) ok.textContent = okText;
+    if (cancel) cancel.textContent = cancelText;
+    box.hidden = false;
+    requestAnimationFrame(() => box.classList.add("show"));
+    const done = (val) => {
+      box.classList.remove("show");
+      setTimeout(() => { box.hidden = true; }, 120);
+      ok && ok.removeEventListener("click", yes);
+      cancel && cancel.removeEventListener("click", no);
+      box.removeEventListener("click", outside);
+      input && input.removeEventListener("keydown", key);
+      resolve(val);
+    };
+    const yes = () => done(input ? input.value : "");
+    const no = () => done(null);
+    const outside = (ev) => { if (ev.target === box) done(null); };
+    const key = (ev) => {
+      if (ev.key === "Escape") { ev.preventDefault(); done(null); }
+      else if (ev.key === "Enter") { ev.preventDefault(); done(input ? input.value : ""); }
+    };
+    ok && ok.addEventListener("click", yes);
+    cancel && cancel.addEventListener("click", no);
+    box.addEventListener("click", outside);
+    input && input.addEventListener("keydown", key);
+    setTimeout(() => { if (input) { input.focus(); input.select(); } }, 30);
+  });
+}
+
 /* 按钮“处理中”状态：禁用 + 文案 + 结束后恢复，避免点了没反应 */
 async function actBtn(sel, busyText, fn) {
   const el = typeof sel === "string" ? $(sel) : sel;
@@ -1051,11 +1091,50 @@ document.addEventListener("click", (ev) => {
 });
 
 /* ---------------- 运行页 ---------------- */
+function renderTimingProgress(e) {
+  try {
+    const pctEl = document.getElementById("runPct");
+    const bar = document.getElementById("runBar");
+    const note = document.getElementById("runPctNote");
+    if (!pctEl && !bar && !note) return;
+    const ts = String((e && e.timing_state) || "");
+    let pct = 0;
+    let label = "—";
+    let text = "等待开始";
+    if (ts === "preparing") {
+      label = "准备中";
+      text = "等待选中「现在就出发」";
+    } else if (e && e.timing_done) {
+      pct = 100;
+      label = "100%";
+      text = "本趟已结束";
+    } else if (e && e.running) {
+      pct = Math.max(0, Math.min(99, Number(e.progress || 0)));
+      label = (Math.round(pct * 10) / 10) + "%";
+      if (e.paused) text = "已暂停";
+      else if (ts === "learned") {
+        const total = Number(e.timing_total || 0);
+        text = `已学习 ${Number(e.timing_samples || 0)} 次` + (total > 0 ? ` · 预计 ${fmtDur(total)}` : "");
+      }
+      else if (ts === "mismatch") text = "路线/事件不同 · 粗略进度";
+      else text = "尚未学习当前路线 · 粗略进度";
+    } else if (e && e.error) {
+      text = "已停止";
+    }
+    if (pctEl) pctEl.textContent = label;
+    if (bar) bar.style.width = pct + "%";
+    if (note) note.textContent = text;
+  } catch (_) {
+    // 进度只是展示，异常不能影响运行页其它内容。
+  }
+}
+
 function renderRun(s) {
   const e = s.engine || {};
   const st = s.stats || {};
   const mon = activeProfile();
   const ready = readiness(s);
+  renderTimingProgress(e);
 
   if (S.observing) {
     const o = S.obsData || {};
@@ -1179,15 +1258,15 @@ function renderRun(s) {
   const extra = document.getElementById("statExtra");
   if (extra) {
     const en = (S.state && S.state.engine) || {};
-    extra.textContent = `成功 ${en.wins ?? 0} · 失败 ${en.fails ?? 0} · 重开 ${en.recoveries ?? 0}`;
+    extra.textContent = `本次成功 ${en.session_wins ?? 0} · 失败 ${en.session_fails ?? 0} · 重开 ${en.session_recoveries ?? 0}`;
   }
   const en = (S.state && S.state.engine) || {};
   const outWins = document.getElementById("outWins");
   const outFails = document.getElementById("outFails");
   const outRecoveries = document.getElementById("outRecoveries");
-  if (outWins) outWins.textContent = en.wins ?? 0;
-  if (outFails) outFails.textContent = en.fails ?? 0;
-  if (outRecoveries) outRecoveries.textContent = en.recoveries ?? 0;
+  if (outWins) outWins.textContent = en.session_wins ?? 0;
+  if (outFails) outFails.textContent = en.session_fails ?? 0;
+  if (outRecoveries) outRecoveries.textContent = en.session_recoveries ?? 0;
 
   const btn = $("#btnPrimary"), second = $("#btnSecondary");
   btn.disabled = false;
@@ -1712,15 +1791,26 @@ function homeSpeciesProfiles() {
 
 function homeSummary() {
   const ps = S.profiles || [];
-  let runs = 0, normal = 0, boss = 0, marked = 0;
+  const seen = new Map();
   ps.forEach((p) => {
+    const k = String(p.species);
+    if (seen.has(k)) return;
     const st = p.stats || {};
-    runs += Number(st.runs) || 0;
-    normal += Number(st.shinies) || 0;
-    boss += Number(st.boss_shinies) || 0;
-    if (String(p.shiny_mark || "").trim()) marked++;
+    seen.set(k, {
+      runs: Number(st.runs) || 0,
+      shinies: Number(st.shinies) || 0,
+      boss: Number(st.boss_shinies) || 0,
+      marked: !!String(p.shiny_mark || "").trim(),
+    });
   });
-  const species = new Set(ps.map((p) => String(p.species))).size || 47;
+  let runs = 0, normal = 0, boss = 0, marked = 0;
+  seen.forEach((v) => {
+    runs += Number(v.runs) || 0;
+    normal += Number(v.shinies) || 0;
+    boss += Number(v.boss) || 0;
+    if (v.marked) marked++;
+  });
+  const species = seen.size || 47;
   return { runs, normal, boss, marked, species };
 }
 
@@ -1751,7 +1841,7 @@ function renderHome() {
   const recent = document.getElementById("homeRecent");
   if (recent) {
     const shots = (S.shots || []).filter((x) => x && (x.url || x.mon || x.name)).slice(0, 6);
-    const fallback = (S.profiles || []).filter((p) => String(p.shiny_mark || "").trim()).slice(0, 6);
+    const fallback = homeSpeciesProfiles().filter((p) => String(p.shiny_mark || "").trim()).slice(0, 6);
     const recentSig = `${S.spriteVersion}|` + (shots.length
       ? shots.map((x) => `${x.url}:${x.mon}:${x.time}`).join("|")
       : fallback.map((p) => `${p.id}:${p.shiny_mark}`).join("|"));
@@ -1874,36 +1964,40 @@ function renderMons(animate = true) {
   const q = ($("#monSearch").value || "").trim().toLowerCase();
   const f = S.monFilter || "all";
   S.profiles.forEach((p) => { if (!p.stats) p.stats = {}; });
-  let rows = S.profiles.filter((p) => !q || String(p.name).includes(q) || String(p.species).includes(q)
-    || String(p.en || "").toLowerCase().includes(q));
-  // 闪不闪只看用户手动标记，不看程序统计
-  if (f === "shiny") rows = rows.filter((p) => !!String(p.shiny_mark || "").trim());
-  if (f === "unshiny") rows = rows.filter((p) => !String(p.shiny_mark || "").trim());
-  // 路线：路线库 route_id 或用户自己填的 seed 都算已有路线
-  const hasRoute = (p) => !!String(p.route_id || "").trim() || !!String(p.seed || "").trim();
-  if (f === "route") rows = rows.filter(hasRoute);
-  if (f === "noroute") rows = rows.filter((p) => !hasRoute(p));
-
-  // 同一只宝可梦的多条 profile = 多套预设；卡片右上角显示套数
+  // 同一只宝可梦的多条 profile = 多套预设，图鉴墙只显示一只宝可梦。
   const bySpecies = new Map();
   S.profiles.forEach((p) => {
     const k = String(p.species);
-    bySpecies.set(k, (bySpecies.get(k) || 0) + 1);
+    if (!bySpecies.has(k)) bySpecies.set(k, []);
+    bySpecies.get(k).push(p);
   });
   const speciesCount = bySpecies.size;
   $("#monCount").textContent = `${speciesCount} 种 · ${S.profiles.length} 套`;
 
   const editingId = S.editingId || S.currentId;
-  grid.innerHTML = rows.length
-    ? rows.map((p) => {
+  const hasRoute = (p) => !!String(p.route_id || "").trim() || !!String(p.seed || "").trim();
+  let cards = [...bySpecies.values()].map((ps) => {
+    const rep = ps.find((p) => p.id === editingId) || ps.find((p) => p.id === S.currentId) || ps[0];
+    return { ps, rep };
+  });
+  cards = cards.filter(({ ps, rep }) => !q || String(rep.name).includes(q)
+    || String(rep.species).includes(q) || String(rep.en || "").toLowerCase().includes(q));
+  if (f === "shiny") cards = cards.filter(({ ps }) => ps.some((p) => !!String(p.shiny_mark || "").trim()));
+  if (f === "unshiny") cards = cards.filter(({ ps }) => !ps.some((p) => !!String(p.shiny_mark || "").trim()));
+  if (f === "route") cards = cards.filter(({ ps }) => ps.some(hasRoute));
+  if (f === "noroute") cards = cards.filter(({ ps }) => !ps.some(hasRoute));
+
+  grid.innerHTML = cards.length
+    ? cards.map(({ ps, rep: p }) => {
         const t = TYPES[p.species] || [];
         const st = p.stats || {};
         const sh = Number(st.shinies) || 0;
         const runs = Number(st.runs) || 0;
-        const presetN = bySpecies.get(String(p.species)) || 1;
-        const marked = !!String(p.shiny_mark || "").trim();
-        const isCur = p.id === S.currentId;
-        const isEdit = p.id === editingId;
+        const presetN = ps.length;
+        const marked = ps.some((x) => !!String(x.shiny_mark || "").trim());
+        const isCur = ps.some((x) => x.id === S.currentId);
+        const isEdit = ps.some((x) => x.id === editingId);
+        const seedOn = ps.some(hasRoute);
         return `<button class="moncard${sh ? " has-shiny" : ""}${marked ? " is-shiny" : ""}${isEdit ? " is-editing" : ""}"
             data-id="${esc(p.id)}" type="button"
             title="${esc(p.name)} · ${runs} 趟 · ${sh} 闪${marked ? ` · 已标记出闪(${esc(p.shiny_mark)})` : ""}${presetN > 1 ? ` · ${presetN} 套预设` : ""}">
@@ -1912,7 +2006,7 @@ function renderMons(animate = true) {
           <span class="sprite" style="${tileStyle(t)}">${spriteImg(p.species, p.name[0])}</span>
           <span class="mc-name">${esc(p.name)}</span>
           <span class="mc-stats"><span><b>${runs}</b> 趟</span><span class="sh"><b>${sh}</b> 闪</span>${presetN > 1 ? `<span class="pc">${presetN} 套</span>` : ""}</span>
-          <span class="mc-seed${String(p.seed || "").trim() ? " on" : ""}"></span>
+          <span class="mc-seed${seedOn ? " on" : ""}"></span>
           <span class="mc-acts">
             <span class="mc-pick" data-pick="1" role="button" title="设为当前上阵">${isCur ? "使用中" : "选用"}</span>
             <span class="mc-flag${marked ? " on" : ""}" data-flag="1" role="button" title="${marked ? "取消已闪标记" : "标记为已刷到闪"}">★</span>
@@ -1979,21 +2073,17 @@ function pickProfile(id) {
   toast(`已选用 ${p.name}`);
 }
 
-/* 手动标记「已刷到闪」：写进 profile，和自动统计的 stats.shinies 分开 */
+/* 手动标记「已刷到闪」：按宝可梦保存 */
 async function toggleShinyMark(id) {
   const p = S.profiles.find((x) => x.id === id);
   if (!p) return;
   const on = !String(p.shiny_mark || "").trim();
-  const item = JSON.parse(JSON.stringify(p));
-  item.shiny_mark = on ? new Date().toISOString().slice(0, 16).replace("T", " ") : "";
+  const mark = on ? new Date().toISOString().slice(0, 16).replace("T", " ") : "";
   try {
-    const r = await api("profile_save", [item]);
+    const r = await api("profile_mark", [id, mark]);
+    if (r && r.ok === false) throw new Error(r.error || "标记失败");
     if (r && Array.isArray(r.profiles)) S.profiles = r.profiles;
-    else {
-      const i = S.profiles.findIndex((x) => x.id === id);
-      if (i >= 0) S.profiles[i] = { ...S.profiles[i], shiny_mark: item.shiny_mark };
-    }
-    if (S.current && S.current.id === id) S.current.shiny_mark = item.shiny_mark;
+    if (S.current && r && r.profile && S.current.id === id) S.current = JSON.parse(JSON.stringify(r.profile));
     renderMons(false);
     renderHome();
     toast(on ? `已标记 ${p.name} 出闪` : `已取消 ${p.name} 的标记`);
@@ -2015,6 +2105,7 @@ function openCfg() {
   d.hidden = false;
   d.setAttribute("aria-hidden", "false");
   requestAnimationFrame(() => d.classList.add("open"));
+  try { updatePasteButtons(); } catch (e) { /* 忽略 */ }
 }
 
 function closeCfg() {
@@ -2072,7 +2163,7 @@ function renderPresets() {
   const rows = speciesProfiles();
   list.innerHTML = rows.map((p, i) => {
     const st = p.stats || {};
-    const label = rows.length > 1 ? `预设 ${i + 1}` : "默认预设";
+    const label = p.preset_name || (rows.length > 1 ? `预设 ${i + 1}` : "默认预设");
     return `<button class="pb-chip${p.id === editingId ? " on" : ""}" data-id="${esc(p.id)}" type="button"
         title="${esc(p.name)} · ${Number(st.runs) || 0} 趟 · ${Number(st.shinies) || 0} 闪">
       <span>${label}</span><em>${Number(st.runs) || 0}趟</em>${p.id === S.currentId ? `<i class="pc-cur">当前</i>` : ""}
@@ -2117,17 +2208,109 @@ async function presetNew() {
 
 if ($("#btnPresetNew")) $("#btnPresetNew").addEventListener("click", presetNew);
 
+const CLIPBOARD_KEY = "maxlair.profile_clipboard.v1";
+
+function readProfileClipboard() {
+  try {
+    const raw = sessionStorage.getItem(CLIPBOARD_KEY);
+    const data = raw ? JSON.parse(raw) : null;
+    return data && data.profile && typeof data.profile === "object" ? data : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function updatePasteButtons() {
+  const ready = !!readProfileClipboard();
+  for (const id of ["btnPresetPaste"]) {
+    const b = document.getElementById(id);
+    if (!b) continue;
+    b.disabled = !ready;
+    b.title = ready ? "粘贴复制的配置" : "还没有复制配置";
+  }
+}
+
+async function renameCurrentPreset() {
+  const p = S.current || editingProfile() || activeProfile();
+  if (!p) { toast("先选一只宝可梦", true); return; }
+  const val = await askText("重命名预设", "输入预设名称；留空恢复默认名称。", p.preset_name || "", "保存", "取消");
+  if (val === null) return;
+  try {
+    const r = await api("profile_rename", [p.id, String(val).trim()]);
+    if (!r || r.ok === false) throw new Error((r && r.error) || "重命名失败");
+    S.profiles = r.profiles || S.profiles;
+    const saved = S.profiles.find((x) => x.id === p.id);
+    if (saved && S.current && S.current.id === p.id) S.current.preset_name = saved.preset_name;
+    renderPresets();
+    toast("预设已重命名");
+  } catch (e) {
+    toast("重命名失败：" + e.message, true);
+  }
+}
+
+async function copyCurrentConfig() {
+  if (S.dirty) {
+    toast("当前配置尚未保存，请先保存再复制", true);
+    return false;
+  }
+  const p = S.current || editingProfile() || activeProfile();
+  if (!p) { toast("先选一只宝可梦", true); return false; }
+  try {
+    sessionStorage.setItem(CLIPBOARD_KEY, JSON.stringify({
+      profile: JSON.parse(JSON.stringify(p)),
+      source_name: p.name || String(p.species || ""),
+    }));
+    updatePasteButtons();
+    toast(`已复制自「${p.name || "当前宝可梦"}」的配置，前往其他宝可梦页面点「粘贴」即可粘贴`);
+    return true;
+  } catch (e) {
+    toast("复制失败：" + e.message, true);
+    return false;
+  }
+}
+
+async function pasteCurrentConfig() {
+  if (S.dirty) {
+    toast("当前配置尚未保存，请先保存再粘贴", true);
+    return false;
+  }
+  const clip = readProfileClipboard();
+  if (!clip) { toast("还没有复制配置", true); return false; }
+  const target = S.current || editingProfile() || activeProfile();
+  if (!target) { toast("先选一只宝可梦", true); return false; }
+  try {
+    const r = await api("profile_paste", [clip.profile, target.id, clip.source_name || ""]);
+    if (!r || r.ok === false) throw new Error((r && r.error) || "粘贴失败");
+    S.profiles = r.profiles || S.profiles;
+    const saved = S.profiles.find((x) => x.id === r.id) || target;
+    S.currentId = saved.id;
+    S.editingId = saved.id;
+    try { localStorage.setItem("gd_active", saved.id); } catch (e) { /* 忽略 */ }
+    S.current = JSON.parse(JSON.stringify(saved));
+    S.dirty = false;
+    renderMons(false);
+    renderPresets();
+    renderPlan();
+    renderHome();
+    try { renderChrome(S.state || {}); } catch (e) { /* 忽略 */ }
+    try { renderRun(S.state || {}); } catch (e) { /* 忽略 */ }
+    openCfg();
+    toast(r.overwritten ? "已粘贴并覆盖空白预设" : "已粘贴为「粘贴配置」预设");
+    return true;
+  } catch (e) {
+    toast("粘贴失败：" + e.message, true);
+    return false;
+  }
+}
+
 if ($("#btnPresetDup")) {
-  $("#btnPresetDup").addEventListener("click", async () => {
-    const editId = S.editingId || S.currentId;
-    if (!editId) { toast("先选一只宝可梦", true); return; }
-    try {
-      const r = await api("profile_copy", [editId]);
-      toast("已复制成新预设");
-      await loadProfiles(true);
-      if (r.id) selectProfile(r.id);
-    } catch (e) { toast("复制失败：" + e.message, true); }
-  });
+  $("#btnPresetDup").addEventListener("click", copyCurrentConfig);
+}
+if ($("#btnPresetPaste")) {
+  $("#btnPresetPaste").addEventListener("click", pasteCurrentConfig);
+}
+if ($("#btnPresetRename")) {
+  $("#btnPresetRename").addEventListener("click", renameCurrentPreset);
 }
 
 if ($("#btnPresetDel")) {
@@ -2444,7 +2627,7 @@ function renderPlan() {
   const p = ensureCurrent();
   $("#planDirty").textContent = S.dirty ? "有改动未保存" : "";
   $("#btnSavePlan").disabled = !p || !S.dirty;
-  $("#btnCopyPlan").disabled = !p;
+  try { updatePasteButtons(); } catch (e) { /* 忽略 */ }
   $("#planSummary").hidden = true;
   if (!p) {
     $("#pBody").innerHTML = `<div class="empty" style="padding:30px;text-align:center;color:var(--ink3)">点一只宝可梦，这里会显示它的方案</div>`;
@@ -2687,17 +2870,7 @@ $("#btnSavePlan").addEventListener("click", async () => {
   } catch (err) { toast(err.message, true); }
 });
 
-$("#btnCopyPlan").addEventListener("click", async () => {
-  const editId = S.editingId || S.currentId;
-  if (!editId) return;
-  try {
-    const r = await api("profile_copy", [editId]);
-    S.dirty = false;
-    toast("已复制");
-    await loadProfiles(true);
-    if (r.id) selectProfile(r.id);
-  } catch (err) { toast(err.message, true); }
-});
+updatePasteButtons();
 
 /* ---------------- 设置页 ---------------- */
 function segValue(el, val) {
@@ -3826,11 +3999,11 @@ function renderMiniPage(s, e) {
   const mt = document.getElementById("mpTotalTop");
   if (mt) mt.textContent = fmtDur(e.session_elapsed || 0);
   const w = document.getElementById("mpWins");
-  if (w) w.textContent = String(e.wins ?? 0);
+  if (w) w.textContent = String(e.session_wins ?? 0);
   const f = document.getElementById("mpFails");
-  if (f) f.textContent = String(e.fails ?? 0);
+  if (f) f.textContent = String(e.session_fails ?? 0);
   const mc = document.getElementById("mpCounts");
-  if (mc) mc.textContent = `重开 ${e.recoveries ?? 0}`;
+  if (mc) mc.textContent = `重开 ${e.session_recoveries ?? 0}`;
 
   const run = document.getElementById("mpRun");
   if (run) {
@@ -3852,24 +4025,32 @@ function renderMiniPage(s, e) {
   }
 
   // ===== 总进度环 + 预计剩余：小窗核心就是「一眼知道跑到哪了」 =====
+  const timingState = String(e.timing_state || "");
+  const preparing = on && timingState === "preparing";
   let pct = 0;
-  if (on) {
+  if (preparing) {
+    pct = 0;
+  } else if (on) {
     // 后端只在“距上次更新满 5 秒后的第一次操作”重算，前端直接用结果，避免每帧乱跳。
-    pct = Math.max(0, Math.min(99, Number(e.progress || 0)));
-    if (/结算|收尾/.test(String(e.phase || ""))) pct = Math.max(pct, 96);
+    pct = e.timing_done ? 100 : Math.max(0, Math.min(99, Number(e.progress || 0)));
+    if (!e.timing_done && /结算|收尾/.test(String(e.phase || ""))) pct = Math.max(pct, 96);
   } else if ((e.trips || 0) > 0 && !e.error) {
     pct = 100;
   }
   const ring = document.getElementById("mpRing");
   if (ring) ring.style.strokeDashoffset = String(326.73 * (1 - pct / 100));
   const pctEl = document.getElementById("mpPct");
-  if (pctEl) pctEl.textContent = Math.round(pct) + "%";
+  if (pctEl) pctEl.textContent = preparing ? "准备中" : Math.round(pct) + "%";
   const eta = document.getElementById("mpEta");
   if (eta) {
-    if (!on) {
+    if (preparing) {
+      eta.textContent = "等待选中「现在就出发」";
+    } else if (!on) {
       eta.textContent = e.error ? "已停止 · 看日志" : ((e.trips || 0) > 0 ? "本趟已结束" : "等待开始");
     } else if (paused) {
       eta.textContent = "已暂停";
+    } else if (e.timing_done) {
+      eta.textContent = "本趟已结束";
     } else if (pct < 14) {
       eta.textContent = "刚起步，正在进洞";
     } else {

@@ -7,7 +7,8 @@ import zipfile
 from pathlib import Path
 
 INCLUDE_FILES = ("app.py", "launcher.py", "README.md", "LICENSE", "LICENSES.md", "AGENTS.md",
-                 "requirements.txt", "requirements-host.txt")
+                 "requirements.txt", "requirements-host.txt",
+                 "vendor/pokeldn/bin/swsh_host.py")
 INCLUDE_DIRS = ("core", "ui", "resources", "docs")
 
 

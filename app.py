@@ -50,7 +50,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.4.4"      # 启动日志和界面右上角都会显示
+APP_VERSION = "0.4.5-v11"   # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -131,7 +131,8 @@ class Api:
         self.logs: list[dict[str, Any]] = []
         self.log_seq = 0
         self.engine = Engine(self.capture, self.templates, self.pad, on_log=self.log,
-                            on_stat=self._on_stat, on_host=self._ensure_host)
+                            on_stat=self._on_stat, on_host=self._ensure_host,
+                            on_timing=self._on_timing)
         self.engine.host_status = lambda: self.host.status()
         self.engine.on_boss_shiny = self._on_boss_shiny
         self.engine.on_notify = self._on_notify
@@ -194,6 +195,37 @@ class Api:
             return found[0] if found else 0
         except Exception:  # noqa: BLE001
             return 0
+
+    @staticmethod
+    def _window_present() -> bool:
+        """本进程的应用窗口是否还存在（最小化也算存在）。
+
+        WebView2 窗口最小化后会暂停/节流页面定时器，原来的 ping 会断掉；
+        不能把“最小化”误判成“窗口关闭”。这里只把真正不可见且没有最小化
+        的窗口当成关闭，保留原来的隐藏窗口兜底逻辑。
+        """
+        try:
+            import ctypes
+            import os
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            pid = os.getpid()
+            found = []
+
+            @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+            def _cb(hwnd, _lparam):
+                p = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+                if p.value == pid and user32.GetWindowTextLengthW(hwnd) > 0:
+                    if user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+                        found.append(int(hwnd))
+                return True
+
+            user32.EnumWindows(_cb, 0)
+            return bool(found)
+        except Exception:  # noqa: BLE001
+            return False
 
     def mini_window(self, on: bool, topmost: bool = True) -> dict[str, Any]:
         """小窗挂机：切到小尺寸；topmost=True 时置顶（默认）。关掉时恢复大窗口。"""
@@ -309,6 +341,11 @@ class Api:
         while True:
             time.sleep(2.0)
             if not self._last_ping or time.time() - self._last_ping <= 12:
+                continue
+            # 窗口最小化时 WebView2 会暂停页面定时器，ping 会暂时断掉；
+            # 只要窗口还在（最小化/恢复中），就不能当成“窗口已关闭”。
+            if self._window_present():
+                self._last_ping = time.time()
                 continue
             if self.engine.running:
                 if not self._confirm_close():
@@ -721,6 +758,18 @@ class Api:
             self._stat_runs = int(st.get("runs") or 0)
             self._stat_shinies = int(st.get("shinies") or 0)
             self._stat_boss = int(st.get("boss_shinies") or 0)
+
+    def _on_timing(self, profile: dict[str, Any], timings: list[dict[str, Any]]) -> None:
+        """引擎只在正常 B 不带走结算后调用；保存时间轴，不碰统计/配置。"""
+        pid = str((profile or {}).get("id") or "")
+        if not pid:
+            return
+        try:
+            row = self.store.set_timings(pid, timings)
+            if row is not None:
+                profile["timings"] = row.get("timings") or []
+        except Exception as exc:  # noqa: BLE001
+            self.log("warn", f"时间轴写入失败：{exc}")
 
     def _stat_payload(self) -> dict[str, Any]:
         session = int(self.engine.session_trips)
@@ -1650,6 +1699,13 @@ class Api:
         import re as _re
         if not isinstance(profile, dict) or not profile:
             return {"ok": False, "error": "没有可导出的预设"}
+        # 前端页面可能还是运行前加载的旧快照；导出时补上磁盘里最新的时间轴。
+        pid0 = str(profile.get("id") or "")
+        if pid0:
+            saved = self._profile(pid0)
+            if saved and saved.get("timings"):
+                profile = dict(profile)
+                profile["timings"] = saved.get("timings") or []
         name = str(profile.get("name") or "宝可梦")
         name = _re.sub(r'[\\/:*?"<>|]+', "_", name).strip() or "宝可梦"
         pid = str(profile.get("id") or "preset")
@@ -1701,6 +1757,7 @@ class Api:
         item["id"] = f"{src['id'].split('-')[0]}-{uuid.uuid4().hex[:6]}"
         item["name"] = src["name"] + "·副本"
         item["enabled"] = False
+        item.pop("timings", None)
         return {"profiles": self.store.upsert(item), "id": item["id"]}
 
     def profile_new(self, profile_id: str) -> dict[str, Any]:
@@ -1715,6 +1772,22 @@ class Api:
         })
         item["enabled"] = False
         return {"profiles": self.store.upsert(item), "id": item["id"]}
+
+    def profile_paste(self, source: dict[str, Any], target_id: str,
+                      source_name: str = "") -> dict[str, Any]:
+        return self.store.paste(source or {}, str(target_id or ""), str(source_name or ""))
+
+    def profile_mark(self, profile_id: str, mark: str = "") -> dict[str, Any]:
+        row = self.store.set_mark(str(profile_id or ""), str(mark or ""))
+        if row is None:
+            return {"ok": False, "error": "找不到方案"}
+        return {"ok": True, "profile": row, "profiles": self.store.load()}
+
+    def profile_rename(self, profile_id: str, preset_name: str = "") -> dict[str, Any]:
+        r = self.store.rename(str(profile_id or ""), str(preset_name or ""))
+        if r is None:
+            return {"ok": False, "error": "找不到方案"}
+        return {"ok": True, **r}
 
     # ---------- 识别 ----------
     def labels(self) -> dict[str, Any]:
@@ -2361,6 +2434,8 @@ def _open_window(url: str) -> None:
     subprocess.Popen(
         [exe, f"--app={url}", "--window-size=1680,1020", "--window-position=40,20",
          "--force-device-scale-factor=1", "--no-first-run", "--disable-features=Translate",
+         "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
+         "--disable-renderer-backgrounding",
          "--user-data-dir=" + str(paths.edge_profile_dir())],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )

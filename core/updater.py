@@ -27,7 +27,8 @@ MANIFEST = f"https://github.com/{OWNER}/{REPO}/releases/latest/download/update.j
 UA = "MaxLairHelper-Updater/0.2.0"
 
 APP_ITEMS = ("app.py", "launcher.py", "README.md", "LICENSE", "LICENSES.md", "AGENTS.md",
-             "requirements.txt", "requirements-host.txt", "core", "ui", "resources", "docs")
+             "requirements.txt", "requirements-host.txt", "core", "ui", "resources", "docs",
+             "vendor/pokeldn/bin/swsh_host.py")
 
 
 class UpdateCancelled(Exception):
@@ -319,7 +320,7 @@ class Updater:
             "  $root = Get-ChildItem $tmp -Directory | Select-Object -First 1\n" +
             "  if (-not $root) { throw 'ZIP 内没有程序目录' }\n" +
             "  New-Item -ItemType Directory -Path $bak -Force | Out-Null\n" +
-            "  foreach ($n in $items) { $p = Join-Path $dir $n; if (Test-Path $p) { Copy-Item -LiteralPath $p -Destination (Join-Path $bak $n) -Recurse -Force } }\n" +
+            "  foreach ($n in $items) { $p = Join-Path $dir $n; if (Test-Path $p) { $bp = Join-Path $bak $n; $bparent = Split-Path $bp -Parent; if (-not (Test-Path $bparent)) { New-Item -ItemType Directory -Path $bparent -Force | Out-Null }; Copy-Item -LiteralPath $p -Destination $bp -Recurse -Force } }\n" +
             "  Copy-Item -Path (Join-Path $root.FullName '*') -Destination $dir -Recurse -Force\n" +
             "} catch {\n" +
             "  if (Test-Path $bak) { Copy-Item -Path (Join-Path $bak '*') -Destination $dir -Recurse -Force }\n" +

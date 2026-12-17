@@ -1,4 +1,4 @@
-﻿#define MyAppName "极巨大冒险助手"
+#define MyAppName "极巨大冒险助手"
 #ifndef MyVersion
   #define MyVersion "0.1.1"
 #endif
@@ -58,6 +58,10 @@ Filename: "{app}\{#MyAppExeName}"; Description: "启动 {#MyAppName}"; Flags: no
 [Code]
 function FindWindowW(lpClassName, lpWindowName: String): THandle;
   external 'FindWindowW@user32.dll stdcall';
+function FindWindowExW(hWndParent, hWndChildAfter: THandle; lpClassName, lpWindowName: String): THandle;
+  external 'FindWindowExW@user32.dll stdcall';
+function GetWindowThreadProcessId(hWnd: THandle; var lpdwProcessId: DWORD): DWORD;
+  external 'GetWindowThreadProcessId@user32.dll stdcall';
 
 var
   DeleteUserData: Boolean;
@@ -87,6 +91,53 @@ begin
     end;
   except
     { WMI 不可用就只靠窗口标题 }
+  end;
+end;
+
+function IsExplorerWindow(hWnd: THandle): Boolean;
+var
+  Locator, Service, Processes, Process: Variant;
+  Pid: DWORD;
+  ProcName: String;
+begin
+  Result := False;
+  Pid := 0;
+  GetWindowThreadProcessId(hWnd, Pid);
+  if Pid = 0 then
+    Exit;
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('', 'root\CIMV2');
+    Processes := Service.ExecQuery(
+      'SELECT Name FROM Win32_Process WHERE ProcessId=' + IntToStr(Pid));
+    if Processes.Count > 0 then
+    begin
+      Process := Processes.Item(0);
+      ProcName := Process.Name;
+      ProcName := LowerCase(ProcName);
+      Result := (ProcName = 'explorer.exe');
+    end;
+  except
+    { WMI 失败时不忽略窗口，按仍在运行处理更安全 }
+  end;
+end;
+
+function FindAppWindow(): THandle;
+var
+  H: THandle;
+begin
+  Result := 0;
+  H := FindWindowW('', '极巨大冒险助手');
+  while H <> 0 do
+  begin
+    { Windows 11 的任务栏 TabProxyWindow 也使用同名标题，但属于 explorer，
+      不是程序本身；否则安装包会误报程序在运行。 }
+    if not IsExplorerWindow(H) then
+    begin
+      Result := H;
+      Exit;
+    end;
+    H := FindWindowExW(0, H, '', '极巨大冒险助手');
   end;
 end;
 
@@ -124,12 +175,12 @@ begin
     手动双击安装包时如果程序还开着，等 20 秒后提示手动关闭。 }
   for I := 1 to 40 do
   begin
-    if FindWindowW('', '极巨大冒险助手') = 0 then
+    if FindAppWindow() = 0 then
       Break;
     Sleep(500);
   end;
 
-  if FindWindowW('', '极巨大冒险助手') <> 0 then
+  if FindAppWindow() <> 0 then
   begin
     MsgBox('检测到「极巨大冒险助手」还在运行。' + #13#10 + #13#10 +
            '请先在程序里停止任务并关闭窗口，再重新运行安装包。' + #13#10 +
@@ -152,14 +203,14 @@ begin
   Target := ExpandConstant('{app}');
   { 主窗口已经由 InitializeSetup 等到退出；这里清掉目标目录残留的
     python/pythonw 子进程，避免它们占着文件导致安装回滚。 }
-  if FindWindowW('', '极巨大冒险助手') = 0 then
+  if FindAppWindow() = 0 then
   begin
     StopTargetProcesses();
     Sleep(800);
   end;
   { 最可靠的一层：按窗口标题直接确认程序是否还开着。
     WMI 的 CommandLine 在某些机器上会被安全软件限制，不能只靠它。 }
-  if FindWindowW('', '极巨大冒险助手') <> 0 then
+  if FindAppWindow() <> 0 then
   begin
     Result := '极巨大冒险助手还开着。请先退出程序，再安装。';
     Exit;

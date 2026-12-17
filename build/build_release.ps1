@@ -121,6 +121,10 @@ foreach ($file in @("app.py", "launcher.py", "requirements.txt", "requirements-h
 foreach ($dir in @("core", "ui", "resources", "docs")) {
   Copy-Tree (Join-Path $Root $dir) (Join-Path $Stage $dir)
 }
+if (Test-Path (Join-Path $Root "vendor\pokeldn\bin\swsh_host.py")) {
+  Copy-Item (Join-Path $Root "vendor\pokeldn\bin\swsh_host.py") `
+    (Join-Path $Stage "vendor\pokeldn\bin\swsh_host.py") -Force
+}
 Get-ChildItem $Stage -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
 Get-ChildItem $Stage -Recurse -File -Include "*.pyc" -ErrorAction SilentlyContinue | Remove-Item -Force
 if (Test-Path (Join-Path $Stage "resources\keys")) { Remove-Item (Join-Path $Stage "resources\keys") -Recurse -Force }

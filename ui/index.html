@@ -163,6 +163,11 @@
             <i data-step="0">前置准备</i><i data-step="1">第 1 批</i><i data-step="2">第 2 批</i>
             <i data-step="3">第 3 批</i><i data-step="4">最终</i>
           </div>
+          <div class="runbar"><i id="runBar"></i></div>
+          <div class="runpct">
+            <b id="runPct">—</b>
+            <span id="runPctNote">等待开始</span>
+          </div>
 
           <div class="pnow">
             <div class="pnow-h"><span class="lab pink">正在做</span><span class="pulse" id="nowPulse"></span></div>
@@ -252,6 +257,18 @@
     <div class="confirm-acts">
       <button class="sub" id="confirmCancel" type="button">取消</button>
       <button class="cta sm" id="confirmOk" type="button">确定</button>
+    </div>
+  </div>
+</div>
+
+<div class="confirm-overlay" id="promptModal" hidden>
+  <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="promptTitle">
+    <b id="promptTitle">重命名预设</b>
+    <p id="promptText"></p>
+    <input class="inp" id="promptInput" maxlength="60" autocomplete="off">
+    <div class="confirm-acts">
+      <button class="sub" id="promptCancel" type="button">取消</button>
+      <button class="cta sm" id="promptOk" type="button">确定</button>
     </div>
   </div>
 </div>
@@ -648,6 +665,8 @@
     <div class="pb-acts">
       <button class="sub xs" id="btnPresetNew" type="button">+ 新预设</button>
       <button class="sub xs" id="btnPresetDup" type="button">复制</button>
+      <button class="sub xs" id="btnPresetPaste" type="button" disabled>粘贴</button>
+      <button class="sub xs" id="btnPresetRename" type="button">重命名</button>
       <button class="sub xs" id="btnPresetDel" type="button">删除</button>
       <span class="sp"></span>
       <button class="sub xs" id="btnPresetImport" type="button">导入</button>
@@ -669,7 +688,6 @@
   <div class="cfgf">
     <span class="small muted" id="planDirty"></span>
     <span class="foot" id="planFoot">—</span>
-    <button class="sub xs" id="btnCopyPlan" type="button" disabled>复制为新预设</button>
     <button class="cta xs" id="btnSavePlan" type="button" disabled>保存</button>
   </div>
 </aside>

@@ -380,6 +380,24 @@ def show_lobby(app_data, boss_pk8, legendary, code):
 LAIR_SCANS = 2
 
 
+def reset_board_radio() -> None:
+    """Put the ESP32 radio back to idle before a new scan.
+
+    A previous host killed before its graceful shutdown can leave the board in
+    AP/STA/SNIFF mode.  Firmware allows CMD_CHANNEL only in idle mode, so the
+    next scan otherwise fails with RadioError 0x103.
+    """
+    try:
+        from pokeldn.ldn import esp32_wlan
+
+        radio = esp32_wlan.use_from_environment(log=print)
+        if radio is not None:
+            radio.stop()
+            print("[lair] radio board reset to idle")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[lair] radio board reset skipped: {exc}")
+
+
 async def console_lair_scene(args, phy):
     """-> the scene of a Max Lair lobby the console has open, or None."""
     keys = ldn.load_keys(resolve_keys(args.keys))
@@ -427,6 +445,8 @@ def main(argv=None):
         args.advert = args.advert or str(lair_host.ADVERT)
         args.snapshot = args.snapshot or str(raid.DEN_SNAPSHOT)
         args.scene_id = args.lair_scene or lair.SCENE
+        if not (args.ip_host or args.lan):
+            reset_board_radio()
         if not (args.lair_scene or args.ip_host or args.lan):
             args.scene_id = trio.run(console_lair_scene, args, phy) or lair.SCENE
         lair_seed = (args.lair_seed if args.lair_seed is not None

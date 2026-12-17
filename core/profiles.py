@@ -6,16 +6,19 @@ import json
 import os
 import time
 import uuid
+import copy
+import shutil
 from pathlib import Path
 from typing import Any
 
 from . import paths
+from . import timing as timing_mod
 
 PROFILE_FILE = paths.profiles_file()
 SPECIES_FILE = paths.legendaries_file()
 
 EVENT_CHOICES = ("accept", "skip")
-PROFILE_VERSION = 3
+PROFILE_VERSION = 4
 CAPTURE_CHOICES = ("skip", "ball")
 SHINY_ROAD_CHOICES = ("keep", "ignore")
 SHINY_LEGEND_CHOICES = ("stop", "continue")
@@ -75,6 +78,7 @@ def new_profile(species: dict[str, Any]) -> dict[str, Any]:
         "id": f"sp{species['id']}-{uuid.uuid4().hex[:6]}",
         "species": int(species["id"]),
         "name": species.get("zh") or species.get("en") or str(species["id"]),
+        "preset_name": "",
         "en": species.get("en", ""),
         "enabled": True,
         "seed": "",            # 空 = 由 pokeldn 随机；填 0x... 或十进制
@@ -99,6 +103,8 @@ def new_profile(species: dict[str, Any]) -> dict[str, Any]:
         # 和 stats.shinies（程序自己数的出闪次数）分开，避免手动标记被自动统计覆盖。
         "shiny_mark": "",
         "notes": "",
+        # 按 seed + 配置 + 实际路径学习的 UI 进度时间轴；不参与控制和统计。
+        "timings": [],
         "route_id": "",       # 来自路线库时记录稳定路线 id；手工新建为空
         "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
@@ -196,6 +202,7 @@ def normalize(raw: dict[str, Any]) -> dict[str, Any]:
         "max": max(0, int(retry.get("max") or 0)),
     }
     item["notes"] = str(raw.get("notes") or "")
+    item["timings"] = timing_mod.normalize_timings(raw.get("timings"))
     item["route_id"] = str(raw.get("route_id") or "").strip()[:80]
     item["updated"] = str(raw.get("updated") or time.strftime("%Y-%m-%d %H:%M:%S"))
     return item
@@ -219,43 +226,184 @@ def _migrate_none_defaults(rows: list[dict[str, Any]]) -> None:
                 bag["mode"] = "none"
 
 
+def _zero_stats() -> dict[str, Any]:
+    return {"runs": 0, "shinies": 0, "boss_shinies": 0, "first_run": ""}
+
+
+def _clean_stats(raw: Any) -> dict[str, Any]:
+    st = raw if isinstance(raw, dict) else {}
+    return {
+        "runs": max(0, int(st.get("runs") or 0)),
+        "shinies": max(0, int(st.get("shinies") or 0)),
+        "boss_shinies": max(0, int(st.get("boss_shinies") or 0)),
+        "first_run": str(st.get("first_run") or ""),
+    }
+
+
+def _migrate_species_totals(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, str]]:
+    """把旧版“每个预设一份 stats/shiny_mark”汇总成按宝可梦。
+
+    旧复制会深拷贝 stats，完全相同的四条记录只算一次；不同预设的真实
+    统计相加。迁移后只把汇总值放在该物种的第一个预设上，其余预设清零，
+    这样旧版界面也不会重复求和；新版界面读取 species_stats/species_marks。
+    """
+    groups: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        sp = str(row.get("species") or "")
+        if not sp:
+            continue
+        g = groups.setdefault(sp, {"stats": _zero_stats(), "seen": set(), "mark": ""})
+        st = _clean_stats(row.get("stats"))
+        key = (st["runs"], st["shinies"], st["boss_shinies"], st["first_run"])
+        if key not in g["seen"]:
+            g["seen"].add(key)
+            g["stats"]["runs"] += st["runs"]
+            g["stats"]["shinies"] += st["shinies"]
+            g["stats"]["boss_shinies"] += st["boss_shinies"]
+            fr = st["first_run"]
+            if fr and (not g["stats"]["first_run"] or fr < g["stats"]["first_run"]):
+                g["stats"]["first_run"] = fr
+        mark = str(row.get("shiny_mark") or "").strip()
+        if mark and (not g["mark"] or mark < g["mark"]):
+            g["mark"] = mark
+    stats = {sp: g["stats"] for sp, g in groups.items()}
+    marks = {sp: g["mark"] for sp, g in groups.items() if g["mark"]}
+    done = set()
+    for row in rows:
+        sp = str(row.get("species") or "")
+        if sp not in done:
+            row["stats"] = dict(stats.get(sp, _zero_stats()))
+            row["shiny_mark"] = marks.get(sp, "")
+            done.add(sp)
+        else:
+            row["stats"] = _zero_stats()
+            row["shiny_mark"] = ""
+    return stats, marks
+
+
+def _enrich_profiles(rows: list[dict[str, Any]], stats: dict[str, Any],
+                     marks: dict[str, str]) -> list[dict[str, Any]]:
+    out = []
+    for row in rows:
+        item = copy.deepcopy(row)
+        sp = str(item.get("species") or "")
+        item["stats"] = _clean_stats(stats.get(sp)) if sp in stats else _zero_stats()
+        item["shiny_mark"] = str(marks.get(sp) or "")
+        out.append(item)
+    return out
+
+
+def _is_blank_profile(row: dict[str, Any]) -> bool:
+    """只判断配置是否空白；统计和已闪标记属于宝可梦，不属于预设配置。"""
+    if str(row.get("seed") or "").strip():
+        return False
+    if int(row.get("rental") or 1) != 1:
+        return False
+    if str(row.get("notes") or "").strip():
+        return False
+    base = new_profile({
+        "id": int(row.get("species") or 0),
+        "zh": str(row.get("name") or ""),
+        "en": str(row.get("en") or ""),
+    })
+    for key in ("nodes", "final", "settle", "retry", "shiny"):
+        if row.get(key) != base.get(key):
+            return False
+    return True
+
+
 class ProfileStore:
     def __init__(self, path: Path = PROFILE_FILE):
         self.path = Path(path)
 
-    def load(self) -> list[dict[str, Any]]:
+    def _read(self) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, str], int]:
         if not self.path.exists():
-            return []
+            return [], {}, {}, 0
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return []
+            return [], {}, {}, 0
         rows = data.get("profiles") if isinstance(data, dict) else data
         if not isinstance(rows, list):
-            return []
+            return [], {}, {}, 0
         version = int(data.get("version") or 1) if isinstance(data, dict) else 1
         rows = [r for r in rows if isinstance(r, dict)]
-        migrated = version < PROFILE_VERSION
-        if migrated:
-            _migrate_none_defaults(rows)
-        out = [normalize(r) for r in rows]
-        if migrated and out:
-            self.save_all(out)      # 迁移后立刻落盘，version 升到 3
-        return out
+        stats = data.get("species_stats") if isinstance(data, dict) else {}
+        marks = data.get("species_marks") if isinstance(data, dict) else {}
+        if not isinstance(stats, dict):
+            stats = {}
+        if not isinstance(marks, dict):
+            marks = {}
+        return rows, stats, marks, version
 
-    def save_all(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _write(self, rows: list[dict[str, Any]], stats: dict[str, Any],
+               marks: dict[str, str]) -> list[dict[str, Any]]:
         clean = [normalize(r) for r in rows]
+        # 只把物种汇总统计放在第一个预设上，其他预设清零；新版 show 用
+        # species_stats/species_marks，旧版求和也不会重复统计。
+        seen = set()
+        for row in clean:
+            sp = str(row.get("species") or "")
+            if sp not in seen:
+                row["stats"] = _clean_stats(stats.get(sp))
+                row["shiny_mark"] = str(marks.get(sp) or "")
+                seen.add(sp)
+            else:
+                row["stats"] = _zero_stats()
+                row["shiny_mark"] = ""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps({"version": PROFILE_VERSION, "profiles": clean},
-                             ensure_ascii=False, indent=2)
+        payload = json.dumps({
+            "version": PROFILE_VERSION,
+            "profiles": clean,
+            "species_stats": {str(k): _clean_stats(v) for k, v in stats.items()},
+            "species_marks": {str(k): str(v) for k, v in marks.items() if str(v or "").strip()},
+        }, ensure_ascii=False, indent=2)
         tmp = self.path.with_name(self.path.name + ".tmp")
         tmp.write_text(payload, encoding="utf-8")
         os.replace(tmp, self.path)
         return clean
 
+    def _state(self) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, str]]:
+        rows, stats, marks, version = self._read()
+        if not rows:
+            return [], {}, {}
+        if version < 3:
+            _migrate_none_defaults(rows)
+        clean = [normalize(r) for r in rows]
+        need_migrate = version < PROFILE_VERSION or not stats
+        if need_migrate:
+            stats, marks = _migrate_species_totals(clean)
+            try:
+                backup = self.path.parent / "backups"
+                backup.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(self.path, backup / f"profiles-v{version}-{time.strftime('%Y%m%d-%H%M%S')}.json")
+            except OSError:
+                pass
+            self._write(clean, stats, marks)
+        return clean, stats, marks
+
+    def load(self) -> list[dict[str, Any]]:
+        rows, stats, marks = self._state()
+        return _enrich_profiles(rows, stats, marks)
+
+    def save_all(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        _, stats, marks = self._state()
+        clean = self._write(rows, stats, marks)
+        return _enrich_profiles(clean, stats, marks)
+
     def upsert(self, profile: dict[str, Any]) -> list[dict[str, Any]]:
-        rows = self.load()
+        rows, stats, marks = self._state()
         item = normalize(profile)
+        old = next((r for r in rows if r["id"] == item["id"]), None)
+        if old is not None:
+            # 统计/标记归宝可梦管理，保存配置时不能被旧快照覆盖。
+            item["stats"] = old.get("stats") or _zero_stats()
+            item["shiny_mark"] = str(old.get("shiny_mark") or "")
+            # 时间轴由引擎/时间轴接口维护；配置保存不能拿旧快照覆盖它。
+            item["timings"] = old.get("timings") or []
+        else:
+            item["stats"] = _zero_stats()
+            item["shiny_mark"] = ""
         item["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
         for i, row in enumerate(rows):
             if row["id"] == item["id"]:
@@ -263,10 +411,33 @@ class ProfileStore:
                 break
         else:
             rows.append(item)
-        return self.save_all(rows)
+        clean = self._write(rows, stats, marks)
+        return _enrich_profiles(clean, stats, marks)
+
+    def set_timings(self, profile_id: str, timings: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """只更新时间轴；不碰配置、统计或其它字段。"""
+        if not profile_id:
+            return None
+        rows, stats, marks = self._state()
+        hit = None
+        clean_timings = timing_mod.normalize_timings(timings)
+        for row in rows:
+            if row["id"] == profile_id:
+                row["timings"] = clean_timings
+                row["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                hit = row
+                break
+        if hit is None:
+            return None
+        clean = self._write(rows, stats, marks)
+        enriched = _enrich_profiles(clean, stats, marks)
+        return next((r for r in enriched if r["id"] == profile_id), None)
 
     def delete(self, profile_id: str) -> list[dict[str, Any]]:
-        return self.save_all([r for r in self.load() if r["id"] != profile_id])
+        rows, stats, marks = self._state()
+        rows = [r for r in rows if r["id"] != profile_id]
+        clean = self._write(rows, stats, marks)
+        return _enrich_profiles(clean, stats, marks)
 
     def bump_stats(self, profile_id: str, runs: int = 0, shinies: int = 0,
                    boss_shinies: int = 0) -> dict[str, Any] | None:
@@ -276,49 +447,125 @@ class ProfileStore:
         """
         if not profile_id:
             return None
-        rows = self.load()
+        rows, stats, marks = self._state()
         hit = None
         for row in rows:
             if row["id"] != profile_id:
                 continue
-            st = dict(row.get("stats") or {})
+            sp = str(row.get("species") or "")
+            st = _clean_stats(stats.get(sp))
             st["runs"] = max(0, int(st.get("runs") or 0) + int(runs))
             st["shinies"] = max(0, int(st.get("shinies") or 0) + int(shinies))
             st["boss_shinies"] = max(0, int(st.get("boss_shinies") or 0) + int(boss_shinies))
             if runs and not st.get("first_run"):
                 st["first_run"] = time.strftime("%Y-%m-%d")
-            row["stats"] = st
+            stats[sp] = st
             row["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
             hit = row
             break
         if hit is None:
             return None
-        self.save_all(rows)
-        return hit
+        clean = self._write(rows, stats, marks)
+        enriched = _enrich_profiles(clean, stats, marks)
+        return next((r for r in enriched if r["id"] == profile_id), None)
+
+    def set_mark(self, profile_id: str, mark: str) -> dict[str, Any] | None:
+        rows, stats, marks = self._state()
+        hit = next((r for r in rows if r["id"] == profile_id), None)
+        if hit is None:
+            return None
+        sp = str(hit.get("species") or "")
+        value = str(mark or "").strip()[:19]
+        if value:
+            marks[sp] = value
+        else:
+            marks.pop(sp, None)
+        hit["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        clean = self._write(rows, stats, marks)
+        enriched = _enrich_profiles(clean, stats, marks)
+        return next((r for r in enriched if r["id"] == profile_id), None)
+
+    def rename(self, profile_id: str, preset_name: str) -> dict[str, Any] | None:
+        rows, stats, marks = self._state()
+        hit = next((r for r in rows if r["id"] == profile_id), None)
+        if hit is None:
+            return None
+        hit["preset_name"] = str(preset_name or "").strip()[:60]
+        hit["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        clean = self._write(rows, stats, marks)
+        enriched = _enrich_profiles(clean, stats, marks)
+        row = next((r for r in enriched if r["id"] == profile_id), None)
+        return {"profile": row, "profiles": enriched} if row else None
 
     def replace(self, profile_id: str, patch: dict[str, Any]) -> list[dict[str, Any]]:
-        rows = self.load()
+        rows, stats, marks = self._state()
         for i, row in enumerate(rows):
             if row["id"] == profile_id:
                 merged = {**row, **patch, "id": profile_id}
+                merged["stats"] = row.get("stats") or _zero_stats()
+                merged["shiny_mark"] = row.get("shiny_mark") or ""
                 rows[i] = normalize(merged)
                 break
-        return self.save_all(rows)
+        clean = self._write(rows, stats, marks)
+        return _enrich_profiles(clean, stats, marks)
+
+    def paste(self, source: dict[str, Any], target_id: str, source_name: str = "") -> dict[str, Any]:
+        """把 source 的配置粘贴到 target 宝可梦。
+
+        目标当前预设是空白时覆盖它；否则新建「粘贴配置」。统计/已闪标记
+        始终按宝可梦，不随配置复制。"""
+        rows, stats, marks = self._state()
+        idx = next((i for i, r in enumerate(rows) if r["id"] == target_id), None)
+        if idx is None:
+            return {"ok": False, "error": "找不到目标预设"}
+        target = rows[idx]
+        src = normalize(source)
+        blank = _is_blank_profile(target)
+        if blank:
+            item = copy.deepcopy(target)
+            overwritten = True
+        else:
+            item = new_profile({
+                "id": int(target.get("species") or 0),
+                "zh": str(target.get("name") or ""),
+                "en": str(target.get("en") or ""),
+            })
+            item["enabled"] = False
+            overwritten = False
+        for key in ("seed", "rental", "nodes", "final", "settle", "retry", "shiny"):
+            item[key] = copy.deepcopy(src.get(key))
+        item["preset_name"] = "粘贴配置"
+        item["route_id"] = ""
+        item["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        label = str(source_name or src.get("name") or "").strip() or "未知宝可梦"
+        item["notes"] = (
+            f"此配置来自「{label}」。\n"
+            "招式、用球和抓后设置按源配置复制，保存前请确认适合目标宝可梦。"
+        )
+        if not overwritten:
+            item["stats"] = _zero_stats()
+            item["shiny_mark"] = ""
+        if overwritten:
+            rows[idx] = item
+        else:
+            rows.append(item)
+        clean = self._write(rows, stats, marks)
+        return {
+            "ok": True,
+            "id": item["id"],
+            "overwritten": overwritten,
+            "profiles": _enrich_profiles(clean, stats, marks),
+        }
 
     def ensure_species(self) -> list[dict[str, Any]]:
         """补齐 legendaries.json 里还没有方案的神兽，新条目默认停用，避免误跑。"""
-        rows = self.load()
+        rows, stats, marks = self._state()
         have = {int(r["species"]) for r in rows}
-        added = False
         for species in species_table():
             if int(species["id"]) in have:
                 continue
             item = new_profile(species)
             item["enabled"] = False
             rows.append(item)
-            added = True
-        if added:
-            self.save_all(rows)
-        return sorted(rows, key=lambda r: int(r["species"]))
-
-
+        clean = self._write(rows, stats, marks)
+        return sorted(_enrich_profiles(clean, stats, marks), key=lambda r: int(r["species"]))
