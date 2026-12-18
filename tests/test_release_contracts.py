@@ -17,13 +17,13 @@ class ReleaseContractTests(unittest.TestCase):
         text = raw.decode("utf-8-sig")
         m = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"', text, flags=re.M)
         self.assertIsNotNone(m)
-        self.assertEqual(m.group(1), "0.4.11")
+        self.assertEqual(m.group(1), "0.4.12")
         self.assertTrue((ROOT / "build" / "build_release.ps1").read_bytes().startswith(
             b"\xef\xbb\xbf"), "build_release.ps1 必须保持 UTF-8 BOM")
 
     def test_release_notes_and_public_terms_start_with_this_test_build(self):
         notes = (ROOT / "docs" / "RELEASE_NOTES.md").read_text(encoding="utf-8")
-        self.assertTrue(notes.startswith("# 极巨大冒险助手 v0.4.11（正式版）"))
+        self.assertTrue(notes.startswith("# 极巨大冒险助手 v0.4.12（正式版）"))
         self.assertIn("神兽闪光", notes)
         self.assertNotIn("关底", (ROOT / "README.md").read_text(encoding="utf-8"))
         self.assertNotIn("关底", (ROOT / "AGENTS.md").read_text(encoding="utf-8"))
@@ -113,7 +113,7 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertIn('id="floatTime">00:00</span>', html)
         self.assertIn("return `${String(minutes).padStart(2, \"0\")}:${String(total % 60).padStart(2, \"0\")}`;", js)
         # v13 运行灯呼吸只在 run 状态；暂停/告警不呼吸，减弱动态时不播放。
-        self.assertIn("animation:floatLampBreath 2.8s ease-in-out infinite", css)
+        self.assertIn("animation:floatLampBreath 2.8s steps(8,end) infinite;will-change:transform,opacity", css)
         self.assertIn("@keyframes floatLampBreath{", css)
         self.assertIn('@media (prefers-reduced-motion:reduce){.floatpage[data-state="run"] .float-lamp{animation:none}}', css)
         # 未启动显示“开始”并复用主开始按钮；运行后暂停，暂停后继续。

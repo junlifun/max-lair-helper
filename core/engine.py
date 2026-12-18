@@ -548,6 +548,10 @@ class Engine:
 
     _STEP_BOUNDS = (7.2, 29.4, 52.9, 70.7, 100.0)
     _STEP_SECONDS = (47.0, 145.0, 153.0, 116.0, 191.0)
+    # 单行、字大、常用于动画复杂背景上反复试探的 ROI：只跑识别模型，绕过昂贵的文字检测器。
+    # 多行/宽区域/竖排/菜单布局（swap_opt、summary_panel、settle_title、route_prompt_wide、
+    # dynamax_btn 等）仍走完整流水线，保持原有准确性和版式适配。
+    _OCR_REC_ONLY_ROIS = frozenset(("reward_title", "reward_next", "ball_name", "battle_escape"))
 
     def _progress_group(self) -> tuple[str, str, str, str]:
         """返回 (boss, seed, config_hash, 日志文件路径)。按 boss/seed/配置 分组。"""
@@ -999,7 +1003,8 @@ class Engine:
         if key == self._ocr_key:
             return self._ocr_val
         info = self.ocr.probe(frame, ROI.get(roi), keywords, invert=invert,
-                              auto_invert=auto_invert)
+                              auto_invert=auto_invert,
+                              rec_only=roi in self._OCR_REC_ONLY_ROIS)
         self._last_see[roi] = info
         hit = str(info.get("hit") or "")
         self._ocr_key, self._ocr_val = key, hit

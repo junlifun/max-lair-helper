@@ -229,7 +229,10 @@ class OcrReader:
             except Exception:  # noqa: BLE001
                 pass
             try:
-                self._engine = RapidOCR()
+                # 构造参数才真正控制 RapidOCR 初始化哪些模型。游戏文字均为正向；
+                # 方向分类器对本工具无用，直接不加载。默认保留检测器供多行/复杂布局使用，
+                # 单行纯文字 ROI 可在 read(rec_only=True) 中临时绕过检测器，仅跑识别模型。
+                self._engine = RapidOCR(use_text_det=True, use_angle_cls=False)
             except Exception as exc:  # noqa: BLE001
                 self.error = f"OCR 初始化失败：{exc}"
                 return None
@@ -241,7 +244,7 @@ class OcrReader:
 
     # ---------- 读取 ----------
     def read(self, frame: np.ndarray | None, rect: tuple[int, int, int, int] | None = None,
-             invert: bool = False) -> list[tuple[str, float]]:
+             invert: bool = False, rec_only: bool = False) -> list[tuple[str, float]]:
         """读一块区域，返回 [(文字, 置信度)]。区域必须是单行字。"""
         engine = self._ensure()
         if engine is None or frame is None or getattr(frame, "size", 0) == 0:
@@ -263,7 +266,15 @@ class OcrReader:
 
         try:
             with self._lock:
-                res, _ = engine(crop, use_det=False, use_cls=False, use_rec=True)
+                # RapidOCR 1.x 的 __call__(use_det=False/...) 只是被忽略的 kwargs：
+                # 旧写法实际每次都会跑检测 + 方向分类 + 识别，复杂背景 ROI 可慢到秒级。
+                # 真正绕过检测必须切换实例的 use_text_det；只需单行识别的小 ROI 用 rec_only=True。
+                previous = engine.use_text_det
+                engine.use_text_det = not rec_only
+                try:
+                    res, _ = engine(crop)
+                finally:
+                    engine.use_text_det = previous
         except Exception as exc:  # noqa: BLE001
             self.error = f"OCR 识别异常：{exc}"
             return []
@@ -279,18 +290,18 @@ class OcrReader:
         return out
 
     def text(self, frame: np.ndarray | None, rect: tuple[int, int, int, int] | None = None,
-             invert: bool = False) -> str:
+             invert: bool = False, rec_only: bool = False) -> str:
         """读一块区域，返回拼接后的字符串（多块直接相连，便于做包含判断）。"""
-        return "".join(t for t, _ in self.read(frame, rect, invert))
+        return "".join(t for t, _ in self.read(frame, rect, invert, rec_only=rec_only))
 
     def find(self, frame: np.ndarray | None, rect: tuple[int, int, int, int] | None,
-             keywords: Iterable[str], invert: bool = False) -> str:
+             keywords: Iterable[str], invert: bool = False, rec_only: bool = False) -> str:
         """返回第一个命中的关键词，全不命中返回空串。"""
-        return self.probe(frame, rect, keywords, invert).get("hit", "")
+        return self.probe(frame, rect, keywords, invert, rec_only=rec_only).get("hit", "")
 
     def probe(self, frame: np.ndarray | None, rect: tuple[int, int, int, int] | None,
               keywords: Iterable[str], invert: bool = False,
-              auto_invert: bool = False) -> dict:
+              auto_invert: bool = False, rec_only: bool = False) -> dict:
         """识别并给出判据：命中词 + 实际读到的原文 + 置信度 + 耗时。
 
         日志必须能回答「它到底看到了什么才这么判断」，所以这里把原始文本一起带出去。
@@ -299,19 +310,19 @@ class OcrReader:
         同一块 ROI 两种极性都会出现。设 True 时先按正常极性认，认不出再反色认一次——
         只多花一次 OCR，换来「选中/未选中」都能认出来。
         """
-        info = self._probe_once(frame, rect, keywords, invert)
+        info = self._probe_once(frame, rect, keywords, invert, rec_only=rec_only)
         if info["hit"] or not auto_invert:
             return info
-        alt = self._probe_once(frame, rect, keywords, not invert)
+        alt = self._probe_once(frame, rect, keywords, not invert, rec_only=rec_only)
         if alt["hit"]:
             alt["inverted"] = True
             return alt
         return info      # 都没命中就返回原极性那次，raw 更接近人眼看到的
 
     def _probe_once(self, frame: np.ndarray | None, rect: tuple[int, int, int, int] | None,
-                    keywords: Iterable[str], invert: bool) -> dict:
+                    keywords: Iterable[str], invert: bool, rec_only: bool = False) -> dict:
         t0 = time.perf_counter()
-        pairs = self.read(frame, rect, invert)
+        pairs = self.read(frame, rect, invert, rec_only=rec_only)
         raw = "".join(t for t, _ in pairs)
         score = max((s for _, s in pairs), default=0.0)
         hit = ""

@@ -4087,7 +4087,8 @@ html[data-float="1"][data-float-alpha="1"] #floatPage{background:transparent}
 }
 .floatpage[data-state="run"] .float-lamp{
   background:#30d158;box-shadow:0 0 0 3px rgba(48,209,88,.15),0 0 9px rgba(48,209,88,.40);
-  animation:floatLampBreath 2.8s ease-in-out infinite;
+  /* 只驱动可合成的 opacity/transform；静态光晕随层一起缩放，避免每帧重画 box-shadow。 */
+  animation:floatLampBreath 2.8s steps(8,end) infinite;will-change:transform,opacity;
 }
 .floatpage[data-state="pause"] .float-lamp{
   background:#ffd60a;box-shadow:0 0 0 3px rgba(255,214,10,.14),0 0 9px rgba(255,214,10,.32);
@@ -4095,11 +4096,12 @@ html[data-float="1"][data-float-alpha="1"] #floatPage{background:transparent}
 .floatpage[data-state="alert"] .float-lamp{
   background:#d92d20;box-shadow:0 0 0 3px rgba(217,45,32,.14);
 }
-/* 运行中绿灯缓慢呼吸：约 2.8 秒一轮，光晕和明度一起柔和收放，不对称的中间节点更自然。 */
+/* 运行中绿灯缓慢呼吸：约 2.8 秒一轮、约 8.6 次/秒的柔和明暗和微缩放；
+   不对称的中间节点更自然，降低刷新次数与只用合成属性使小窗几乎不再额外占 CPU。 */
 @keyframes floatLampBreath{
-  0%,100%{opacity:1;box-shadow:0 0 0 3px rgba(48,209,88,.15),0 0 9px rgba(48,209,88,.40)}
-  38%{opacity:.72;box-shadow:0 0 0 1.6px rgba(48,209,88,.09),0 0 5px rgba(48,209,88,.24)}
-  70%{opacity:.92;box-shadow:0 0 0 2.5px rgba(48,209,88,.13),0 0 8px rgba(48,209,88,.34)}
+  0%,100%{opacity:1;transform:scale(1)}
+  38%{opacity:.70;transform:scale(.89)}
+  70%{opacity:.90;transform:scale(.96)}
 }
 @media (prefers-reduced-motion:reduce){.floatpage[data-state="run"] .float-lamp{animation:none}}
 .float-flow{
