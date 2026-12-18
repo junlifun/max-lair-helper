@@ -31,6 +31,7 @@ const S = {
   bannerKey: "",
   spriteVersion: 0,
   spriteStyle: "official",
+  errorNoticeKey: "",
 };
 
 const MOVE_LABEL = ["第 1 招", "第 2 招", "第 3 招", "第 4 招"];
@@ -426,6 +427,7 @@ async function refreshState() {
   try {
     const s = await api("state");
     S.state = s;
+    showRunErrorNotice(s.engine || {});
     if (s.just_updated && s.just_updated.version && !S._justUpdatedShown) {
       S._justUpdatedShown = true;
       toast(`已更新到 v${s.just_updated.version}（${s.just_updated.mode === "incremental" ? "增量" : "完整"}更新）`);
@@ -679,6 +681,53 @@ function renderBanner(s, blocked) {
   $("#bannerFix").hidden = true;
 }
 $("#bannerClose").addEventListener("click", () => { $("#banner").hidden = true; });
+
+function showRunErrorNotice(e) {
+  if (!e || e.running) return;
+  const err = String(e.error || "").trim();
+  if (!err) return;
+  const count = Number(e.error_count || 0);
+  const key = count > 0 ? String(count) : err;
+  if (S.errorNoticeKey === key) return;
+  S.errorNoticeKey = key;
+  const box = $("#runErrorModal");
+  if (!box) return;
+  const title = $("#runErrorTitle");
+  const text = $("#runErrorText");
+  const boss = !!e.boss_shiny_hit;
+  if (title) title.textContent = boss
+    ? "已发现关底闪光"
+    : (count > 0 ? `运行出错（第 ${count} 次）` : "运行出错");
+  if (text) text.textContent = boss
+    ? "已自动标记这只关底宝可梦为已闪。\n\n" + err
+    : err + "\n\n程序已停止；点击「我知道了」后不再显示这条错误。";
+  box.hidden = false;
+  requestAnimationFrame(() => box.classList.add("show"));
+}
+
+async function ackRunError() {
+  const engine = (S.state && S.state.engine) || {};
+  const expected = String(engine.error || "").trim();
+  const btn = $("#runErrorOk");
+  if (btn && btn.dataset.busy === "1") return;
+  if (btn) { btn.dataset.busy = "1"; btn.disabled = true; }
+  try {
+    await apiOk("engine_ack_error", [expected]);
+    const box = $("#runErrorModal");
+    if (box) { box.classList.remove("show"); box.hidden = true; }
+    if (S.state && S.state.engine) S.state.engine.error = "";
+    await refreshState();
+  } catch (err) {
+    toast("确认失败：" + err.message, true);
+  } finally {
+    if (btn) { delete btn.dataset.busy; btn.disabled = false; }
+  }
+}
+
+{
+  const ok = $("#runErrorOk");
+  if (ok) ok.addEventListener("click", ackRunError);
+}
 
 /* 点四个状态框：明细弹层 */
 const POP = { kind: "", anchor: null };
@@ -1286,6 +1335,15 @@ function renderRun(s) {
   const btn = $("#btnPrimary"), second = $("#btnSecondary");
   btn.disabled = false;
   btn.title = "";
+  btn.classList.toggle("is-pause", !!e.running && !e.paused && !S.observing);
+  btn.classList.toggle("is-resume", !!e.running && !!e.paused && !S.observing);
+  const runLamp = $("#runLamp");
+  if (runLamp) runLamp.hidden = !(e.running && !e.paused);
+  const runHint = $("#runActionsHint");
+  if (runHint) {
+    runHint.textContent = e.running ? (e.paused ? "已暂停" : "") : "就绪后开始刷";
+    runHint.hidden = !runHint.textContent;
+  }
   if (S.observing) {
     btn.textContent = "观察中";
     btn.disabled = true;
@@ -2177,7 +2235,8 @@ function renderPresets() {
   const editingId = S.editingId || S.currentId;
   const rows = speciesProfiles();
   list.innerHTML = rows.map((p, i) => {
-    const st = p.stats || {};
+    // 预设条显示这套配置自己的累计；右上角「已刷趟数」继续显示物种总账。
+    const st = p.preset_stats || {};
     const label = p.preset_name || (rows.length > 1 ? `预设 ${i + 1}` : "默认预设");
     return `<button class="pb-chip${p.id === editingId ? " on" : ""}" data-id="${esc(p.id)}" type="button"
         title="${esc(p.name)} · ${Number(st.runs) || 0} 趟 · ${Number(st.shinies) || 0} 闪">

@@ -18,7 +18,9 @@ PROFILE_FILE = paths.profiles_file()
 SPECIES_FILE = paths.legendaries_file()
 
 EVENT_CHOICES = ("accept", "skip")
-PROFILE_VERSION = 4
+# v5：stats 在 profiles.json 里重新表示“当前预设自己的累计”，物种总账单独在
+# species_stats 保留并在接口里继续提供给右上角/图鉴墙使用。
+PROFILE_VERSION = 5
 CAPTURE_CHOICES = ("skip", "ball")
 SHINY_ROAD_CHOICES = ("keep", "ignore")
 SHINY_LEGEND_CHOICES = ("stop", "continue")
@@ -287,6 +289,8 @@ def _enrich_profiles(rows: list[dict[str, Any]], stats: dict[str, Any],
     for row in rows:
         item = copy.deepcopy(row)
         sp = str(item.get("species") or "")
+        # preset_stats = 这套预设自己的累计；stats = 物种总账（右上角继续显示总趟）。
+        item["preset_stats"] = _clean_stats(item.get("stats"))
         item["stats"] = _clean_stats(stats.get(sp)) if sp in stats else _zero_stats()
         item["shiny_mark"] = str(marks.get(sp) or "")
         out.append(item)
@@ -339,17 +343,15 @@ class ProfileStore:
     def _write(self, rows: list[dict[str, Any]], stats: dict[str, Any],
                marks: dict[str, str]) -> list[dict[str, Any]]:
         clean = [normalize(r) for r in rows]
-        # 只把物种汇总统计放在第一个预设上，其他预设清零；新版 show 用
-        # species_stats/species_marks，旧版求和也不会重复统计。
+        # 每套预设保留自己的 stats；物种总账仍保存在 species_stats。
+        # shiny_mark 继续按物种保存，只写在第一个预设上兼容旧版。
         seen = set()
         for row in clean:
             sp = str(row.get("species") or "")
             if sp not in seen:
-                row["stats"] = _clean_stats(stats.get(sp))
                 row["shiny_mark"] = str(marks.get(sp) or "")
                 seen.add(sp)
             else:
-                row["stats"] = _zero_stats()
                 row["shiny_mark"] = ""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps({
@@ -370,9 +372,12 @@ class ProfileStore:
         if version < 3:
             _migrate_none_defaults(rows)
         clean = [normalize(r) for r in rows]
-        need_migrate = version < PROFILE_VERSION or not stats
-        if need_migrate:
+        # 迁移 v1-v3 时按旧数据重新汇总物种总账；v4 的物种总账已经独立保存，
+        # 升级到 v5 时要保留它，不能重新从已清空的其他预设求和。
+        need_species_migration = version < 4 or not stats
+        if need_species_migration:
             stats, marks = _migrate_species_totals(clean)
+        if version < PROFILE_VERSION or need_species_migration:
             try:
                 backup = self.path.parent / "backups"
                 backup.mkdir(parents=True, exist_ok=True)
@@ -388,7 +393,15 @@ class ProfileStore:
 
     def save_all(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         _, stats, marks = self._state()
-        clean = self._write(rows, stats, marks)
+        # load()/get 返回的视图里 stats 是物种总账；写盘时必须还原这套预设
+        # 自己的 preset_stats，否则路线库导入会把所有预设都写成物种总数。
+        fixed = []
+        for row in rows:
+            item = copy.deepcopy(row)
+            if "preset_stats" in item:
+                item["stats"] = item.get("preset_stats")
+            fixed.append(item)
+        clean = self._write(fixed, stats, marks)
         return _enrich_profiles(clean, stats, marks)
 
     def upsert(self, profile: dict[str, Any]) -> list[dict[str, Any]]:
@@ -460,6 +473,15 @@ class ProfileStore:
             if runs and not st.get("first_run"):
                 st["first_run"] = time.strftime("%Y-%m-%d")
             stats[sp] = st
+            # 同一笔账也记到当前预设自己的累计里；其他预设不受影响。
+            row_st = _clean_stats(row.get("stats"))
+            row_st["runs"] = max(0, int(row_st.get("runs") or 0) + int(runs))
+            row_st["shinies"] = max(0, int(row_st.get("shinies") or 0) + int(shinies))
+            row_st["boss_shinies"] = max(0, int(row_st.get("boss_shinies") or 0)
+                                        + int(boss_shinies))
+            if runs and not row_st.get("first_run"):
+                row_st["first_run"] = time.strftime("%Y-%m-%d")
+            row["stats"] = row_st
             row["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
             hit = row
             break

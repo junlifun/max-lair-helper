@@ -236,7 +236,8 @@
         </div>
 
         <div class="card runactions">
-          <div class="runactions-h"><b>开始 / 控制</b><span>就绪后开始刷</span></div>
+          <div class="runactions-h"><b>开始 / 控制</b><span id="runActionsHint">就绪后开始刷</span>
+            <span class="run-lamp" id="runLamp" hidden><i></i>运行中</span></div>
           <div class="pacts">
             <button class="cta" id="btnPrimary" type="button" disabled><span>开始刷</span>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>
@@ -269,6 +270,16 @@
     <div class="confirm-acts">
       <button class="sub" id="promptCancel" type="button">取消</button>
       <button class="cta sm" id="promptOk" type="button">确定</button>
+    </div>
+  </div>
+</div>
+
+<div class="confirm-overlay" id="runErrorModal" hidden>
+  <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="runErrorTitle">
+    <b id="runErrorTitle">运行出错</b>
+    <p id="runErrorText"></p>
+    <div class="confirm-acts">
+      <button class="cta sm" id="runErrorOk" type="button">我知道了</button>
     </div>
   </div>
 </div>

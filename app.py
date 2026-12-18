@@ -50,7 +50,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.4.9-v1"   # 启动日志和界面右上角都会显示
+APP_VERSION = "0.4.10-v1"   # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -130,6 +130,8 @@ class Api:
         self.store = ProfileStore()
         self.logs: list[dict[str, Any]] = []
         self.log_seq = 0
+        self._error_count = 0
+        self._error_last_text = ""
         self._diag_lock = threading.RLock()
         self._diag_state: dict[str, Any] = {
             "running": False, "label": "", "done_bytes": 0, "total_bytes": 0,
@@ -1060,6 +1062,14 @@ class Api:
             self._stat_runs = int(st.get("runs") or 0)
             self._stat_shinies = int(st.get("shinies") or 0)
             self._stat_boss = int(st.get("boss_shinies") or 0)
+        # 关底闪光自动标记该宝可梦已闪；用户仍可手动取消或重新标记。
+        if kind == "shiny_boss" and pid:
+            try:
+                now = time.strftime("%Y-%m-%d %H:%M")
+                self.store.set_mark(pid, now)
+                self.log("info", f"关底闪光 → 自动标记 {row.get('name') if row else pid} 已闪")
+            except Exception as exc:  # noqa: BLE001
+                self.log("warn", f"自动标记已闪失败：{exc}")
 
     def _on_timing(self, profile: dict[str, Any], timings: list[dict[str, Any]]) -> None:
         """引擎只在正常 B 不带走结算后调用；保存时间轴，不碰统计/配置。"""
@@ -1117,6 +1127,15 @@ class Api:
         pad["port"] = self.pad.port
         # 板子固件版本（服务回复里嵌在 status 里），界面要显示
         pad["version"] = str((pad.get("status") or {}).get("version") or "")
+        eng = self.engine.status()
+        err = str(eng.get("error") or "").strip()
+        if err and err != self._error_last_text:
+            self._error_count += 1
+            self._error_last_text = err
+        elif not err:
+            self._error_last_text = ""
+        eng["error_count"] = int(self._error_count)
+        eng["boss_shiny_hit"] = bool(getattr(self.engine, "_boss_shiny_hit", False))
         return {
             "version": APP_VERSION,
             "capture": self._capture_status(),
@@ -1124,7 +1143,7 @@ class Api:
             "pad_service": self.pad_service.status(),
             "host": self.host.status(),
             "board": dict(self.board_state or {}),
-            "engine": self.engine.status(),
+            "engine": eng,
             "ocr": {"name": self.engine.my_name,
                     "available": bool(getattr(self.engine.ocr, "available", False)),
                     "error": getattr(self.engine.ocr, "error", "") or ""},
@@ -2142,6 +2161,7 @@ class Api:
         if not self.capture.has_signal():
             self.log("warn", "采集卡没有画面信号，先确认 NS 已输出")
         self._load_stat(profile)
+        self._error_last_text = ""
         # 开房要提前跑：等游戏走到匹配界面时房间已经建好，到了直接连
         host_cfg = self.settings.get("host") or {}
         want_species = int(profile.get("species") or 0)
@@ -2180,6 +2200,19 @@ class Api:
     def engine_resume(self) -> dict[str, Any]:
         self.engine.resume()
         return self.engine.status()
+
+    def engine_ack_error(self, expected: str = "") -> dict[str, Any]:
+        """用户点了「我知道了」：清掉停止后的错误提示，不再把旧错误当当前状态。"""
+        if self.engine.running:
+            return {"ok": False, "error": "自动化仍在运行，稍后再确认错误提示"}
+        current = str(getattr(self.engine, "last_error", "") or "").strip()
+        wanted = str(expected or "").strip()
+        if wanted and current and wanted != current:
+            return {"ok": False, "error": "错误内容已经更新，请查看新的提示"}
+        self.engine.last_error = ""
+        self._error_last_text = ""
+        self.log("info", "用户已确认运行错误提示")
+        return {"ok": True, "engine": self.engine.status()}
 
     def engine_step(self) -> dict[str, Any]:
         self.engine.step()

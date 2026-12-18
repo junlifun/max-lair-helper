@@ -14,7 +14,9 @@ import time
 from typing import Any
 
 SCHEMA = 1
-MAX_SAMPLES = 7          # 每个路线保留最近 7 次正常样本
+# 时间学习不再截断历史样本：每次都把新的完整样本追加进去，并用全部历史重算中位数。
+# 早先只保留最近 7 次，导致「已学习 N 次」一直停在 7 且看不到更早的具体时间。
+MAX_SAMPLES = None
 MAX_TIMINGS = 16         # 每个预设最多保留 16 条不同 seed/配置/路径
 
 # 不影响路线耗时的可变字段，不能算进配置指纹。
@@ -74,7 +76,8 @@ def _rebuild(item: dict[str, Any]) -> dict[str, Any] | None:
     if len(ops) < 2:
         return None
     samples: list[dict[str, Any]] = []
-    for raw in (item.get("samples") if isinstance(item.get("samples"), list) else [])[-MAX_SAMPLES:]:
+    raw_samples = item.get("samples") if isinstance(item.get("samples"), list) else []
+    for raw in raw_samples:
         if not isinstance(raw, dict):
             continue
         times = raw.get("times") if isinstance(raw.get("times"), list) else []
@@ -174,7 +177,7 @@ def add_sample(timings: list[dict[str, Any]], sample: dict[str, Any],
         "samples": [],
     }
     raw.setdefault("samples", []).append({"total": total, "times": ts})
-    raw["samples"] = raw["samples"][-MAX_SAMPLES:]
+    # 全部样本都保留；下次学习时和之前的所有具体用时一起重新计算。
     raw["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
     rebuilt = _rebuild(raw)
     if rebuilt is None:
