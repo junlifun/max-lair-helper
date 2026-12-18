@@ -78,9 +78,9 @@
           <div class="hh-runs"><span>累计趟数</span><b id="homeRuns">0</b><i>所有宝可梦合计</i></div>
         </div>
         <div class="hh-stats">
-          <div><span>平均关底闪</span><b id="homeAvg">—</b></div>
+          <div><span>平均神兽闪</span><b id="homeAvg">—</b></div>
           <div><span>普通闪光</span><b id="homeNormal">0</b></div>
-          <div><span>关底闪光</span><b class="pink" id="homeBoss">0</b></div>
+          <div><span>神兽闪光</span><b class="pink" id="homeBoss">0</b></div>
           <div><span>收集进度</span><b id="homeProgress">0<small> / 47</small></b></div>
         </div>
         <div class="hh-ringwrap">
@@ -129,7 +129,7 @@
           <div><span>本趟用时</span><b id="hudTime">00:00</b></div>
           <div><span>累计趟数</span><b id="statRuns">0</b></div>
           <button class="rh-statbtn" id="statShinyBox" type="button" title="查看闪光截图"><span>普通闪光</span><b id="statShiny">0</b></button>
-          <div><span>关底闪光</span><b id="statBoss">0</b></div>
+          <div><span>神兽闪光</span><b id="statBoss">0</b></div>
         </div>
         <div class="rh-outcomes">
           <span class="rh-outcome"><i>成功</i><b id="outWins">0</b></span>
@@ -225,7 +225,7 @@
           </div>
           <div class="ro-sec swcard">
             <label class="sw runsw"><input type="checkbox" id="runAutoRecover"><i></i> 出错自动重开游戏</label>
-            <label class="sw runsw"><input type="checkbox" id="runBossExit"><i></i> 关底闪退出程序</label>
+            <label class="sw runsw"><input type="checkbox" id="runBossExit"><i></i> 神兽闪退出程序</label>
           </div>
         </div>
 
@@ -486,7 +486,7 @@
               <div class="shd"><b>安全与失败</b><i>出闪、卡死、连续运行</i></div>
               <label class="sw"><input type="checkbox" id="swShinyCheck"><i></i> 结算前检查闪光</label>
               <label class="sw"><input type="checkbox" id="swAutoRecover"><i></i> 出错时自动重启游戏（HOME→关闭→重新打开）</label>
-              <label class="sw"><input type="checkbox" id="swBossExit"><i></i> 关底 BOSS 闪光 → 直接退出程序（最高优先）</label>
+              <label class="sw"><input type="checkbox" id="swBossExit"><i></i> 神兽闪光 → 直接退出程序（最高优先）</label>
               <label class="sw"><input type="checkbox" id="swGuard"><i></i> 过载 / 卡死保护（先暂停，持续过载再安全停止）</label>
               <label class="fl">保护档位
                 <span class="seg" id="segGuard"><b data-v="strict">严格</b><b data-v="normal">标准</b><b data-v="loose">宽松</b></span>
@@ -529,7 +529,7 @@
             </div>
             <div class="sc2">
               <div class="shd"><b>宝可梦图片</b><i>传说 + 普通宝可梦，按需下载</i></div>
-              <div class="why">图片来自 PokeAPI（非官方）；包含 47 只传说 BOSS 和路上会遇到的普通宝可梦，共约 262 张。只在点按钮后联网；缺图时用名字首字占位。</div>
+              <div class="why">图片来自 PokeAPI（非官方）；包含 47 只传说宝可梦和路上会遇到的普通宝可梦，共约 262 张。只在点按钮后联网；缺图时用名字首字占位。</div>
               <div class="row" style="margin-top:8px"><span class="lab">图片风格</span>
                 <select class="inp" id="spriteStyle" style="width:auto;min-width:150px">
                   <option value="pixel">像素图标</option>
@@ -571,7 +571,7 @@
                 <label class="fl">端口 <input class="inp" id="notifyPort" type="number" value="465"></label>
               </div>
               <div class="swrow">
-                <label class="sw"><input type="checkbox" id="swNotifyBoss"><i></i> 关底闪</label>
+                <label class="sw"><input type="checkbox" id="swNotifyBoss"><i></i> 神兽闪</label>
                 <label class="sw"><input type="checkbox" id="swNotifyNormal"><i></i> 普通闪</label>
                 <label class="sw"><input type="checkbox" id="swNotifyIncomplete"><i></i> 检查未完成</label>
               </div>
@@ -936,7 +936,7 @@
     </div>
     <div class="mp-row">
       <label class="sw mp-sw"><input type="checkbox" id="mpAutoRecover"> 出错自动重开</label>
-      <label class="sw mp-sw"><input type="checkbox" id="mpBossExit"> 关底闪退出</label>
+      <label class="sw mp-sw"><input type="checkbox" id="mpBossExit"> 神兽闪退出</label>
     </div>
   </details>
 
@@ -979,6 +979,57 @@
       </div>
     </div>
   </div>
+</div>
+
+<!-- ================= 极简悬浮窗（只显示状态与少量操作） ================= -->
+<div class="floatpage" id="floatPage" data-state="idle" data-shape="capsule" hidden>
+  <div class="float-card" id="floatCard">
+    <div class="float-status" id="floatDrag" title="按住拖动悬浮窗">
+      <div class="float-line1">
+        <i class="float-lamp" id="floatLamp" aria-hidden="true"></i>
+        <span class="float-flow fx-text" id="floatFlow" aria-live="polite"></span>
+      </div>
+      <div class="float-line2" id="floatMetrics">
+        <b class="float-pct float-live" id="floatPct">0%</b>
+        <span class="float-sep" aria-hidden="true">·</span>
+        <span class="float-meta float-trips float-live" id="floatTrips">第 1 趟</span>
+        <span class="float-sep" aria-hidden="true">·</span>
+        <span class="float-meta float-time float-live" id="floatTime">00:00</span>
+        <span class="float-sep float-mon-sep" id="floatMonSep" aria-hidden="true" hidden>·</span>
+        <span class="float-meta float-name fx-text" id="floatMon" hidden></span>
+      </div>
+    </div>
+    <div class="float-panel" id="floatPanel" role="group" aria-label="悬浮窗操作">
+      <button class="float-btn on" id="floatPin" type="button" aria-pressed="true" aria-label="置顶：开（点击取消）">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.45" r="3.25"/><path d="M8 8.85v5.45M6 9.15h4"/></svg>
+        <span>置顶</span>
+      </button>
+      <button class="float-btn" id="floatRun" type="button" aria-label="开始运行">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 3.3 12.2 8l-7 4.7z" fill="currentColor" stroke="none"/></svg>
+        <span>开始</span>
+      </button>
+      <button class="float-btn" id="floatStop" type="button" aria-label="停止">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.2"/></svg>
+        <span>停止</span>
+      </button>
+      <button class="float-btn" id="floatExit" type="button" aria-label="恢复主窗口">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2.5H3.2a.7.7 0 0 0-.7.7v9.6a.7.7 0 0 0 .7.7H6M6.5 8H14M10.8 4.8 14 8l-3.2 3.2"/></svg>
+        <span>主窗口</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- 挂机按钮悬停选择菜单 -->
+<div class="mini-menu" id="miniMenu" role="menu" aria-label="挂机显示方式" hidden>
+  <button type="button" id="miniMenuClassic" role="menuitem">
+    <i class="mm-ico" aria-hidden="true">◱</i>
+    <span><b>常规小窗</b><em>完整进度与手柄操作</em></span>
+  </button>
+  <button type="button" id="miniMenuFloat" role="menuitem">
+    <i class="mm-ico" aria-hidden="true">●</i>
+    <span><b>悬浮窗</b><em>极简两行 · 悬停展开操作</em></span>
+  </button>
 </div>
 <div class="runbubble" id="runBubble" hidden></div>
 <div class="wiz" id="wiz" hidden>

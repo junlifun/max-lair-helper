@@ -16,6 +16,7 @@ from typing import Any
 
 from . import paths
 from . import settings as settings_mod
+from .proc import child_owner_env, kill_stale_owned
 
 
 class HostLauncher:
@@ -238,6 +239,7 @@ class HostLauncher:
     def start(self, species: int, seed: str = "", settings: dict[str, Any] | None = None,
               extra: list[str] | None = None, pad_port: str = "", pad_connected: bool = False) -> bool:
         self.stop()
+        kill_stale_owned("host", "swsh_host.py", include_owner=True)
         settings = settings or settings_mod.load()
         repo = settings_mod.repo_path(settings)
         python = settings_mod.python_exe(settings)
@@ -273,7 +275,7 @@ class HostLauncher:
         if extra:
             cmd += list(extra)
 
-        env = os.environ.copy()
+        env = child_owner_env("host", os.environ)
         env.setdefault("PYTHONIOENCODING", "utf-8")
         env.setdefault("PYTHONUNBUFFERED", "1")
         env.setdefault("PYTHONUTF8", "1")

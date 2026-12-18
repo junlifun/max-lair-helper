@@ -31,6 +31,7 @@ from core import paths
 from core import settings as settings_mod
 from core.capture import Capture
 from core.engine import Engine, StopRequested
+from core.floating_window import FloatingWindow
 from core.guard import LoadGuard
 from core.launcher import HostLauncher
 from core.local_update import LocalUpdate
@@ -50,7 +51,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.4.10"   # 启动日志和界面右上角都会显示
+APP_VERSION = "0.4.11"   # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -71,24 +72,6 @@ def _source_test_mode() -> bool:
 def _mock_hardware_mode() -> bool:
     """源码测试模式：不碰采集卡、手柄、开房板，按钮由前端模拟。"""
     return _source_test_mode() and os.environ.get("MAXLAIR_MOCK_HARDWARE") == "1"
-
-
-def _kill_stale_worker() -> None:
-    """上次没退干净的采集子进程会占着共享内存，导致这次创建同名 shm 失败。
-
-    只在"命令行里确实带 capworker.py"时杀，不碰别的 python。
-    """
-    try:
-        subprocess.run(
-            ["powershell", "-NoProfile", "-Command",
-             "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
-             "Where-Object { $_.CommandLine -like '*capworker.py*' } | "
-             "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"],
-            capture_output=True, timeout=20,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-    except Exception:  # noqa: BLE001 - 清理失败就算了，采集侧还有自己的报错
-        pass
 
 
 class Api:
@@ -113,7 +96,6 @@ class Api:
             pass
         self._started_at = time.time()
         self._restart_planned = False
-        _kill_stale_worker()
         self.settings = settings_mod.load()
         cap = self.settings["capture"]
         self.capture = Capture(index=cap["index"], width=cap["width"], height=cap["height"],
@@ -140,9 +122,14 @@ class Api:
         self.engine = Engine(self.capture, self.templates, self.pad, on_log=self.log,
                             on_stat=self._on_stat, on_host=self._ensure_host,
                             on_timing=self._on_timing)
+        self.floating = FloatingWindow()
+        self._float_surface_on = False
         self.engine.host_status = lambda: self.host.status()
         self.engine.on_boss_shiny = self._on_boss_shiny
         self.engine.on_notify = self._on_notify
+        flow_cfg = self.settings.get("flow") or {}
+        # 用户上次保存的开关必须在冷启动时就应用到引擎，不能等再次保存设置。
+        self.engine.apply_flow_settings(flow_cfg)
         self.engine.set_dialog_capture(bool((self.settings.get("dialog") or {}).get("enabled", False)))
         # 观察模式：复用同一个 OCR 实例，只读判页、不发按键
         self.observer = Observer(self.engine.ocr, self.templates)
@@ -309,6 +296,69 @@ class Api:
         self._last_ping = time.time()
         return {"ok": True}
 
+    # ---------- 极简悬浮窗（只是同一个主窗口的外观模式，不是第二实例） ----------
+    def _float_surface(self, on: bool) -> bool:
+        """用 DWMBLURBEHIND 的逐像素 Alpha 合成 CSS 圆角；退出时恢复宿主与 WebView 底色。"""
+        window = globals().get("_APP_WINDOW")
+        native = getattr(window, "native", None)
+        if window is None or native is None:
+            return False
+        try:
+            import clr  # noqa: F401  由 pywebview 的 pythonnet 运行时提供
+            from System import Action
+            from System.Drawing import Color
+        except Exception as exc:  # noqa: BLE001
+            self.log("warn", f"悬浮窗透明合成不可用，改用整窗圆角裁剪：{exc}")
+            return False
+        try:
+            if on:
+                def apply_on() -> None:
+                    native.BackColor = Color.Black
+                    native.webview.DefaultBackgroundColor = Color.FromArgb(0, 0, 0, 0)
+                native.Invoke(Action(apply_on))
+            else:
+                raw = str(getattr(window, "background_color", "#ffffff") or "#ffffff").lstrip("#")
+                r, g, b = int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16)
+                def apply_off() -> None:
+                    native.BackColor = Color.FromArgb(255, r, g, b)
+                    native.webview.DefaultBackgroundColor = Color.FromArgb(255, r, g, b)
+                native.Invoke(Action(apply_off))
+            self._float_surface_on = bool(on)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            self.log("warn", f"切换悬浮窗透明合成失败：{exc}")
+            return False
+
+    def float_enter(self, shape: str = "capsule") -> dict[str, Any]:
+        surface_ok = self._float_surface(True)
+        result = self.floating.enter(self._app_hwnd(), alpha_surface=surface_ok)
+        if result.get("ok"):
+            self.log("info", "已进入极简悬浮窗模式")
+        else:
+            self._float_surface(False)
+            self.log("warn", f"进入悬浮窗失败：{result.get('error') or '未知错误'}")
+        return result
+
+    def float_topmost(self, on: bool = True) -> dict[str, Any]:
+        return self.floating.set_topmost(bool(on))
+
+    def float_drag_begin(self) -> dict[str, Any]:
+        return self.floating.drag_begin()
+
+    def float_drag_move(self) -> dict[str, Any]:
+        return self.floating.drag_move()
+
+    def float_drag_end(self) -> dict[str, Any]:
+        return self.floating.drag_end()
+
+    def float_restore(self) -> dict[str, Any]:
+        if self._float_surface_on:
+            self._float_surface(False)
+        result = self.floating.restore()
+        if result.get("ok"):
+            self.log("info", "已退出悬浮窗并恢复主窗口")
+        return result
+
     def quit(self) -> dict[str, Any]:
         """界面点「退出程序」：任务在跑就先弹原生确认，再停后台、退出。"""
         def run() -> None:
@@ -363,18 +413,18 @@ class Api:
             return
 
     def _on_boss_shiny(self) -> None:
-        """关底 BOSS 闪光：不做任何反应，直接退出整个程序（不会再启动）。"""
+        """神兽闪光：不做任何反应，直接退出整个程序（不会再启动）。"""
         def go() -> None:
             time.sleep(1.5)
             try:
-                self.log("warn", "【铁律】关底 BOSS 闪光 → 程序退出，后续不会再启动")
+                self.log("warn", "【铁律】神兽闪光 → 程序退出，后续不会再启动")
             except Exception:  # noqa: BLE001
                 pass
-            self._shutdown("关底 BOSS 闪光，程序退出")
+            self._shutdown("神兽闪光，程序退出")
         threading.Thread(target=go, daemon=True, name="boss-shiny-exit").start()
 
     def _notify_detached(self, cfg: dict[str, Any], subject: str, body: str, image: str = "") -> bool:
-        """关底闪专用：把发邮件交给一个脱离的子进程，主程序立刻退出，不被 SMTP 拖住。"""
+        """神兽闪光专用：把发邮件交给一个脱离的子进程，主程序立刻退出，不被 SMTP 拖住。"""
         try:
             code = ("import os,json,sys; from core import notify; "
                     "d=json.loads(os.environ['DSH_NOTIFY']); "
@@ -397,7 +447,7 @@ class Api:
 
     def _on_notify(self, kind: str, name: str, score: float, boss: bool, extra: str,
                    image: str = "") -> None:
-        """引擎发现闪光/检查未完成时回调：发 QQ 邮箱通知（关底同步发，其它后台发）。"""
+        """引擎发现闪光/检查未完成时回调：发 QQ 邮箱通知（神兽同步发，其它后台发）。"""
         try:
             cfg = self.settings.get("notify") or {}
             if not cfg.get("enabled"):
@@ -412,11 +462,11 @@ class Api:
             seed = str(prof.get("seed") or "")
             when = time.strftime("%Y-%m-%d %H:%M:%S")
             if kind == "boss":
-                subject = f"【出闪·关底】{name or who} ★ {score:.0f}分"
-                body = (f"关底 BOSS 闪光！\n\n"
+                subject = f"【出闪·神兽】{name or who} ★ {score:.0f}分"
+                body = (f"神兽闪光！\n\n"
                         f"宝可梦：{name or '未读出'}\n"
                         f"方案：{who}（#{sp}，seed {seed or '随机'}）\n"
-                        f"判定：{score:.0f} 分（关底）\n"
+                        f"判定：{score:.0f} 分（神兽）\n"
                         f"时间：{when}\n"
                         f"本趟：第 {self.engine.trips + 1} 趟\n"
                         f"状态：已立即停手，不按任何键；程序会按设置退出或停在详情页。\n"
@@ -425,7 +475,7 @@ class Api:
                         + f"{extra}")
             elif kind == "normal":
                 subject = f"【出闪·普通】{name or who} ★ {score:.0f}分"
-                body = (f"本趟发现普通闪光（关底未闪）。\n\n"
+                body = (f"本趟发现普通闪光（神兽未闪）。\n\n"
                         f"宝可梦：{name or '未读出'}\n"
                         f"方案：{who}（#{sp}）\n"
                         f"判定：{score:.0f} 分\n"
@@ -434,14 +484,14 @@ class Api:
                         + f"{extra}")
             else:
                 subject = f"【闪光检查未完成】{who}"
-                body = (f"本趟闪光检查没有跑完，可能漏看关底闪光。\n\n"
+                body = (f"本趟闪光检查没有跑完，可能漏看神兽闪光。\n\n"
                         f"方案：{who}（#{sp}）\n"
                         f"时间：{when}\n"
                         f"工具已安全停下，请人工确认。\n"
                         f"{extra}")
 
             if kind == "boss":
-                # 关底闪：交给脱离进程发，主程序不被 SMTP 的 4~10 秒拖住；
+                # 神兽闪：交给脱离进程发，主程序不被 SMTP 的 4~10 秒拖住；
                 # 子进程独立存活，主程序退出后它继续把邮件发完。
                 if self._notify_detached(cfg, subject, body, image):
                     self.log("info", "出闪通知已交给后台进程发送（不阻塞退出）")
@@ -520,18 +570,18 @@ class Api:
     def _schedule_restart(self, reason: str) -> None:
         if getattr(self, "_restart_planned", False):
             return
-        # 关底闪 = 正常运行里的“安全停止”，不是错误；任何自动重启都不允许（铁律）
+        # 神兽闪 = 正常运行里的“安全停止”，不是错误；任何自动重启都不允许（铁律）
         if getattr(self.engine, "_safety_stop", False) or getattr(self.engine, "_boss_shiny_hit", False):
-            self.log("warn", "【铁律】已遇到过关底闪光 → 不执行自动重启")
+            self.log("warn", "【铁律】已遇到过神兽闪光 → 不执行自动重启")
             return
         self._restart_planned = True
         self.log("warn", f"自动重启：{reason} → 程序会重新打开（任务不会自动继续）")
 
         def go() -> None:
             time.sleep(3)
-            # 3 秒里可能刚好认出关底闪：再确认一次，绝不重启
+            # 3 秒里可能刚好认出神兽闪：再确认一次，绝不重启
             if getattr(self.engine, "_safety_stop", False) or getattr(self.engine, "_boss_shiny_hit", False):
-                self.log("warn", "【铁律】这 3 秒里已遇到关底闪光 → 取消自动重启")
+                self.log("warn", "【铁律】这 3 秒里已遇到神兽闪光 → 取消自动重启")
                 self._restart_planned = False
                 return
             try:
@@ -605,7 +655,7 @@ class Api:
         worker.start()
         worker.join(timeout=6.0)
         if not _mock_hardware_mode():
-            _kill_leftovers()
+            _cleanup_owned_children(include_owner=True)
         os._exit(0)
 
     def _cap_watch(self) -> None:
@@ -1062,12 +1112,12 @@ class Api:
             self._stat_runs = int(st.get("runs") or 0)
             self._stat_shinies = int(st.get("shinies") or 0)
             self._stat_boss = int(st.get("boss_shinies") or 0)
-        # 关底闪光自动标记该宝可梦已闪；用户仍可手动取消或重新标记。
+        # 神兽闪光自动标记该宝可梦已闪；用户仍可手动取消或重新标记。
         if kind == "shiny_boss" and pid:
             try:
                 now = time.strftime("%Y-%m-%d %H:%M")
                 self.store.set_mark(pid, now)
-                self.log("info", f"关底闪光 → 自动标记 {row.get('name') if row else pid} 已闪")
+                self.log("info", f"神兽闪光 → 自动标记 {row.get('name') if row else pid} 已闪")
             except Exception as exc:  # noqa: BLE001
                 self.log("warn", f"自动标记已闪失败：{exc}")
 
@@ -1427,6 +1477,10 @@ class Api:
         """调试：立即执行一遍「退出游戏 → 重开 → 按 A 直到存档提示」。"""
         if self.engine.running:
             return {"ok": False, "error": "任务在跑，先停止再试"}
+        if getattr(self.engine, "_safety_stop", False) or getattr(self.engine, "_boss_shiny_hit", False):
+            message = "已经触发神兽安全停手，禁止执行调试恢复；请先人工处理游戏画面"
+            self.log("warn", f"【铁律】拒绝调试恢复：{message}")
+            return {"ok": False, "error": message}
         if getattr(self, "_debug_recovering", False):
             return {"ok": False, "error": "上一次调试还在执行，等它结束"}
         self._debug_recovering = True
@@ -1934,7 +1988,10 @@ class Api:
         if not name.endswith(".json") or ".." in parts or name.startswith("/"):
             return {"ok": False, "error": "路线文件名不合法"}
         try:
-            data = self._route_json(self.ROUTES_BASE + "/" + name + "?t=" + str(int(time.time())))
+            # 路线文件名包含中文目录/名称，HTTP 路径必须做百分号编码（保留 /）。
+            from urllib.parse import quote
+            encoded = quote(name, safe="/")
+            data = self._route_json(self.ROUTES_BASE + "/" + encoded + "?t=" + str(int(time.time())))
             return {"ok": True, "route": data, "file": name}
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": f"读取路线失败：{exc}"}
@@ -2297,7 +2354,7 @@ class Api:
             return {"ok": False, "error": str(exc)}
 
     def target_peek(self) -> dict[str, Any]:
-        """识别一次战斗目标页：顶部 BOSS 名字 / 中间已选目标名字 / 是否一致。"""
+        """识别一次战斗目标页：顶部神兽名字 / 中间已选目标名字 / 是否一致。"""
         try:
             from core.ocr import ROI
             from core.engine import _dlg_norm
@@ -2776,14 +2833,13 @@ def _open_window(url: str) -> None:
     )
 
 
-def _kill_leftovers() -> None:
-    """清掉上一轮残留的采集 worker / 手柄服务（psutil，几十毫秒）。"""
+def _cleanup_owned_children(include_owner: bool = False) -> None:
+    """只清理归属明确的自家子进程；启动默认只清旧实例遗留，退出时可清自家残留。"""
+    if _TEST_UI or _mock_hardware_mode():
+        return
     try:
-        from core.proc import kill_python
-        kill_python("capworker.py")
-        if not (_TEST_UI or _mock_hardware_mode()):
-            kill_python("pokeldn.pad.service")
-        kill_python("swsh_host.py")
+        from core.proc import cleanup_stale_children
+        cleanup_stale_children(include_owner=include_owner)
     except Exception:  # noqa: BLE001
         pass
 
@@ -2941,7 +2997,7 @@ def main() -> None:
                 time.sleep(1.5)
             print(" 旧实例已关闭，继续启动。")
         print(" 端口被占但服务不应答（多半是上一个实例刚退出），继续启动。")
-    _kill_leftovers()
+    _cleanup_owned_children()
 
     # 先把窗口弹出来（里面放一个启动画面），后台再慢慢把 Api/服务准备好
     SPLASH = """<!doctype html><html><head><meta charset="utf-8"><style>
@@ -3014,7 +3070,7 @@ def main() -> None:
                     time.sleep(0.1)
                 state["api"] = api
                 state["server"] = server
-                api.log("warn", f"版本 {APP_VERSION} · 铁律：关底闪=退出/停止等你处理；关底未闪=绝不带走；过载先暂停")
+                api.log("warn", f"版本 {APP_VERSION} · 铁律：神兽闪=退出/停止等你处理；神兽未闪=绝不带走；过载先暂停")
                 api.start_guard()
                 threading.Thread(target=api.restart_watch, daemon=True, name="restart-watch").start()
                 time.sleep(0.25)                          # 让启动画面先画一帧，不等事件
@@ -3067,7 +3123,7 @@ def main() -> None:
     except KeyboardInterrupt:
         api._shutdown("Ctrl+C")
     return
-    _kill_leftovers()
+    _cleanup_owned_children()
     api = Api()
     app = create_app(api)
 
@@ -3108,6 +3164,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-
-

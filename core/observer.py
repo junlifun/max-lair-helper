@@ -199,7 +199,7 @@ class Observer:
         battle = self._probe(frame, "battle_escape", ("逃走",))
         if battle["hit"]:
             return _result("battle", "对战（指令栏）", self._why(battle),
-                           "按 A 打开招式菜单 → 按方案出招（BOSS 可极巨）")
+                           "按 A 打开招式菜单 → 按方案出招（神兽可极巨）")
 
         # 招式菜单里没有「逃走」，但底部中间一定有「极巨化」（竖排按钮）
         dm = self._probe(frame, "dynamax_btn", ("极巨化",))
@@ -249,4 +249,3 @@ class Observer:
                            "按 A 继续，或等动画播完")
         return _result("unknown", "没认出已知界面", "所有判页点和标签都没命中",
                        "继续玩就行；如果这屏确实是关键页面，去「识别」页采样补标签")
-

@@ -76,7 +76,7 @@ class SpriteManager:
         ids: set[int] = set()
         ids.update(self.legendary_ids())
         # 极巨大冒险里会遇到的普通宝可梦：lair_pokemon.json 每行第一列是全国图鉴号。
-        # 不只是 47 只传说 BOSS，种子池里普通宝可梦也要有图。
+        # 不只是 47 只传说宝可梦，种子池里普通宝可梦也要有图。
         try:
             lair = paths.vendor_dir() / "pokeldn" / "swsh" / "data" / "lair_pokemon.json"
             data = json.loads(lair.read_text(encoding="utf-8"))

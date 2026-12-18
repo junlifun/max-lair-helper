@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import settings as settings_mod
+from .proc import child_owner_env, kill_stale_owned
 
 HOST = "127.0.0.1"
 PORT = 47800
@@ -80,12 +81,8 @@ class PadService:
 
     @staticmethod
     def _kill_stale() -> None:
-        """清掉残留的服务进程（主程序被强杀后会留下，越积越多）。"""
-        try:
-            from .proc import kill_python
-            kill_python("pokeldn.pad.service")
-        except Exception:  # noqa: BLE001
-            pass
+        """只清自家残留或已退出旧实例的手柄服务，不碰另一个活着的实例。"""
+        kill_stale_owned("pad", "pokeldn.pad.service", include_owner=True)
 
     def _start_locked(self) -> tuple[bool, str]:
         # 自己拉起的服务还活着 → 直接复用，绝不再起第二个（两个服务会抢 COM5/板子）
@@ -109,7 +106,7 @@ class PadService:
             self.last_error = f"解释器不存在：{python}"
             return False, self.last_error
 
-        env = os.environ.copy()
+        env = child_owner_env("pad", os.environ)
         env.setdefault("PYTHONIOENCODING", "utf-8")
         env.setdefault("PYTHONUNBUFFERED", "1")
         env.setdefault("PYTHONUTF8", "1")

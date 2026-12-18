@@ -16,6 +16,7 @@ from multiprocessing import shared_memory
 from pathlib import Path
 
 from . import paths
+from .proc import child_owner_env, kill_stale_owned
 
 import cv2
 import numpy as np
@@ -138,12 +139,8 @@ class Capture:
         return True
 
     def _kill_stale_worker(self) -> None:
-        """清掉上一轮没退干净的采集子进程（强杀主程序时会残留）。"""
-        try:
-            from .proc import kill_python
-            kill_python(f"gda_cap_{self.index}")
-        except Exception:  # noqa: BLE001
-            pass
+        """只清自家残留或已退出旧实例的采集 worker；不碰另一个活着的实例。"""
+        kill_stale_owned("capture", "capworker.py", include_owner=True)
 
     def _spawn_worker(self) -> None:
         script = ROOT / "core" / "capworker.py"
@@ -167,6 +164,7 @@ class Capture:
             self._log_file = open(log_dir / "capworker.log", "ab", buffering=0)
             self._proc = subprocess.Popen(
                 cmd, stdout=self._log_file, stderr=subprocess.STDOUT,
+                env=child_owner_env("capture"),
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except OSError as exc:
@@ -355,6 +353,4 @@ class Capture:
     def luma(self) -> float:
         frame = self.frame()
         return 0.0 if frame is None else round(float(frame.mean()), 1)
-
-
 

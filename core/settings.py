@@ -62,7 +62,7 @@ DEFAULTS: dict[str, Any] = {
         "shiny_check": True,       # 结算前逐只查看能力判断闪光
         "speed": "normal",         # ns2 / normal / ns1：按键后的等待倍数
         "auto_recover": True,      # 卡死时自动重启游戏
-        "boss_shiny_exit": True,   # 关底 BOSS 闪光 → 直接退出程序（最高优先）
+        "boss_shiny_exit": True,   # 神兽闪光 → 直接退出程序（最高优先）；配置键保持兼容
         "load_guard": True,        # 过载 / 卡死保护（先暂停，持续过载再停止）
         "guard_level": "normal",   # strict / normal / loose
         "auto_restart": False,     # 保护停止 / 连续运行太久时自动重启程序
@@ -73,9 +73,9 @@ DEFAULTS: dict[str, Any] = {
     "notify": {
         "enabled": False,          # 出闪/检查未完成时发通知
         "type": "email",           # email / webhook
-        "on_boss_shiny": True,     # 关底 BOSS 闪光
+        "on_boss_shiny": True,     # 神兽闪光
         "on_normal_shiny": True,   # 普通闪光
-        "on_incomplete": True,     # 闪光检查没跑完（可能漏看关底）
+        "on_incomplete": True,     # 闪光检查没跑完（可能漏看神兽）
         "email": {
             "smtp": "smtp.qq.com",
             "port": 465,

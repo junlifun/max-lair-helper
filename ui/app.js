@@ -1,5 +1,5 @@
 /* ⚠ 修改前必读：项目根目录 AGENTS.md（三条铁律）。
-   关底 BOSS 闪光 → 停止后不再按键；开关打开时程序直接退出（不重启）。
+   神兽闪光 → 停止后不再按键；开关打开时程序直接退出（不重启）。
    任何自动恢复/重试/重启逻辑都不得覆盖引擎里 _safety_stop / _boss_shiny_hit 的决定。*/
 /* 极巨大冒险自动化 - 前端 */
 const $ = (s) => document.querySelector(s);
@@ -32,6 +32,22 @@ const S = {
   spriteVersion: 0,
   spriteStyle: "official",
   errorNoticeKey: "",
+  floatMode: false,
+  floatExpanded: false,
+  floatPinned: true,
+  floatDragging: false,
+  floatAlert: false,
+  floatCache: null,
+  _floatQueue: null,
+  _floatShowTimer: 0,
+  _floatHideTimer: 0,
+  _floatPressTimer: 0,
+  _floatPressPointer: null,
+  _floatPressX: 0,
+  _floatPressY: 0,
+  _floatDragPointer: null,
+  _floatDragDirty: false,
+  _floatFlowShown: "",
 };
 
 const MOVE_LABEL = ["第 1 招", "第 2 招", "第 3 招", "第 4 招"];
@@ -278,10 +294,10 @@ $("#btnTheme").addEventListener("click", () => {
 /* 引擎状态 → 五个阶段里第几个（0..4），空串表示不在这条线上 */
 function stepIndex(state) {
   const s = String(state || "");
-  // 先认「第 N 批」：捕捉/对战都可能发生在第 1~3 批，不能一律算 BOSS
+  // 先认「第 N 批」：捕捉/对战都可能发生在第 1~3 批，不能一律算神兽战
   const m = s.match(/第\s*([123])\s*批/);
   if (m) return Number(m[1]);
-  if (/最终战|BOSS|结算/.test(s)) return 4;
+  if (/最终战|BOSS|神兽|结算/.test(s)) return 4;
   if (/第\s*3|第3/.test(s)) return 3;
   if (/第\s*2|第2/.test(s)) return 2;
   if (/第\s*1|第1|租借|等队友|选路|进洞|洞口|开房|匹配/.test(s)) return 1;
@@ -701,10 +717,10 @@ function showRunErrorNotice(e) {
   const text = $("#runErrorText");
   const boss = !!e.boss_shiny_hit;
   if (title) title.textContent = boss
-    ? "已发现关底闪光"
+    ? "已发现神兽闪光"
     : (count > 0 ? `运行出错（第 ${count} 次）` : "运行出错");
   if (text) text.textContent = boss
-    ? "已自动标记这只关底宝可梦为已闪。\n\n" + err
+    ? "已自动标记这只神兽为已闪。\n\n" + err
     : err + "\n\n程序已停止；点击「我知道了」后不再显示这条错误。";
   box.hidden = false;
   requestAnimationFrame(() => box.classList.add("show"));
@@ -1238,7 +1254,7 @@ function renderRun(s) {
       if (e.running) bits.push(`第 ${(e.trips || 0) + 1} 趟`);
       const stt = (S.state && S.state.stats) || S.stats || {};
       if (stt.avg) bits.push(`平均 ${stt.avg} 趟/闪`);
-      if (stt.boss_shinies) bits.push(`关底闪 ${stt.boss_shinies} 次`);
+      if (stt.boss_shinies) bits.push(`神兽闪 ${stt.boss_shinies} 次`);
       extra.textContent = bits.join(" · ");
     }
     $("#nextText").textContent = e.next_hint || (e.running ? "推进中" : blockedBy);
@@ -1322,7 +1338,7 @@ function renderRun(s) {
   const statSub = document.getElementById("statSub");
   if (statSub) {
     statSub.textContent = `本次已经跑了 ${st.session ?? 0} 趟 · 之前 ${st.before ?? 0} 趟`
-      + (st.boss_shinies ? ` · 关底 BOSS 已闪 ${st.boss_shinies} 次` : "");
+      + (st.boss_shinies ? ` · 神兽已闪 ${st.boss_shinies} 次` : "");
   }
   const extra = document.getElementById("statExtra");
   if (extra) {
@@ -1414,6 +1430,8 @@ function renderRun(s) {
 
   const runCard = document.querySelector(".progcard");
   if (runCard) runCard.classList.toggle("live", !!e.running && !e.paused);
+  // 必须放在主开始按钮 disabled 状态更新之后，悬浮窗“开始”才能与主界面同步就绪。
+  renderFloat(s, e);
   renderTimeline(e);
   const sumTime = document.getElementById("sumTime");
   if (sumTime) sumTime.textContent = fmtDur(e.stage_elapsed || 0);
@@ -1958,7 +1976,7 @@ function renderHome() {
       const cur = p.id === S.currentId;
       return `<button class="hqitem${marked ? " marked" : ""}${cur ? " cur" : ""}" type="button" data-id="${esc(p.id)}" title="${esc(p.name)}">
         <span class="hq-av">${spriteImg(p.species, p.name[0])}</span>
-        <b>${esc(p.name)}</b><span>${Number(pst.runs) || 0} 趟 · 关底 ${Number(pst.boss_shinies) || 0}</span>
+        <b>${esc(p.name)}</b><span>${Number(pst.runs) || 0} 趟 · 神兽 ${Number(pst.boss_shinies) || 0}</span>
       </button>`;
       }).join("") : `<div class="home-empty">还没有宝可梦配置</div>`;
     }
@@ -2770,7 +2788,7 @@ function renderPlan() {
      </div>
      <div class="nodes" data-sec="nodes">${p.nodes.map(nodeCard).join("")}</div>
      <div class="blk" data-sec="final">
-       <div class="bh"><b>最终战</b><i class="lat">FINAL</i><em>BOSS 那一场，打完就结算</em></div>
+       <div class="bh"><b>最终战</b><i class="lat">FINAL</i><em>神兽那一场，打完就结算</em></div>
        <div class="finline">
          <div class="f"><span>招式</span><span class="ctl">${segHTML("move", [[1, "1"], [2, "2"], [3, "3"], [4, "4"]], p.final.move, 'data-scope="final"')}</span></div>
          <div class="f"><span>极巨化</span><span class="ctl">${segHTML("dynamax", [[false, "不用"], [true, "用"]], p.final.dynamax, 'data-scope="final"')}</span></div>
@@ -2968,8 +2986,8 @@ async function setBossExit(on) {
     await apiOk("save_settings", [{ flow: { boss_shiny_exit: !!on } }]);
     S.settingsLoaded = false;
     syncBossExitUI(!!on);
-    toast(on ? "关底闪 → 直接退出程序：开（最高优先）"
-             : "关底闪 → 只停止、不退出程序：已关闭退出");
+    toast(on ? "神兽闪 → 直接退出程序：开（最高优先）"
+             : "神兽闪 → 只停止、不退出程序：已关闭退出");
   } catch (e) {
     syncBossExitUI(!on);
     toast("设置保存失败：" + e.message, true);
@@ -3143,6 +3161,11 @@ $("#page-settings").addEventListener("input", (ev) => {
 const dbgBtn = document.getElementById("btnDebugRecover");
 if (dbgBtn) {
   dbgBtn.addEventListener("click", async () => {
+    const eng = (S.state && S.state.engine) || {};
+    if (eng.safety_stop || eng.boss_shiny_hit) {
+      toast("已触发神兽安全停手，禁止恢复或重开游戏，请人工处理", true);
+      return;
+    }
     if (!await askConfirm("调试恢复", "会关闭当前游戏再重新打开，然后按 A 直到出现「要保存」提示。\n\n确定执行？", "执行", "取消")) return;
     if (dbgBtn.dataset.busy === "1") return;
     dbgBtn.dataset.busy = "1";
@@ -3863,6 +3886,12 @@ function applyRunLock(s) {
   const running = !!((s.engine || {}).running);
   const page = document.getElementById("page-settings");
   if (page) page.classList.toggle("locked", running);
+  const safetyLocked = !!(s.engine && (s.engine.safety_stop || s.engine.boss_shiny_hit));
+  const debugBtn = document.getElementById("btnDebugRecover");
+  if (debugBtn) {
+    debugBtn.disabled = running || safetyLocked || debugBtn.dataset.busy === "1";
+    debugBtn.title = safetyLocked ? "已触发神兽安全停手，禁止恢复或重开游戏" : "";
+  }
   document.querySelectorAll("[data-runlock]").forEach((el) => {
     if (el.matches("input,button,select,textarea")) el.disabled = running;
     el.classList.toggle("locked", running);
@@ -4032,6 +4061,681 @@ if ($("#mBtnStop")) $("#mBtnStop").addEventListener("click", () => $("#btnSecond
 
 
 /* ===== 小窗口挂机模式 ===== */
+/* ===== 极简悬浮窗：两行状态 + 悬停操作 ===== */
+const FLOAT_CN_NUM = ["", "一", "二", "三", "四", "五", "六"];
+
+function floatBatchWord(n) {
+  const i = Math.max(1, Number(n) || 1);
+  return `${FLOAT_CN_NUM[i] || String(i)}批`;
+}
+
+function floatFlowText(e) {
+  const s = String((e || {}).state || "").trim();
+  if (!s || s === "已暂停" || s === "已停止" || s === "空闲") return "";
+  let m = s.match(/^第\s*(\d+)\s*批(?:·(.+))?$/);
+  if (m) {
+    const batch = floatBatchWord(m[1]);
+    const action = String(m[2] || "").trim();
+    if (!action) return `${batch} · 准备`;
+    const detail = {
+      "选路": "按方案选路",
+      "选招": "按方案出招",
+      "对战": "按方案出招",
+      "捕捉": "按方案投球",
+    }[action] || "";
+    return detail ? `${batch} · ${action} · ${detail}` : `${batch} · ${action}`;
+  }
+  switch (s) {
+    case "进洞": return "准备 · 进洞";
+    case "匹配界面": return "准备 · 匹配";
+    case "选租借":
+    case "等队友选宝可梦": return "准备 · 选宝可梦";
+    case "选路后事件": return `${floatBatchWord(Number(e.stage_step) || 1)} · 事件 · NPC`;
+    case "最终战": return "最终 · 神兽战";
+    case "最终战·对战": return "最终 · 神兽战 · 按方案出招";
+    case "最终战·选招": return "最终 · 选招 · 按方案出招";
+    case "最终战·捕捉": return "最终 · 捕捉 · 神兽";
+    case "结算·等提示":
+    case "结算": return "结算 · 检查闪光";
+    case "结算·等你操作": return "结算 · 等待手动";
+    case "闪光·已停": return "结算 · 闪光已停";
+    case "闪光·已停（神兽）": return "神兽闪光 · 已停手";
+    case "收尾·回洞口":
+    case "等待下一轮": return "收尾 · 回洞口";
+    case "恢复·重启游戏": return "恢复 · 重启游戏";
+    case "继续·等画面": return "继续 · 等待画面";
+    default:
+      if (s.startsWith("单步等待")) return "单步 · 等待确认";
+      return s.replace(/·/g, " · ").replace(/\s+/g, " ").trim();
+  }
+}
+
+function floatFlowFallback(e) {
+  const phase = String((e || {}).phase || "").trim();
+  const map = {
+    "洞口准备": "准备 · 进洞", "匹配中": "准备 · 匹配", "选租借": "准备 · 选宝可梦",
+    "分岔选路": "选路", "战斗中": "战斗", "处理宝可梦": "捕捉", "事件": "事件",
+    "结算": "结算 · 检查闪光", "收尾": "收尾 · 回洞口",
+  };
+  return map[phase] || "准备 · 进行中";
+}
+
+function floatPercent(e) {
+  if (!e || !e.running) return 0;
+  let pct = e.timing_done ? 100 : Math.max(0, Math.min(99, Number(e.progress || 0)));
+  return Math.round(pct);
+}
+
+function rememberFloatState(e) {
+  e = e || {};
+  const err = String(e.error || "").trim();
+  // 异常停止亮红灯后保持告警，直到任务真正恢复运行（不靠清掉错误文字或暂停清除）。
+  if (!e.running && !!err && !e.boss_shiny_hit) S.floatAlert = true;
+  if (e.running && !err) S.floatAlert = false;
+  if (e.running && !e.paused) {
+    const flow = floatFlowText(e);
+    // 进度、趟数、秒数是实时数据，即使流程文字临时为空也必须继续更新缓存；
+    // 否则界面会一直复用启动时那份 0% / 00:00:00。
+    S.floatCache = {
+      flow: flow || ((S.floatCache || {}).flow) || floatFlowFallback(e),
+      pct: floatPercent(e),
+      tripNo: Math.max(1, Number(e.trips || 0) + 1),
+      elapsed: Math.max(0, Number(e.elapsed || 0)),
+    };
+  }
+}
+
+function _floatFxEnabled() {
+  try { return !window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return true; }
+}
+
+// 状态/流程/数字统一用同一节点做“淡出 → 换字 → 淡入”。时长、回位幅度和最低亮度
+// 可按字段微调；时间只做低振幅柔光呼吸，不闪空。每个元素带 token，快速连续刷新时
+// 旧动画的异步回调不会覆盖或闪现过期内容。
+function setFloatText(el, text, duration = 240, opts = {}) {
+  if (!el) return;
+  text = String(text == null ? "" : text);
+  const prev = el.dataset.value == null ? "" : el.dataset.value;
+  if (prev === text) return;
+  el.dataset.value = text;
+  const token = (el._floatAnimToken || 0) + 1;
+  el._floatAnimToken = token;
+  if (el._floatAnims) {
+    for (const a of el._floatAnims) { try { a.cancel(); } catch (e) { /* 忽略 */ } }
+    el._floatAnims = null;
+  }
+  if (!prev || !_floatFxEnabled() || typeof el.animate !== "function") {
+    el.textContent = text;
+    return;
+  }
+  let out;
+  const dip = Number.isFinite(opts.dip) ? Math.max(0, Math.min(1, opts.dip)) : 0;
+  const move = Number.isFinite(opts.move) ? Math.max(0, opts.move) : 1;
+  const outDuration = opts.outDuration || Math.max(110, Math.round(duration * 0.45));
+  try {
+    out = el.animate([
+      { opacity: 1, transform: "translate3d(0,0,0)" },
+      { opacity: dip, transform: `translate3d(0,${-move}px,0)` },
+    ], { duration: outDuration, easing: "cubic-bezier(.45,.05,.55,.95)", fill: "forwards" });
+  } catch (e) {
+    el.textContent = text;
+    return;
+  }
+  el._floatAnims = [out];
+  out.finished.catch(() => {}).then(() => {
+    if (token !== el._floatAnimToken) return;
+    // 旧内容透明后才替换成新内容，再缓入；不在可见状态交叉叠字。
+    el.textContent = text;
+    let inn;
+    try {
+      inn = el.animate([
+        { opacity: dip, transform: `translate3d(0,${move}px,0)` },
+        { opacity: 1, transform: "translate3d(0,0,0)" },
+      ], { duration: Math.max(160, duration), easing: "cubic-bezier(.22,.61,.36,1)", fill: "both" });
+    } catch (e) {
+      return;
+    }
+    el._floatAnims = [out, inn];
+    inn.finished.catch(() => {}).then(() => {
+      if (token !== el._floatAnimToken) return;
+      try { out.cancel(); inn.cancel(); } catch (e) { /* 忽略 */ }
+      el._floatAnims = null;
+    });
+  });
+}
+
+// 固定槽位里的数字按字符拆成独立单元；只有字符真的变化时才对该单元做轻柔的
+// 明暗淡出／淡入，没有变化的数字位连动画都不会启动，整组字段不闪动、不位移。
+function _setFloatCellText(span, text, opts) {
+  if (span.textContent === text) return false;
+  if (!_floatFxEnabled() || typeof span.animate !== "function") {
+    span.textContent = text;
+    span.hidden = !text;
+    return true;
+  }
+  const token = (span._floatAnimToken || 0) + 1;
+  span._floatAnimToken = token;
+  if (span._floatAnims) {
+    for (const a of span._floatAnims) { try { a.cancel(); } catch (e) { /* 忽略 */ } }
+    span._floatAnims = null;
+  }
+  const dip = Number.isFinite(opts.dip) ? opts.dip : 0.28;
+  const outDuration = opts.outDuration || 96;
+  const inDuration = opts.duration || 260;
+  let out;
+  try {
+    out = span.animate([
+      { opacity: 1 },
+      { opacity: dip },
+    ], { duration: outDuration, easing: "cubic-bezier(.45,.05,.55,.95)", fill: "forwards" });
+  } catch (e) {
+    span.textContent = text;
+    return true;
+  }
+  span._floatAnims = [out];
+  out.finished.catch(() => {}).then(() => {
+    if (token !== span._floatAnimToken) return;
+    span.textContent = text;
+    if (!text) {
+      // 退位到高位空白：先让旧数字淡出，完全退场后再收起占位，避免突然消失。
+      span.hidden = true;
+      try { out.cancel(); } catch (e) { /* 忽略 */ }
+      span._floatAnims = null;
+      return;
+    }
+    let inn;
+    try {
+      inn = span.animate([
+        { opacity: dip },
+        { opacity: 1 },
+      ], { duration: inDuration, easing: "cubic-bezier(.22,.61,.36,1)", fill: "both" });
+    } catch (e) {
+      return;
+    }
+    span._floatAnims = [out, inn];
+    inn.finished.catch(() => {}).then(() => {
+      if (token !== span._floatAnimToken) return;
+      try { out.cancel(); inn.cancel(); } catch (e) { /* 忽略 */ }
+      span._floatAnims = null;
+    });
+  });
+  return true;
+}
+
+function setFloatCells(el, cells, opts = {}) {
+  if (!el) return 0;
+  const previous = el._floatCells;
+  if (!previous || previous.length !== cells.length) {
+    el.replaceChildren();
+    el._floatCells = cells.map((spec) => {
+      const span = document.createElement("span");
+      span.className = "float-cell" + (spec.digit ? " digit" : "");
+      span.textContent = spec.text;
+      span.hidden = !spec.text;
+      el.appendChild(span);
+      return span;
+    });
+    el.dataset.value = opts.value == null ? cells.map((x) => x.text).join("") : opts.value;
+    return 0;
+  }
+  let changed = 0;
+  cells.forEach((spec, i) => {
+    // 高位从空白变成数字时先恢复占位，再让新数字淡入；已有低位仍保持同一格。
+    if (previous[i].hidden && spec.text) previous[i].hidden = false;
+    if (_setFloatCellText(previous[i], spec.text, opts)) changed += 1;
+  });
+  el.dataset.value = opts.value == null ? cells.map((x) => x.text).join("") : opts.value;
+  return changed;
+}
+
+function setFloatPercentText(el, pct) {
+  const value = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+  const digits = String(value).padStart(3, " ").split("");
+  const cells = digits.map((ch) => ({ text: ch === " " ? "" : ch, digit: true }));
+  cells.push({ text: "%" });
+  return setFloatCells(el, cells, { dip: 0.28, outDuration: 96, duration: 260, value: `${value}%` });
+}
+
+function setFloatTripsText(el, tripNo) {
+  const n = Math.max(1, Number(tripNo) || 1);
+  const cells = [{ text: "第\u00a0" }];
+  String(n).padStart(3, " ").split("").forEach((ch) => cells.push({ text: ch === " " ? "" : ch, digit: true }));
+  cells.push({ text: "\u00a0趟" });
+  return setFloatCells(el, cells, { dip: 0.26, outDuration: 94, duration: 250, value: `第 ${n} 趟` });
+}
+
+function setFloatTimeText(el, text) {
+  // 固定 HH:MM:SS 八格；冒号和未变化的数字不动，只给变化的数字格做柔和淡出淡入。
+  text = String(text == null ? "" : text);
+  const cells = Array.from(text).map((ch) => ({ text: ch, digit: /[0-9]/.test(ch) }));
+  return setFloatCells(el, cells, { dip: 0.34, outDuration: 96, duration: 260, value: text });
+}
+
+function fmtFloatDuration(sec) {
+  const total = Math.max(0, Math.round(Number(sec) || 0));
+  // 一趟不会超过一小时：只显示分钟:秒，固定五格，不再浪费前两位小时占位。
+  const minutes = Math.floor(total / 60);
+  return `${String(minutes).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function floatProfileName() {
+  try {
+    const p = activeProfile();
+    return String((p && p.name) || "").replace(/\s+/g, " ").trim();
+  } catch (e) {
+    return "";
+  }
+}
+
+function floatDisplayName(name) {
+  // CSS 的剩余宽度还会做省略号；这里额外限制异常的长名称，避免占位或刷新开销。
+  const chars = Array.from(String(name || ""));
+  return chars.length > 12 ? `${chars.slice(0, 11).join("")}…` : chars.join("");
+}
+
+function queueFloatNative(name, body, timeoutMs) {
+  const run = () => api(name, body, timeoutMs);
+  const p = (S._floatQueue || Promise.resolve()).catch(() => {}).then(run);
+  S._floatQueue = p.catch(() => {});
+  return p;
+}
+
+function syncFloatLayout(on) {
+  document.documentElement.dataset.float = on ? "1" : "0";
+  if (on) document.documentElement.dataset.floatAlpha = "0";
+  else delete document.documentElement.dataset.floatAlpha;
+  const page = document.getElementById("floatPage");
+  if (page) page.hidden = !on;
+}
+
+function paintFloatControls(e) {
+  const pin = document.getElementById("floatPin");
+  const run = document.getElementById("floatRun");
+  const stop = document.getElementById("floatStop");
+  const exit = document.getElementById("floatExit");
+  if (pin) {
+    pin.classList.toggle("on", !!S.floatPinned);
+    pin.setAttribute("aria-pressed", S.floatPinned ? "true" : "false");
+    pin.setAttribute("aria-label", S.floatPinned ? "置顶：开（点击取消）" : "置顶：关（点击开启）");
+  }
+  const running = !!e.running;
+  const paused = !!e.paused;
+  if (run) {
+    const alert = !running && !!S.floatAlert;
+    const primary = document.getElementById("btnPrimary");
+    const canStart = !!primary && !primary.disabled && primary.dataset.busy !== "1" && !S.observing;
+    const want = running ? (paused ? "继续" : "暂停") : "开始";
+    const playLike = !running || paused;
+    run.disabled = running ? false : (alert || !canStart);
+    if (run.dataset.mode !== want) {
+      run.dataset.mode = want;
+      const label = run.querySelector("span");
+      const svg = run.querySelector("svg");
+      if (label) label.textContent = want;
+      if (svg) svg.innerHTML = playLike
+        ? '<path d="M5.2 3.3 12.2 8l-7 4.7z" fill="currentColor" stroke="none"/>'
+        : '<path d="M5 3.5v9M11 3.5v9"/>';
+    }
+    run.setAttribute("aria-label", running
+      ? (paused ? "继续运行" : "暂停")
+      : (alert ? "开始（当前为异常停止状态）" : (canStart ? "开始运行" : "开始（当前条件未就绪）")));
+  }
+  if (stop) {
+    stop.disabled = !running;
+    stop.setAttribute("aria-label", running ? "停止任务" : "停止（当前没有运行中的任务）");
+  }
+  if (exit) exit.disabled = false;
+}
+
+function renderFloat(s, e) {
+  e = e || {};
+  rememberFloatState(e);
+  if (!S.floatMode) return;
+  const page = document.getElementById("floatPage");
+  if (!page) return;
+  const err = String(e.error || "").trim();
+  const alert = !e.running && !!S.floatAlert;
+  const idle = !e.running && !alert;
+  const state = alert ? "alert" : idle ? "idle" : (e.paused ? "pause" : "run");
+  page.dataset.state = state;
+  const c = S.floatCache || {};
+  let flow, pct, tripNo, elapsed;
+  if (idle) {
+    flow = "空闲，等待开始";
+    pct = 0; tripNo = 1; elapsed = 0;
+  } else if (alert) {
+    flow = c.flow || "运行中断";
+    pct = c.pct == null ? 0 : c.pct;
+    tripNo = c.tripNo || 1;
+    elapsed = c.elapsed || 0;
+  } else {
+    flow = floatFlowText(e) || c.flow || floatFlowFallback(e);
+    pct = c.pct == null ? floatPercent(e) : c.pct;
+    tripNo = c.tripNo || Math.max(1, Number(e.trips || 0) + 1);
+    elapsed = c.elapsed == null ? Math.max(0, Number(e.elapsed || 0)) : c.elapsed;
+  }
+  setFloatText(document.getElementById("floatFlow"), flow, 300, { move: 1 });
+  setFloatPercentText(document.getElementById("floatPct"), pct);
+  setFloatTripsText(document.getElementById("floatTrips"), tripNo);
+  setFloatTimeText(document.getElementById("floatTime"), fmtFloatDuration(elapsed || 0));
+  const monName = floatProfileName();
+  const monEl = document.getElementById("floatMon");
+  const monSep = document.getElementById("floatMonSep");
+  if (monEl) {
+    monEl.hidden = !monName;
+    monEl.title = monName;
+    setFloatText(monEl, floatDisplayName(monName), 260, { move: 0.6 });
+  }
+  if (monSep) monSep.hidden = !monName;
+  paintFloatControls(e);
+}
+
+function clearFloatHoverTimers() {
+  clearTimeout(S._floatShowTimer); S._floatShowTimer = 0;
+  clearTimeout(S._floatHideTimer); S._floatHideTimer = 0;
+}
+
+// 悬停效果只是在同一个固定大小的胶囊内部淡入雾层，完全不改原生窗口尺寸、位置或圆角。
+// 不做缩放、位移或逐帧重绘，因此不会变形，也不会出现展开/收起闪屏。
+function setFloatExpanded(on) {
+  if (!S.floatMode) return;
+  on = !!on;
+  if (S.floatExpanded === on) return;
+  S.floatExpanded = on;
+  const page = document.getElementById("floatPage");
+  if (page) {
+    page.classList.toggle("expanded", on);
+    // 雾层刚出现时按钮还不能命中悬停，保证初始只看到四个图标；
+    // 用户真正移动鼠标后才激活按钮，避免原指针恰好压在某按钮上而立刻冒出文字。
+    if (!on) page.classList.remove("armed");
+  }
+}
+
+function armFloatOverlay(ev) {
+  if (!S.floatMode || !S.floatExpanded) return;
+  const page = document.getElementById("floatPage");
+  if (page && !page.classList.contains("armed")) page.classList.add("armed");
+}
+
+function floatHoverEnter() {
+  if (!S.floatMode || S.floatDragging) return;
+  clearTimeout(S._floatHideTimer); S._floatHideTimer = 0;
+  if (S.floatExpanded) return;
+  clearTimeout(S._floatShowTimer);
+  S._floatShowTimer = setTimeout(() => {
+    S._floatShowTimer = 0;
+    if (S.floatMode && !S.floatDragging) setFloatExpanded(true);
+  }, 100);
+}
+
+function floatHoverLeave() {
+  if (!S.floatMode) return;
+  clearTimeout(S._floatShowTimer); S._floatShowTimer = 0;
+  if (S.floatDragging) return;
+  clearTimeout(S._floatHideTimer);
+  S._floatHideTimer = setTimeout(() => {
+    S._floatHideTimer = 0;
+    if (S.floatMode && !S.floatDragging) setFloatExpanded(false);
+  }, 260);
+}
+
+const FLOAT_LONG_PRESS_MS = 300;
+const FLOAT_LONG_PRESS_SLOP = 14;
+
+// 取消尚未成立的“长按准备”。release=true 时归还 pointer capture。
+function cancelFloatLongPress(release) {
+  clearTimeout(S._floatPressTimer); S._floatPressTimer = 0;
+  const pointerId = S._floatPressPointer;
+  S._floatPressPointer = null;
+  S._floatPressX = 0;
+  S._floatPressY = 0;
+  if (release && pointerId != null) {
+    const page = document.getElementById("floatPage");
+    try {
+      if (page && page.hasPointerCapture && page.hasPointerCapture(pointerId)) page.releasePointerCapture(pointerId);
+    } catch (e) { /* 忽略 */ }
+  }
+}
+
+// 不设独立拖拽按钮：只在非按钮的空白区域按下并保持约 300ms 才开始拖动。
+// 功能按钮自己处理点击，pointerdown 立即返回，不与长按冲突。
+function floatPointerDown(ev) {
+  if (!S.floatMode || S.floatDragging || ev.button !== 0 || ev.isPrimary === false) return;
+  if (ev.target && ev.target.closest && ev.target.closest("button")) return;
+  ev.preventDefault();
+  const page = ev.currentTarget;
+  const pointerId = ev.pointerId;
+  cancelFloatLongPress(true);
+  S._floatPressPointer = pointerId;
+  S._floatPressX = ev.clientX;
+  S._floatPressY = ev.clientY;
+  try { page.setPointerCapture(pointerId); } catch (e) { /* 忽略 */ }
+  S._floatPressTimer = setTimeout(() => {
+    S._floatPressTimer = 0;
+    if (S.floatMode && !S.floatDragging && S._floatPressPointer === pointerId) startFloatDrag(pointerId);
+  }, FLOAT_LONG_PRESS_MS);
+}
+
+function floatPointerMove(ev) {
+  if (S.floatDragging) {
+    if (ev.pointerId === S._floatDragPointer) S._floatDragDirty = true;
+    return;
+  }
+  if (S._floatPressPointer === ev.pointerId) {
+    const moved = Math.hypot(ev.clientX - S._floatPressX, ev.clientY - S._floatPressY);
+    if (moved > FLOAT_LONG_PRESS_SLOP) cancelFloatLongPress(true);
+  }
+  armFloatOverlay(ev);
+}
+
+function floatPointerUp(ev) {
+  if (S._floatPressPointer === ev.pointerId) cancelFloatLongPress(true);
+  if (S.floatDragging && ev.pointerId === S._floatDragPointer) endFloatDrag(ev);
+}
+
+function floatPointerCancel(ev) {
+  if (S._floatPressPointer === ev.pointerId) cancelFloatLongPress(true);
+  if (S.floatDragging && ev.pointerId === S._floatDragPointer) endFloatDrag(ev);
+}
+
+function floatLostPointerCapture(ev) {
+  if (S._floatPressPointer === ev.pointerId) cancelFloatLongPress(false);
+  if (S.floatDragging && ev.pointerId === S._floatDragPointer) endFloatDrag(ev);
+}
+
+async function startFloatDrag(pointerId) {
+  clearTimeout(S._floatPressTimer); S._floatPressTimer = 0;
+  if (!S.floatMode || S.floatDragging || S._floatPressPointer !== pointerId) return;
+  S._floatPressPointer = null;
+  S._floatPressX = 0;
+  S._floatPressY = 0;
+  clearFloatHoverTimers();
+  S.floatDragging = true;
+  S._floatDragPointer = pointerId;
+  S._floatDragDirty = false;
+  const page = document.getElementById("floatPage");
+  if (page) page.classList.add("dragging");
+  try {
+    const begin = await queueFloatNative("float_drag_begin");
+    if (begin && begin.ok === false) throw new Error(begin.error || "开始拖动失败");
+    // 页面实时跟随鼠标：每次原生指针移动后，最多按显示帧率更新一次窗口位置。
+    while (S.floatDragging && S.floatMode) {
+      if (S._floatDragDirty) {
+        S._floatDragDirty = false;
+        await queueFloatNative("float_drag_move");
+      }
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  } catch (err) {
+    /* 拖动失败保持原位，抬起后正常收尾；不弹错窗、不打断自动化。 */
+  } finally {
+    S.floatDragging = false;
+    S._floatDragDirty = false;
+    if (S._floatDragPointer === pointerId) S._floatDragPointer = null;
+    if (page) page.classList.remove("dragging");
+    try {
+      if (page && page.hasPointerCapture(pointerId)) page.releasePointerCapture(pointerId);
+    } catch (e) { /* 忽略 */ }
+    try { await queueFloatNative("float_drag_end"); } catch (e) { /* 忽略 */ }
+    if (S.floatMode) floatHoverEnter();
+  }
+}
+
+function endFloatDrag(ev) {
+  if (!S.floatDragging || ev.pointerId !== S._floatDragPointer) return;
+  S.floatDragging = false;
+  S._floatDragDirty = false;
+  const page = document.getElementById("floatPage");
+  if (page) page.classList.remove("dragging");
+}
+
+async function enterFloatMode() {
+  if (S.floatMode) return;
+  hideMiniMenu();
+  cancelFloatLongPress(true);
+  S.floatMode = true;
+  S.floatExpanded = false;
+  S.floatPinned = true;
+  S.floatDragging = false;
+  S._floatDragPointer = null;
+  S._floatDragDirty = false;
+  clearFloatHoverTimers();
+  try { closeDrawer(); } catch (e) { /* 未初始化 */ }
+  try { closePop(); } catch (e) { /* 未初始化 */ }
+  try { closeBallPop(); } catch (e) { /* 未初始化 */ }
+  try { closeCfg(); } catch (e) { /* 未初始化 */ }
+  const page = document.getElementById("floatPage");
+  if (page) page.classList.remove("expanded", "armed", "dragging");
+  syncFloatLayout(true);
+  renderFloat(S.state || {}, ((S.state || {}).engine) || {});
+  try {
+    const r = await queueFloatNative("float_enter");
+    if (r && r.ok === false) throw new Error(r.error || "进入悬浮窗失败");
+    document.documentElement.dataset.floatAlpha = r && r.alpha ? "1" : "0";
+  } catch (err) {
+    S.floatMode = false;
+    syncFloatLayout(false);
+    S._floatQueue = Promise.resolve();
+    try { await api("float_restore"); } catch (e) { /* 忽略 */ }
+    toast("进入悬浮窗失败：" + (err.message || err), true);
+  }
+}
+
+function leaveFloatMode() {
+  if (!S.floatMode) return Promise.resolve();
+  clearFloatHoverTimers();
+  cancelFloatLongPress(true);
+  S.floatExpanded = false;
+  S.floatDragging = false;
+  S._floatDragPointer = null;
+  S._floatDragDirty = false;
+  S.floatMode = false;
+  const page = document.getElementById("floatPage");
+  if (page) page.classList.remove("expanded", "armed", "dragging");
+  syncFloatLayout(false);
+  return queueFloatNative("float_restore").catch(() => {});
+}
+
+function bindFloat() {
+  const page = document.getElementById("floatPage");
+  if (!page) return;
+  page.addEventListener("mouseenter", floatHoverEnter);
+  page.addEventListener("mouseleave", floatHoverLeave);
+  page.addEventListener("pointerdown", floatPointerDown);
+  page.addEventListener("pointermove", floatPointerMove);
+  page.addEventListener("pointerup", floatPointerUp);
+  page.addEventListener("pointercancel", floatPointerCancel);
+  page.addEventListener("lostpointercapture", floatLostPointerCapture);
+  const pin = document.getElementById("floatPin");
+  if (pin) pin.addEventListener("click", async () => {
+    const next = !S.floatPinned;
+    S.floatPinned = next;
+    paintFloatControls(((S.state || {}).engine) || {});
+    try {
+      const r = await queueFloatNative("float_topmost", [next]);
+      if (r && r.ok === false) throw new Error(r.error || "切换置顶失败");
+    } catch (err) {
+      S.floatPinned = !next;
+      paintFloatControls(((S.state || {}).engine) || {});
+    }
+  });
+  const run = document.getElementById("floatRun");
+  if (run) run.addEventListener("click", () => {
+    const e = ((S.state || {}).engine) || {};
+    if (!e.running && S.floatAlert) return;
+    const b = document.getElementById("btnPrimary");
+    if (b && !b.disabled && b.dataset.busy !== "1") b.click();
+  });
+  const stop = document.getElementById("floatStop");
+  if (stop) stop.addEventListener("click", () => {
+    const e = ((S.state || {}).engine) || {};
+    if (!e.running) return;
+    const b = document.getElementById("btnSecondary");
+    if (b && !b.disabled) b.click();
+  });
+  const exit = document.getElementById("floatExit");
+  if (exit) exit.addEventListener("click", () => { leaveFloatMode(); });
+}
+
+/* ===== 挂机按钮悬停菜单：直接点按钮仍是原有常规小窗，悬停可选悬浮窗 ===== */
+function hideMiniMenu() {
+  clearTimeout(S._miniMenuTimer); S._miniMenuTimer = 0;
+  clearTimeout(S._miniMenuShowTimer); S._miniMenuShowTimer = 0;
+  const menu = document.getElementById("miniMenu");
+  const btn = document.getElementById("btnMini");
+  if (menu) menu.hidden = true;
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
+function openMiniMenu() {
+  if (S.mini || S.floatMode) return;
+  const btn = document.getElementById("btnMini");
+  const menu = document.getElementById("miniMenu");
+  if (!btn || !menu) return;
+  clearTimeout(S._miniMenuTimer); S._miniMenuTimer = 0;
+  const r = btn.getBoundingClientRect();
+  const width = Math.min(260, Math.max(220, window.innerWidth - 16));
+  const left = Math.max(8, Math.min(window.innerWidth - width - 8, r.right - width + 4));
+  const top = Math.min(window.innerHeight - 120, r.bottom + 8);
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+  menu.hidden = false;
+  btn.setAttribute("aria-expanded", "true");
+}
+
+function scheduleMiniMenuHide() {
+  clearTimeout(S._miniMenuTimer);
+  S._miniMenuTimer = setTimeout(hideMiniMenu, 220);
+}
+
+function bindMiniMenu() {
+  const btn = document.getElementById("btnMini");
+  const menu = document.getElementById("miniMenu");
+  if (!btn || !menu) return;
+  btn.setAttribute("aria-haspopup", "menu");
+  btn.setAttribute("aria-expanded", "false");
+  btn.addEventListener("mouseenter", () => {
+    clearTimeout(S._miniMenuShowTimer); clearTimeout(S._miniMenuTimer);
+    S._miniMenuShowTimer = setTimeout(openMiniMenu, 90);
+  });
+  btn.addEventListener("mouseleave", scheduleMiniMenuHide);
+  btn.addEventListener("focus", openMiniMenu);
+  menu.addEventListener("mouseenter", () => { clearTimeout(S._miniMenuTimer); S._miniMenuTimer = 0; });
+  menu.addEventListener("mouseleave", scheduleMiniMenuHide);
+  const classic = document.getElementById("miniMenuClassic");
+  if (classic) classic.addEventListener("click", () => { hideMiniMenu(); setMini(true); });
+  const fl = document.getElementById("miniMenuFloat");
+  if (fl) fl.addEventListener("click", () => { hideMiniMenu(); enterFloatMode(); });
+  document.addEventListener("pointerdown", (ev) => {
+    if (menu.hidden) return;
+    if (ev.target === btn || btn.contains(ev.target) || menu.contains(ev.target)) return;
+    hideMiniMenu();
+  });
+  window.addEventListener("resize", hideMiniMenu);
+  window.addEventListener("blur", hideMiniMenu);
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") hideMiniMenu(); });
+}
+
 function syncMiniLayout(force) {
   // 只有「用户显式开启」才进小窗；不再因为窗口窄就自动锁在小窗里，
   // 否则点退出时系统窗口还没恢复宽度，会被窄窗口判断又拉回小窗 —— 这就是之前退不出去的原因。
@@ -4265,27 +4969,20 @@ function renderMiniPage(s, e) {
   }
 
   // ===== 总进度环 + 预计剩余：小窗核心就是「一眼知道跑到哪了」 =====
-  const timingState = String(e.timing_state || "");
-  const preparing = on && timingState === "preparing";
   let pct = 0;
-  if (preparing) {
-    pct = 0;
-  } else if (on) {
-    // 后端只在“距上次更新满 5 秒后的第一次操作”重算，前端直接用结果，避免每帧乱跳。
+  if (on) {
+    // 以后端单调进度为准：从启动即开始增长，准备阶段也显示真实估算，不再显示假的 0 / 96%。
     pct = e.timing_done ? 100 : Math.max(0, Math.min(99, Number(e.progress || 0)));
-    if (!e.timing_done && /结算|收尾/.test(String(e.phase || ""))) pct = Math.max(pct, 96);
   } else if ((e.trips || 0) > 0 && !e.error) {
     pct = 100;
   }
   const ring = document.getElementById("mpRing");
   if (ring) ring.style.strokeDashoffset = String(326.73 * (1 - pct / 100));
   const pctEl = document.getElementById("mpPct");
-  if (pctEl) pctEl.textContent = preparing ? "等待开始" : Math.round(pct) + "%";
+  if (pctEl) pctEl.textContent = (!on && !((e.trips || 0) > 0 && !e.error)) ? "等待开始" : Math.round(pct) + "%";
   const eta = document.getElementById("mpEta");
   if (eta) {
-    if (preparing) {
-      eta.textContent = "等待选中「现在就出发」";
-    } else if (!on) {
+    if (!on) {
       eta.textContent = e.error ? "已停止 · 看日志" : ((e.trips || 0) > 0 ? "本趟已结束" : "未开始");
     } else if (paused) {
       eta.textContent = "已暂停";
@@ -4400,9 +5097,20 @@ async function refreshUpdateStatus() {
     }
     if (r.status === "downloading") {
       const pct = Number(r.progress || 0);
+      const attempt = Number(r.attempt || 0);
+      const maxAttempts = Number(r.max_attempts || 5);
+      const retryWait = Math.max(0, Math.ceil(Number(r.retry_wait || 0)));
+      let downloadingHint = "请保持程序打开；下载完成后会自动退出、安装并重启。";
+      if (r.error) {
+        downloadingHint = `下载中断：${r.error}。约 ${retryWait || 1} 秒后自动重试（第 ${Math.min(attempt + 1, maxAttempts)}/${maxAttempts} 次），已下载部分会保留。`;
+      } else if (attempt > 1) {
+        downloadingHint = `正在自动重试（第 ${attempt}/${maxAttempts} 次），已保留进度。下载完成后会自动退出、安装并重启。`;
+      } else if (Number(r.resumed_from || 0) > 0) {
+        downloadingHint = `正在从已下载的 ${pct}% 继续下载，完成后会自动退出、安装并重启。`;
+      }
       setUpdatePanel("downloading", `正在下载${kind}更新`,
         `v${r.current} → v${r.latest}${mb ? " · " + mb : ""}`,
-        pct, "请保持程序打开；下载完成后会自动退出、安装并重启。", "");
+        pct, downloadingHint, "");
       S._updPoll = setTimeout(refreshUpdateStatus, 1000);
       return;
     }
@@ -4410,7 +5118,7 @@ async function refreshUpdateStatus() {
       const pct = Number(r.progress || 0);
       setUpdatePanel("paused", "下载已暂停",
         `v${r.current} → v${r.latest}${mb ? " · " + mb : ""}`,
-        pct, "可以继续下载，或停止下载后保留当前版本。", "");
+        pct, "已下载部分会保留；可以继续下载，或停止下载后保留当前版本。", "");
       return;
     }
     if (r.status === "cancelling") {
@@ -4433,7 +5141,7 @@ async function refreshUpdateStatus() {
     }
     if (r.status === "error") {
       setUpdatePanel("error", "更新失败", `当前 v${r.current}`,
-        0, "失败原因：" + (r.error || "未知错误") + "。可以重新检查更新。", "bad");
+        0, "失败原因：" + (r.error || "未知错误") + "。已下载部分会保留，可重新检查更新后继续下载；也可以先在「选择本地更新包」使用本地更新包或安装包升级。", "bad");
       return;
     }
     setUpdatePanel("idle", "尚未检查更新", `当前 v${r.current}`, null,
@@ -4507,7 +5215,7 @@ function bindUpdateButtons() {
   const ins = document.getElementById("btnUpdateInstall");
   if (ins) ins.addEventListener("click", async () => {
     const yes = await askConfirm("安装在线更新",
-      "将下载并安装更新。下载完成后程序会自动关闭、安装并重启。\n用户数据会保留。",
+      "将下载并安装更新。网络中断时会自动重试，并从已下载的部分继续；也可以暂停或停止下载。\n下载完成后程序会自动关闭、安装并重启，用户数据会保留。",
       "下载并安装", "取消");
     if (!yes) return;
     setUpdatePanel("downloading", "准备下载更新", "", 0, "正在连接下载服务器…", "");
@@ -4694,7 +5402,10 @@ function openPadSheet(on) {
 function bindMini() {
   applyPinTop();
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener("click", fn); };
-  on("btnMini", () => setMini(!S.mini));
+  on("btnMini", () => {
+    hideMiniMenu();
+    setMini(!S.mini);
+  });
   on("mpExit", () => setMini(false));
   on("mpRun", () => {
     const b = $("#btnPrimary");
@@ -4756,6 +5467,8 @@ function bindMini() {
   }
 }
 bindMini();
+bindFloat();
+bindMiniMenu();
 setTimeout(() => { fillSettings().catch(() => {}); }, 400);
 window.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && S.mini) setMini(false);

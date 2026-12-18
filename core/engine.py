@@ -180,12 +180,12 @@ class Engine:
         # 出错时自动重启游戏（开关在设置/主页/小窗，随时可切）
         self._auto_recover = False
         self.recoveries = 0
-        # 安全停下（闪光/关底）：绝不允许自动重启游戏来“恢复”
+        # 安全停下（闪光/神兽）：绝不允许自动重启游戏来“恢复”
         self._safety_stop = False
-        # 关底闪光后的回调（由主程序注册：直接退出程序）
+        # 神兽闪光后的回调（由主程序注册：直接退出程序）
         self.on_boss_shiny = None
         self.on_notify = None
-        # 关底闪时是否直接退出程序（设置里的开关，默认开；关=只停止不退出）
+        # 神兽闪时是否直接退出程序（设置里的开关，默认开；关=只停止不退出）
         self._boss_exit = True
         self._boss_shiny_hit = False
         self._guard_stop = False
@@ -218,7 +218,7 @@ class Engine:
         self._pause_started = 0.0
         self._paused_total = 0.0
         self._dlg_enabled = bool((settings_mod.load().get("dialog") or {}).get("enabled", False))
-        # 本趟捕获到的宝可梦（按顺序，最后一个是关底）：结算时用来数「有几只可以检查」
+        # 本趟捕获到的宝可梦（按顺序，最后一个是神兽）：结算时用来数「有几只可以检查」
         self._trip_catches: list[dict[str, Any]] = []
         self.boss_shinies = 0
         self._dlg_last_norm = ""
@@ -260,7 +260,7 @@ class Engine:
         self.session_started = 0.0   # 本次「开始」的时间（总用时）
         self.session_ended = 0.0
         self.stage_started = 0.0
-        # 显示用计时只在真正按下「现在就出发」后开始，且暂停不计。
+        # 显示用计时从点「开始」/每趟开始即走，暂停不计；不再等「现在就出发」。
         self._ui_clock_started_at = 0.0
         self._session_ui_started_at = 0.0
         self._stage_ui_started_at = 0.0
@@ -292,8 +292,6 @@ class Engine:
         elapsed = 0
         if self.running and ui_started:
             ui_end = active_now
-            if self._timing_finished and self._timing_finished_at:
-                ui_end = min(ui_end, self._timing_finished_at)
             elapsed = int(max(0.0, ui_end - ui_started))
         stage_ui_started = float(getattr(self, "_stage_ui_started_at", 0.0) or 0.0)
         stage_elapsed = (int(max(0.0, active_now - max(stage_ui_started, ui_started)))
@@ -308,7 +306,7 @@ class Engine:
             "stage_step": int(self.step) if self.running else -1,
             "step_elapsed": round(time.time() - self.step_started, 1) if self.running and self.step_started else 0.0,
             # 进度按“当前阶段已过时间”实时算，而不是只等下一次按键才更新
-            "progress": round(self._progress_pct(), 1) if self.running else round(float(getattr(self, "progress", 0.0)), 1),
+            "progress": round(self._display_progress_pct(), 1) if self.running else round(float(getattr(self, "progress", 0.0)), 1),
             "timing_state": self._timing_state(),
             "timing_samples": len((self._timing_plan or {}).get("samples") or []),
             "timing_total": round(float((self._timing_plan or {}).get("total_s") or 0.0), 1),
@@ -321,6 +319,7 @@ class Engine:
             "shinies": self.shinies,
             "recoveries": self.recoveries,
             "auto_recover": bool(self._auto_recover),
+            "safety_stop": bool(self._safety_stop),
             "session_trips": self.session_trips,
             "session_shinies": self.session_shinies,
             "session_wins": self.session_wins,
@@ -349,6 +348,22 @@ class Engine:
             return "未开始"
         s = self.state or ""
         node = self.profile or {}
+        if "等待后续" in s:
+            return "等待下一次指令：选招 / 应援 / 捕获"
+        if s == "捕获中":
+            return "已确认投球，等待捕获动画与结果"
+        if "按照要求替换宝可梦" in s:
+            return "按方案带走宝可梦，等待替换界面过去"
+        if s == "继续前进":
+            return "沿路继续前进；遇到实际对话按安全规则推进"
+        if "等待选择技能" in s:
+            return "等待指令栏出现，准备按方案选择技能"
+        if s == "战斗结束-不捕获":
+            return "按 ↓ 选「不捕捉」再按 A 离开"
+        if s == "战斗结束-捕获":
+            return "进入球列表，按方案确认球种"
+        if s == "按照要求投球":
+            return "确认目标球已选中，按 A 投球"
         if "进洞" in s:
             return "一路 A 推进 → 存档询问按「是」 → 目标列表选「不指定」"
         if "开房" in s or "洞口" in s:
@@ -369,8 +384,8 @@ class Engine:
             return "按方案投球 → 等替换界面（不换按 ↓ 选「维持现状」）"
         if "事件" in s:
             return "看是研究员还是背包客"
-        if "最终" in s or "BOSS" in s:
-            return "打 BOSS"
+        if "最终" in s or "BOSS" in s or "神兽" in s:
+            return "挑战神兽"
         if "结算·等提示" in s:
             return "等「捉到宝可梦了」→ 逐只查闪光"
         if "结算·等你操作" in s:
@@ -388,11 +403,11 @@ class Engine:
         """记一次闪光。
 
         boss=False：普通宝可梦闪光（进总闪光数）
-        boss=True ：关底 BOSS 闪光（单独计数，不混进普通闪光）
+        boss=True ：神兽闪光（单独计数，不混进普通闪光）
         """
         if boss:
             self.boss_shinies += 1
-            self.log("warn", f"★★ 关底 BOSS 闪光（累计 {self.boss_shinies} 次）")
+            self.log("warn", f"★★ 神兽闪光（累计 {self.boss_shinies} 次）")
             if self.on_stat:
                 try:
                     self.on_stat("shiny_boss", self.profile or {})
@@ -446,14 +461,16 @@ class Engine:
         self.trip_started = 0.0
         self.trip_ended = 0.0
         self.stage_started = 0.0
-        self._ui_clock_started_at = 0.0
-        self._stage_ui_started_at = 0.0
-        self._session_ui_started_at = 0.0
+        ui_started = self._active_now()
+        self._ui_clock_started_at = ui_started
+        self._stage_ui_started_at = ui_started
+        self._session_ui_started_at = ui_started
+        self._reset_ui_progress_at(ui_started)
         self._state_seen = ""
         self.last_result = ""
         # ===== 铁律（用户要求写死在日志里，任何一趟都能在日志开头看到）=====
-        self.log("warn", "【铁律】① 关底 BOSS 闪光 → 立即停手、不按任何键：开关开=退出程序，开关关=停在详情页")
-        self.log("warn", "【铁律】② 关底 BOSS 没闪 → 绝不带走关底；普通闪带走失败=按卡住处理（退游戏重进继续刷）")
+        self.log("warn", "【铁律】① 神兽闪光 → 立即停手、不按任何键：开关开=退出程序，开关关=停在详情页")
+        self.log("warn", "【铁律】② 神兽没闪 → 绝不带走神兽；普通闪带走失败=按卡住处理（退游戏重进继续刷）")
         self.log("warn", "【铁律】③ 性能优先：过载先暂停，持续过载 / 长时间没动作才安全停止")
         self._thread = threading.Thread(target=self._run, daemon=True, name="engine")
         self._thread.start()
@@ -575,9 +592,8 @@ class Engine:
                 except Exception:  # noqa: BLE001
                     self._timing_plan = None
                     self._timing_mismatch = True
-        elif self.running and not getattr(self, "_timing_resume", False):
-            # 点开始后、还没按「现在就出发」之间是准备中，不计百分比。
-            return 0.0
+        # 点开始后到「现在就出发」之前也走下面的粗估计时；
+        # 不能在这里回 0，否则实机上开头十几秒百分比与秒数都像坏了一样停住。
         # 第一次运行/时间轴不匹配：沿用原来的五段粗估。
         step = max(0, min(4, int(getattr(self, "step", 0))))
         lo = 0.0 if step == 0 else self._STEP_BOUNDS[step - 1]
@@ -593,6 +609,32 @@ class Engine:
         if any(w in str(getattr(self, "phase", "")) for w in ("结算", "收尾")):
             pct = max(pct, 96.0)
         return round(min(99.0, pct), 1)
+
+    def _display_progress_pct(self) -> float:
+        """仅给界面显示的单调进度：启动/换趟即从粗估起步，切到学习时间轴时不回跳。"""
+        try:
+            raw = float(self._progress_pct())
+        except Exception:  # noqa: BLE001
+            raw = 0.0
+        prev = float(getattr(self, "_progress_floor", 0.0) or 0.0)
+        val = round(max(0.0, min(100.0, max(prev, raw))), 1)
+        self._progress_floor = val
+        return val
+
+    def _reset_ui_progress_at(self, ui_started: float) -> None:
+        """新一轮开始：清掉上一轮阶段/粗估起点，避免旧“收尾”把新局直接抬到 96%。
+
+        只重置界面展示字段，不改动自动化的按键/等待逻辑和已学习的时间轴文件。
+        """
+        self.state = "准备中"
+        self.phase = "准备"
+        self.step = 0
+        self.detail = ""
+        self.step_started = time.time()
+        self._step_started_active = ui_started
+        self.progress = 0.0
+        self._progress_at = 0.0
+        self._progress_floor = 0.0
 
     # ---------- 进度时间轴（只影响 UI，不影响控制） ----------
     def _active_now(self) -> float:
@@ -633,6 +675,7 @@ class Engine:
         self._timing_resume = False
         self._ui_clock_started_at = 0.0
         self._stage_ui_started_at = 0.0
+        self._progress_floor = 0.0
 
     def _timing_begin(self) -> None:
         """开始位置：在洞口按下「现在就出发」的那一刻。"""
@@ -640,15 +683,18 @@ class Engine:
             return
         try:
             self._timing_resume = False
-            ui_started = self._active_now()
+            depart_at = self._active_now()
             if not getattr(self, "_session_ui_started_at", 0.0):
-                self._session_ui_started_at = ui_started
-            self._ui_clock_started_at = ui_started
-            self._stage_ui_started_at = ui_started
+                self._session_ui_started_at = depart_at
+            # elapsed / 阶段时钟从点开始就在走，到「现在就出发」时不再重置到 0。
+            if not getattr(self, "_ui_clock_started_at", 0.0):
+                self._ui_clock_started_at = depart_at
+            if not getattr(self, "_stage_ui_started_at", 0.0):
+                self._stage_ui_started_at = depart_at
             prof = self.profile or {}
             self._timing_seed = timing_mod.normalize_seed(prof.get("seed"))
             self._timing_cfg = timing_mod.config_fingerprint(prof)
-            self._timing_started_at = ui_started
+            self._timing_started_at = depart_at
             self._timing_last_at = self._timing_started_at
             self._timing_started = True
             self._timing_plan = timing_mod.select_plan(
@@ -1037,6 +1083,10 @@ class Engine:
         return ""
 
     def press(self, buttons: str, note: str = "", wait_ms: int = 0, hold_ms: int = 90) -> None:
+        # 最后一道统一安全闸：神兽闪/安全停止后，无论调用方是谁都发不出按键。
+        # 正常新一轮只能在用户明确调用 start() 后重新开始，start() 才会重置标记。
+        if self._safety_stop or self._boss_shiny_hit:
+            raise StopRequested
         self._last_activity = time.time()
         self._check()
         if self._single_step:
@@ -1104,7 +1154,7 @@ class Engine:
 
     # ---------- 统一原语：先确认 → 等稳定 → 按键 → 再确认 ----------
     # 规矩：锚点没出现就一个键都不按；按完必须验证；验证不过只重按同一个键一次，
-    # 绝不顺手补方向键（补一下就可能把光标挪到关底、或在菜单里选中「带走」）。
+    # 绝不顺手补方向键（补一下就可能把光标挪到神兽、或在菜单里选中「带走」）。
     def _roi_ok(self, roi: str, keywords, invert: bool = False) -> Callable[[], bool]:
         return lambda: bool(self._ocr_here(roi, keywords, invert=invert))
 
@@ -1198,14 +1248,14 @@ class Engine:
                     ok = self._one_adventure(profile)
                 except StopRequested:
                     if self._safety_stop:
-                        # 闪光 / 关底这类“等你处理”的停下：绝不自动重启游戏
+                        # 闪光 / 神兽这类“等你处理”的停下：绝不自动重启游戏
                         raise
                     if getattr(self, "_guard_stop", False):
                         # 保护（过载/卡死）停止：只停，不关游戏
                         raise
                     if getattr(self, "_take_fail", False):
                         # 普通闪带走失败：按“卡住”处理 —— 关游戏重进后继续刷。
-                        # 关底闪在更前面（_safety_stop）已经拦住，绝不会走到这里。
+                        # 神兽闪在更前面（_safety_stop）已经拦住，绝不会走到这里。
                         self._take_fail = False
                         if self._auto_recover:
                             self.log("warn", "【恢复】普通闪带走失败 → 退出游戏、重新进入，继续刷")
@@ -1307,10 +1357,16 @@ class Engine:
             self.state = "空闲"
 
     def _one_adventure(self, profile: dict[str, Any]) -> bool:
-        """一趟 = ⓪ 进洞 → ① 开房入房 → ② 选租借 → ③④⑤⑥ 三批循环 → ⑦⑧ BOSS 与结算"""
+        """一趟 = ⓪ 进洞 → ① 开房入房 → ② 选租借 → ③④⑤⑥ 三批循环 → ⑦⑧ 神兽与结算"""
         self._door_missed = False
         self.trip_started = time.time()
         self._timing_reset()
+        ui_started = self._active_now()
+        self._ui_clock_started_at = ui_started
+        self._stage_ui_started_at = ui_started
+        if not getattr(self, "_session_ui_started_at", 0.0):
+            self._session_ui_started_at = ui_started
+        self._reset_ui_progress_at(ui_started)
         self._trip_catches = []
         self._notified = set()
         self._early_settle = False
@@ -1325,7 +1381,7 @@ class Engine:
             flow = settings_mod.load().get("flow") or {}
             self._speed = {"ns2": 0.85, "normal": 1.0, "ns1": 1.3}.get(
                 str(flow.get("speed") or "normal"), 1.0)
-            self._auto_recover = bool(flow.get("auto_recover", True))
+            self.apply_flow_settings(flow)
         except Exception:  # noqa: BLE001
             self._speed = 1.0
         self.step = 0
@@ -1363,11 +1419,11 @@ class Engine:
             if not self._stage_node(node, previous):
                 return False
             previous = node
-        # 第三批打完不用选路，直接走向 BOSS：这段路上可能遇到上一批设置的事件
+        # 第三批打完不用选路，直接走向神兽：这段路上可能遇到上一批设置的事件
         if previous is not None:
             res = str(previous.get("npc_researcher") or "none")
             bag = str((previous.get("npc_bag") or {}).get("mode") or "none")
-            ev = self._stage_event(previous, 25)
+            ev = self._stage_event(previous, 25, final_next=True)
             if ev:
                 pi = int(previous.get("index") or 1)
                 self._timing_mark(f"b{pi}.event.{ev}", f"第 {pi} 批·事件·{ev}")
@@ -2194,14 +2250,14 @@ class Engine:
         if previous is not None and str(previous.get("index") or "") != "4":
             res = str(previous.get("npc_researcher") or "none")
             bag = str((previous.get("npc_bag") or {}).get("mode") or "none")
-            self._stage_event(previous, 25)
+            self._stage_event(previous, 25, final_next=True)
         return self._stage_final(profile)
 
     def _stage_node(self, node: dict[str, Any], previous: dict[str, Any] | None = None) -> bool:
         index = int(node.get("index") or 1)
         self._move_sig = None        # 新路线：第一场战斗需要重新导航到目标招式
         self.state = f"第 {index} 批"
-        if not self._stage_route(node):
+        if not self._stage_route(node, previous):
             return False
         route = int(node.get("route") or 1)
         self._timing_mark(f"b{index}.route.{route}", f"第 {index} 批·选路")
@@ -2210,7 +2266,7 @@ class Engine:
         if previous is not None:
             res = str(previous.get("npc_researcher") or "none")
             bag = str((previous.get("npc_bag") or {}).get("mode") or "none")
-            ev = self._stage_event(previous, 25)
+            ev = self._stage_event(previous, 25, followup_at=getattr(self, "_route_followup_at", None))
             if ev:
                 pi = int(previous.get("index") or 1)
                 self._timing_mark(f"b{pi}.event.{ev}", f"第 {pi} 批·事件·{ev}")
@@ -2220,7 +2276,7 @@ class Engine:
         self._timing_mark(f"b{index}.capture", f"第 {index} 批·捕捉")
         return True
 
-    def _stage_route(self, node: dict[str, Any]) -> bool:
+    def _stage_route(self, node: dict[str, Any], previous: dict[str, Any] | None = None) -> bool:
         """③ 选路：等「要走哪条路线」，按方案投票。
 
         这里**不能**乱按键：选路页上 A 就是"投票"，B 是返回。
@@ -2264,11 +2320,17 @@ class Engine:
             self.log("info", "光标默认在第 1 条，不按方向键")
         self.press("A", note=f"投票第 {route} 条路", wait_ms=300)
         self.detail = "已投票，准备战斗…"
+        confirmed_at = time.time()
+        self._route_followup_at = confirmed_at + 3.0
         # 投票后：先等确认句（「和大家一起商量后…决定要走这条路」），
         # 没有确认句就等提示消失；都最多等 6 秒
-        end = time.time() + 6
+        end = confirmed_at + 6
         while time.time() < end:
             txt = self._dialog_text()
+            # 只是提前预告，不改确认句/路线页的任何按键或等待：
+            # 有 NPC 计划就显示对应操作；看见树果显示树果；否则 3 秒后直接预告等待战斗选招。
+            if time.time() >= self._route_followup_at:
+                self.state = self._route_followup_state(previous, txt)
             if "决定要走" in txt or "商量" in txt:
                 self.log("see", f"投票确认句：{txt[:24]}")
                 break
@@ -2293,21 +2355,77 @@ class Engine:
         return self._stage_settle(profile)
 
     # ---------- ⑥ 战斗后事件 ----------
-    def _stage_event(self, node: dict[str, Any], timeout: float = 25.0) -> str:
+    @staticmethod
+    def _planned_npc_state(node: dict[str, Any], only: str = "") -> str:
+        """按方案生成路上 NPC 的操作提示；only 限定只描述某一类实际遇到的事件。"""
+        if not isinstance(node, dict):
+            return ""
+        res = str(node.get("npc_researcher") or "none").lower()
+        bag = str((node.get("npc_bag") or {}).get("mode") or "none").lower()
+        parts: list[str] = []
+        if only in ("", "研究员"):
+            if res == "swap":
+                parts.append("研究员换宝可梦")
+            elif res not in ("", "none"):
+                parts.append("研究员不换")
+        if only in ("", "背包客"):
+            if bag == "pick":
+                parts.append("背包客按清单选道具")
+            elif bag not in ("", "none"):
+                parts.append("背包客空手离开")
+        if not parts:
+            return ""
+        if len(parts) == 1:
+            return "路上事件-" + parts[0]
+        short_res = "研究员换人" if res == "swap" else "研究员不换"
+        short_bag = "背包客选道具" if bag == "pick" else "背包客空手"
+        return f"路上事件-{short_res}/{short_bag}"
+
+    @staticmethod
+    def _battle_wait_state(final: bool = False) -> str:
+        return "最终战斗-等待选择技能" if final else "战斗-等待选择技能"
+
+    def _route_followup_state(self, previous: dict[str, Any] | None,
+                              observed: str = "", final_next: bool = False) -> str:
+        """选路确认后的预期提示：实际看见树果优先，其次方案 NPC，最后先报等待战斗。"""
+        txt = str(observed or "")
+        if "树果" in txt or "体力得到了回复" in txt:
+            return "路上事件-树果自动回复"
+        planned = self._planned_npc_state(previous or {})
+        return planned or self._battle_wait_state(final_next)
+
+    def _stage_event(self, node: dict[str, Any], timeout: float = 25.0,
+                     followup_at: float | None = None, final_next: bool = False) -> str:
         """这批打完后路上的事件。树果不用管，研究员/背包客按本批设置处理。
 
         事件是"可能遇到、也可能什么都没遇到"，所以一边等事件词一边盯选路提示：
         出现选路就说明这段没有事件，直接交回主循环。
+
+        新增提示只改 state：方案有 NPC 时直接说明下一步操作；没有 NPC 且没见树果时，
+        选路确认 3 秒后先把提示更新为等待战斗选招，实际遇到事件仍以真实识别为准。
         """
-        self.state = "选路后事件"
+        b = node.get("npc_bag") or {}
+        npc_researcher = str(node.get("npc_researcher") or "none").lower()
+        npc_bag = str(b.get("mode") or "none").lower()
+        planned_label = self._planned_npc_state(node)
+        # state 仅用于界面显示，不参与按键判断，也不改变任何等待时长。
+        if planned_label:
+            self.state = planned_label
+        elif followup_at is None:
+            # 非选路后的路上（如第三批捕获后走向神兽）：先显示赶路，3 秒后预告最终战。
+            self.state = "继续前进"
+            followup_at = time.time() + 3.0
+        # 选路后的情况保持“选路”到 3 秒节点；到点后由循环统一更新，避免提前变动。
         self.phase = "事件"
         self.step = int(node.get("index") or 1)
-        b = node.get("npc_bag") or {}
         self.log("info",
-                 f"【⑥ 事件】研究员={node.get('npc_researcher') or 'keep'}"
-                 f" / 背包客={b.get('mode') or 'skip'}"
+                 f"【⑥ 事件】研究员={npc_researcher}"
+                 f" / 背包客={npc_bag}"
                  f" / 树果=系统自动，最长等 {timeout:.0f}s（看到战斗画面就开打）")
         deadline = time.time() + timeout
+        if followup_at is None:
+            followup_at = time.time() + 3.0
+        followup_at = float(followup_at)
         hit = ""
         # 事件、提问、选路都出现在同一块对话框正文里，一次识别就能分辨，
         # 不必每轮分别查三块 ROI（那样一轮要 3 次 OCR，事件检测会明显滞后）
@@ -2315,6 +2433,8 @@ class Engine:
                     "交换成", "你希望交换", "要走哪条路")
         while time.time() < deadline:
             self._check()
+            if not planned_label and time.time() >= followup_at:
+                self.state = self._battle_wait_state(final_next)
             if self._ocr_here("route_prompt", ("要走哪条路", "哪条路")):
                 self.log("see", "还在路线图上（提示未消失）→ 退回选路阶段，不按键")
                 return ""
@@ -2360,6 +2480,11 @@ class Engine:
             self.log("warn", "这段时间没看到事件，直接进战斗")
             return ""
 
+        # 实际遇到事件以真实识别为准；已设置的 NPC 保留对应操作，树果显示自动回复。
+        if hit == "树果":
+            self.state = "路上事件-树果自动回复"
+        else:
+            self.state = self._planned_npc_state(node, only=hit) or f"路上事件-{hit}"
         self.log("info", f"→ 按第 {node.get('index') or 1} 批的设置处理「{hit}」")
         if "研究员" in hit:
             self._event_researcher(node)
@@ -2521,7 +2646,8 @@ class Engine:
     def _stage_battle(self, node: dict[str, Any], index: int, final: bool) -> bool:
         """④ 对战。只打到「是否捕捉」出现为止，捕捉与换人交给 ⑤。"""
         label = "最终战" if final else f"第 {index} 批"
-        self.state = f"{label}·对战"
+        # 从等待指令栏到下一轮选招前，直接告诉玩家在等选技能；打开菜单后由 _turn 改成选招。
+        self.state = self._battle_wait_state(final)
         self.phase = "战斗中"
         self.step = 4 if final else index
         self.log("info", f"【④ 对战】{label}：认指令栏「战斗/助威/是否捕捉/冒险失败」")
@@ -2638,7 +2764,7 @@ class Engine:
         return False
 
     def _turn(self, node: dict[str, Any], index: int, final: bool = False) -> None:
-        """④ 出招。三批普通战和 BOSS 都能极巨化，区别只在参数。"""
+        """④ 出招。三批普通战和神兽战都能极巨化，区别只在参数。"""
         self.state = f"{'最终战' if final else f'第 {index} 批'}·选招"
         # 打开招式菜单必须**确认真的打开了**：
         # 指令栏上 A 选中的是当前高亮项，光标若停在「宝可梦」上就会打开队伍页，
@@ -2746,7 +2872,7 @@ class Engine:
         self._sleep(80)
         self.press("A", note=f"使出第 {slot} 招", wait_ms=200)
         self.say(f"战斗中：使出第 {slot} 招…")
-        # 出招后若弹出「选择目标」，顶部 BOSS 名字和中间已选目标名字会同时出现。
+        # 出招后若弹出「选择目标」，顶部神兽名字和中间已选目标名字会同时出现。
         # 两者一致 = 光标在敌方，按一次 A 确认；不一致绝不按方向键（怕打到队友），直接停。
         self._confirm_target()
         self.log("info", f"第 {slot} 招已出（目标确认完成），等回合结束")
@@ -2754,6 +2880,8 @@ class Engine:
         key = "final" if final else f"b{index}"
         label = f"{'最终战' if final else f'第 {index} 批'}·第 {self._timing_turn} 次选择技能"
         self._timing_mark(f"{key}.skill.{self._timing_turn}.m{slot}", f"{label}（第 {slot} 招）")
+        # 只是状态提示，不新增按键或等待：出招后等候战斗动画，下一轮可能再选招、应援或进入捕获。
+        self.state = f"{'最终战' if final else f'第 {index} 批'}·等待后续：选招-应援-捕获"
 
     def _read_roi_text(self, roi_key: str) -> str:
         frame = self._frame()
@@ -3095,13 +3223,13 @@ class Engine:
 
     def _stage_capture(self, node: dict[str, Any], final: bool) -> None:
         """⑤ 捕捉与替换。按球名在球列表里逐个识别，默认精灵球（列表第一颗）。"""
-        # 阶段名要带批次：否则界面进度条会把“捕捉”误判成 BOSS
         idx = int(node.get("index") or 0)
-        self.state = "最终战·捕捉" if final else (f"第 {idx} 批·捕捉" if idx else "捕捉")
+        mode = str(node.get("capture") or ("ball" if final else "skip"))
+        # 战斗刚结束、走到捕获选择页：直接告诉玩家这批是否要捕获（只改展示提示）。
+        self.state = "战斗结束-捕获" if mode == "ball" else "战斗结束-不捕获"
         self.phase = "处理宝可梦"
         self.step = 4 if final else idx
         self.detail = "等待「是否捕捉」…"
-        mode = str(node.get("capture") or ("ball" if final else "skip"))
         self.log("info", f"【⑤ 捕捉】方案={mode}")
         if mode != "ball":
             # 用户实测：这一页只能 ↓ 到「不捕捉」再 A，B 取消不了。
@@ -3172,6 +3300,8 @@ class Engine:
                 self.last_error = "球列表没打开（捕捉提示还在），已停下（按右键会选错球）"
                 self.log("error", self.last_error)
                 raise StopRequested
+        # 球列表已打开：接下来是按方案确认球并投球，提示具体操作；确认投球后切为“捕获中”。
+        self.state = "按照要求投球"
         if target != "精灵球":
             if not self._pick_ball(target, direction):
                 self.last_error = (f"选球失败：没有确认到指定球「{target}」，"
@@ -3191,6 +3321,10 @@ class Engine:
         # 识别到目标球后就别再按右键了：多按一次都会投错球
         done = False
         for attempt in range(2):
+            # 确认已选好球并按下投球的同一时刻切到“捕获中”，覆盖投球动画到下一步之间的空档。
+            # 只改提示，不改 press 的次数、等待或验证。
+            if attempt == 0:
+                self.state = "捕获中"
             self.press("A", note="投球", wait_ms=1800)
             if self._hit_gone(("是否捕捉", "捕捉"), 4.0):
                 done = True
@@ -3292,6 +3426,7 @@ class Engine:
         if swap:
             # 用户确认：捕获后的「是否带走宝可梦进行战斗」页，
             # 默认光标就在「带走」，选带走只需要按 A。
+            self.state = "按照要求替换宝可梦中"
             self.log("info", "捕获后带走：按 A 确认")
             self.press("A", note="带走宝可梦（A 确认）", wait_ms=1200)
         else:
@@ -3342,13 +3477,13 @@ class Engine:
     def _recover_allowed(err: str) -> bool:
         """只有“卡住/认不出”这类错误才允许自动重启游戏恢复。
 
-        白名单判定：没说清原因的停下、以及闪光/关底/替换/带走失败，
+        白名单判定：没说清原因的停下、以及闪光/神兽/替换/带走失败，
         一律不恢复（关游戏是不可逆操作，宁可不做）。
         """
         txt = str(err or "").strip()
         if not txt:
             return False                      # 没写原因 = 不猜，不重启
-        bad = ("闪光", "铁律", "关底", "替换", "带走", "误按", "手动", "等你处理")
+        bad = ("闪光", "铁律", "神兽", "替换", "带走", "误按", "手动", "等你处理")
         if any(w in txt for w in bad):
             return False
         good = ("认不出", "没认出", "没能确认", "没过去", "没等到", "卡住", "卡死",
@@ -3356,14 +3491,20 @@ class Engine:
         return any(w in txt for w in good)
 
     def set_boss_exit(self, on: bool) -> None:
-        """运行中随时开关「关底闪 → 退出程序」。"""
+        """运行中随时开关「神兽闪 → 退出程序」。"""
         self._boss_exit = bool(on)
-        self.log("info", "关底闪光退出程序：" + ("开" if on else "关（只停止，不退出）"))
+        self.log("info", "神兽闪光退出程序：" + ("开" if on else "关（只停止，不退出）"))
 
     def set_auto_recover(self, on: bool) -> None:
         """运行中随时开关「出错自动重开」。"""
         self._auto_recover = bool(on)
         self.log("info", "出错自动重开游戏：" + ("开" if on else "关"))
+
+    def apply_flow_settings(self, flow: dict[str, Any] | None) -> None:
+        """冷启动和每趟开始时应用已保存的开关；缺省仍为自动重开/神兽闪退出开着。"""
+        data = flow or {}
+        self._auto_recover = bool(data.get("auto_recover", True))
+        self._boss_exit = bool(data.get("boss_shiny_exit", True))
 
     def _recover_game(self, force: bool = False) -> bool:
         """出错卡死时：HOME → X → A 关闭游戏 → A 打开 → A 选用户 → 进游戏。
@@ -3371,6 +3512,11 @@ class Engine:
         用户实测的键序；每步之间留 5 秒让 Switch 反应。
         恢复成功的标志：认出「要保存 / 现在就出发 / 不指定」。
         """
+        # 不看开关、不看 force：神兽闪安全停止后任何恢复/重试都不能碰游戏。
+        if self._safety_stop or self._boss_shiny_hit:
+            self.last_error = "已触发神兽安全停手，拒绝执行恢复（包括调试恢复）"
+            self.log("warn", "【铁律】已触发神兽安全停手 → 拒绝恢复，不发送任何按键")
+            return False
         if not (force or self._auto_recover):
             return False
         self.state = "恢复·重启游戏"
@@ -3428,6 +3574,9 @@ class Engine:
         2026-12-05e：以前这里只“等”不按，25 秒等不到就交给下一轮，
         于是新一趟在报酬页/记录页上盲按 A，看起来就是“结尾收不干净”。
         """
+        if self._safety_stop or self._boss_shiny_hit:
+            self.log("warn", "【铁律】已触发神兽安全停手 → 不执行收尾按键")
+            return False
         self.state = "收尾·回洞口"
         self.phase = "收尾"
         self.step = 4
@@ -3442,6 +3591,9 @@ class Engine:
         deadline = time.time() + max(1.0, float(timeout)) if driving else 0.0
         while True:
             self._check()
+            if self._safety_stop or self._boss_shiny_hit:
+                # 收尾中途可能由落位校验触发安全停手：立即退出循环，后续按键/OCR 都不再做。
+                raise StopRequested
             # ① 洞口 / 目标列表 / 存档询问：这三个是“下一轮”的锚点，必须最先查
             if self._hit(("现在就出发",))[0] or self._ocr_here(
                     "door_menu", ("现在就出发", "现在就要出发", "出发挑战")):
@@ -3672,8 +3824,8 @@ class Engine:
         """不带走，退出结算。游戏里的键序就是 **B → 弹「是/否」→ A 选「是」**。
 
         2026-12-05 重写：
-          · 闪光检查已改成**按 ↑ 遍历**，最后停在普通宝可梦上 → 不需要再用 UP
-            把光标从关底移开（那个多余的 UP 是之前误带走的风险源）。
+          · 不带走前由 _ensure_ordinary_leave_target() 确认并移动到普通宝可梦；
+            只有本趟仅捕获神兽一只时例外。不能假设遍历结束时光标一定不在神兽上。
           · A 只在确认框真的出现后才按。B 要是没弹出确认框，A 会打开宝可梦菜单，
             菜单里再按 A 就是「选择带走」——这是误带走的主因，必须守住。
           · 确认框判据见 _leave_ask_here（ROI 已修正 + OCR 兜底）。
@@ -3682,6 +3834,9 @@ class Engine:
         用 OCR 认「过场气泡 / 报酬页 / 洞口记录」三屏，任一命中就返回成功；
         不再因为 2.5 秒没认出来就按 B（那会把过场页的列表滚乱，甚至打开菜单）。
         """
+        if self._safety_stop or self._boss_shiny_hit:
+            self.log("warn", "【铁律】已触发神兽安全停手 → 不执行结算退出按键")
+            return False
         # 上一阶段可能把确认框留在了屏幕上：先 B 取消回列表，从头走一遍
         for _ in range(2):
             if not self._leave_ask_here():
@@ -3689,6 +3844,9 @@ class Engine:
             self.log("see", "已有「不带宝可梦」确认框 → 先按 B 取消")
             self.press("B", note="取消确认框", wait_ms=600)
         for attempt in range(2):
+            # 每次尝试 B/A 前都重新确认落在普通宝可梦上（只有仅捕获神兽一只例外）。
+            if not self._ensure_ordinary_leave_target():
+                return False
             self._timing_finish("leave")
             self.press("B", note="不带走（退出）", wait_ms=700)
             if self._settle_menu_open():
@@ -3699,13 +3857,13 @@ class Engine:
                 self.log("warn", f"没等到「确定吗」确认框（第 {attempt + 1} 次）→ 不按 A")
                 continue
             if boss_only:
-                # 单只关底：确认框必须连续两次都能认到，才允许按 A。
+                # 单只神兽：确认框必须连续两次都能认到，才允许按 A。
                 # 列表上绝不按 A；这里只按确认框上的“是”。
                 self._sleep(150)
                 if not self._leave_ask_here():
-                    self.log("warn", "单只关底：确认框第二次识别消失 → 不按 A，重新 B")
+                    self.log("warn", "单只神兽：确认框第二次识别消失 → 不按 A，重新 B")
                     continue
-                self.log("see", "单只关底：确认框二次识别通过 → A 选「是」，不带回")
+                self.log("see", "单只神兽：确认框二次识别通过 → A 选「是」，不带回")
             else:
                 self.log("see", "确认框已出现 → 按 A 选「是」，不带回")
             self.press("A", note="确认「是」（不带回）", wait_ms=250)
@@ -3724,6 +3882,66 @@ class Engine:
             self.log("error", "A 之后既没认出过场/报酬页/洞口记录，也没看到确认框 → 为安全停下，不按键")
             return False
         self._dump_frame("leave_fail")
+        return False
+
+    def _wait_stable_leave_sel(self, timeout: float = 2.0,
+                               avoid: int = 0) -> int | None:
+        """等结算列表的高亮稳定落在某一项；avoid>0 时排除该项。"""
+        end = time.time() + timeout
+        last: int | None = None
+        streak = 0
+        while time.time() < end:
+            self._check()
+            cur = self._settle_list_sel()
+            if cur is not None and cur != avoid:
+                if cur == last:
+                    streak += 1
+                else:
+                    last, streak = cur, 1
+                if streak >= 2:
+                    return cur
+            else:
+                last, streak = None, 0
+            self._sleep(120)
+        return None
+
+    def _ensure_ordinary_leave_target(self) -> bool:
+        """不带走前把高亮移到普通宝可梦；无法确认已离开神兽就安全停下。
+
+        只有本趟仅捕获神兽一只时，才允许在这唯一一项上做“不带回”退出；
+        只要还有普通宝可梦，就不在神兽上执行 B/A 等后续结算操作。
+        """
+        n = len(self._trip_catches)
+        boss_idx = n if n and bool((self._trip_catches[-1] or {}).get("boss")) else 0
+        if n <= 1 or not boss_idx:
+            return True
+        on_list = self._settle_list_here() and \
+            not self._ocr_here("summary_panel", ("名字", "初训家", "ID"))
+        if not on_list:
+            self._safety_stop = True
+            self.last_error = "准备不带走时不在结算列表，无法确认光标已离开神兽，已停下，请手动处理"
+            self.log("error", self.last_error)
+            return False
+        sel = self._wait_stable_leave_sel(2.0)
+        if sel is None or sel < 1 or sel > n:
+            self._safety_stop = True
+            self.last_error = "无法确认结算光标在哪一只，为避免在神兽上继续操作，已停下，请手动处理"
+            self.log("error", self.last_error)
+            return False
+        if sel < boss_idx:
+            self.log("see", f"不带走前已确认：结算光标在普通宝可梦 #{sel}，不在神兽上")
+            return True
+        # 高亮在神兽上：只按一次方向键移向上一条（普通宝可梦），不碰 A。
+        self.log("info", f"不带走前光标在神兽 #{boss_idx} → 先移到普通宝可梦")
+        self.press("UP", note="把结算光标从神兽移到普通宝可梦")
+        moved = self._wait_stable_leave_sel(2.5, avoid=boss_idx)
+        if moved is not None and 1 <= moved < boss_idx:
+            self.log("see", f"已确认结算光标移到普通宝可梦 #{moved}，再执行不带走")
+            return True
+        self.last_error = "把结算光标移离神兽后未能确认落在普通宝可梦上，已停下，请手动处理"
+        self._safety_stop = True
+        self.log("error", self.last_error)
+        self._dump_frame("leave_target_fail")
         return False
 
     def _cap_sel(self) -> int | None:
@@ -4049,18 +4267,18 @@ class Engine:
     def _take_from_list(self, want_idx: int = 0, boss_idx: int = 0) -> bool:
         """在「选1只」列表上：A 开菜单 → 确认高亮在「选择」→ A 带走。
 
-        关底硬闸：目标等于关底、或比关底还靠后，直接拒绝，一个键都不按。
+        神兽硬闸：目标等于神兽、或比神兽还靠后，直接拒绝，一个键都不按。
         """
         if boss_idx and want_idx == boss_idx:
-            self.log("error", f"目标 #{want_idx} 就是关底 BOSS → 铁律：绝不带走")
+            self.log("error", f"目标 #{want_idx} 就是神兽 → 铁律：绝不带走")
             return False
         if boss_idx and want_idx > boss_idx:
-            self.log("error", f"目标 #{want_idx} 超出关底 #{boss_idx} → 索引异常，绝不带走")
+            self.log("error", f"目标 #{want_idx} 超出神兽 #{boss_idx} → 索引异常，绝不带走")
             return False
-        # 第二道兜底：就算 boss 标记丢了（投球失败/索引错位），列表最后一只也是关底位，
-        # 一律不碰。宁可这趟不带，也不能把关底带走。
+        # 第二道兜底：就算 boss 标记丢了（投球失败/索引错位），列表最后一只也是神兽位，
+        # 一律不碰。宁可这趟不带，也不能把神兽带走。
         if want_idx and len(self._trip_catches) and want_idx >= len(self._trip_catches):
-            self.log("error", f"目标 #{want_idx} 落在列表最后一只（关底位）→ 绝不带走")
+            self.log("error", f"目标 #{want_idx} 落在列表最后一只（神兽位）→ 绝不带走")
             return False
         # ① 打开菜单：必须真的看到「选择 / 查看能力」才算开
         if not self.press_when("A", self._settle_list_here,
@@ -4106,24 +4324,24 @@ class Engine:
             return "fallback"
         boss_captured = bool((self._trip_catches[-1] or {}).get("boss"))
         self.log("info", f"【⑧ 闪光检查】本趟捕获 {n} 只 → 打开查看能力逐只检查"
-                         + ("（关底已捕获）" if boss_captured else ""))
+                         + ("（神兽已捕获）" if boss_captured else ""))
         if not self._open_detail():
             self.log("warn", "没能打开「查看能力」页")
             self._notify("incomplete", "", 0.0, boss_captured, "没能打开查看能力页")
             self._back_to_list()
-            # 关底在列表里却确认不了 → 绝不自动带走
+            # 神兽在列表里却确认不了 → 绝不自动带走
             return "unsafe" if (take == "shiny" and boss_captured) else "fallback"
         records = []
         shot_done: set[int] = set()
-        # 关底序号：最后一个捕获且标记 boss。必须在遍历前算好，
-        # 这样“扫到关底那一刻”就能立刻停手，而不是扫完再回头判断。
+        # 神兽序号：最后一个捕获且标记 boss。必须在遍历前算好，
+        # 这样“扫到神兽那一刻”就能立刻停手，而不是扫完再回头判断。
         boss_idx = n if (self._trip_catches[-1] or {}).get("boss") else 0
-        # 2026-12-05：改成**按 ↑ 遍历**。列表详情里 ↓ 走到最后一只（关底），
-        # ↑ 走到第一只；详情的上下是循环的，所以从第一只按 ↑ 会绕到最后一只（关底），
-        # 再按 ↑ 依次是倒数第二…第二只。这样：
-        #   ① 第一下 ↑ 就看到关底（早确认、早停手）
-        #   ② 遍历完光标停在**普通宝可梦**上，退出时不用再按 UP 移离关底
-        # 顺序：1 → n → n-1 → … → 2   （n 只都查到，最后停在 #2）
+        # 2026-12-05：改成**按 ↑ 遍历**。列表详情里 ↓ 走到最后一只（神兽），
+        # ↑ 走到第一只；详情的上下是循环的，所以从第一只按 ↑ 会绕到最后一只（神兽），
+        # 再按 ↑ 依次是倒数第二…第二只。这样能尽早看到神兽、早确认早停手。
+        # 顺序：1 → n → n-1 → … → 2。注意：n=2 时最后停在神兽 #2，
+        # 不能假设遍历结束光标一定在普通宝可梦上；不带走前统一由
+        # _ensure_ordinary_leave_target() 检查并移离神兽。
         order = [1] + list(range(n, 1, -1))
         cur = 1
         for seq, i in enumerate(order):
@@ -4135,7 +4353,7 @@ class Engine:
             name = self._detail_name()
             key, score = self._hit(("闪光",))
             shiny = bool(key)
-            # 关底闪优先判断：**在按任何键之前**（截图键也不能按）
+            # 神兽闪优先判断：**在按任何键之前**（截图键也不能按）
             boss_hit = bool(boss_idx and i == boss_idx and (shiny or float(score) >= 70.0))
             if shiny and not boss_hit and i not in shot_done:
                 shot_done.add(i)
@@ -4155,15 +4373,15 @@ class Engine:
             self.log("see", f"结算检查 {i}/{n}：{name or '未读出'} → "
                             f"{'★闪光' if shiny else '普通'}（{score:.0f} 分）")
             # ========================================================
-            # 【铁律】关底闪：**在这一瞬间就停手**
+            # 【铁律】神兽闪：**在这一瞬间就停手**
             #   · 只把当前帧写成电脑里的 JPG（不按 CAPTURE、不按任何键）
-            #   · 不再翻其他宝可梦（用户明确：关底闪了，其他闪一概不要）
+            #   · 不再翻其他宝可梦（用户明确：神兽闪了，其他闪一概不要）
             #   · 标记安全停下 → 结束本轮；开关打开时由回调退出程序
             # 灰区（≥70 分但没到模板阈值）也按闪光处理，安全优先。
             # ========================================================
             if boss_hit:
                 if not shiny:
-                    self.log("warn", f"关底闪光分数 {score:.0f} 在灰色区间 → 按闪光处理（安全优先）")
+                    self.log("warn", f"神兽闪光分数 {score:.0f} 在灰色区间 → 按闪光处理（安全优先）")
                 shot = ""
                 try:
                     shot = self._save_shiny_shot(i, name, boss=True)     # 只写文件，不发按键
@@ -4174,22 +4392,22 @@ class Engine:
                 self._boss_shiny_hit = True
                 self._notify("boss", name, float(score), True,
                              f"本趟捕获 {len(self._trip_catches)} 只 · 截图作为附件发送", shot)
-                self.state = "闪光·已停（关底）"
-                self.say("关底 BOSS 闪光 → 立即停手，程序即将完全退出")
-                self.log("warn", "【铁律】关底 BOSS 闪光 → 立即停止：不按任何键，不再检查其他宝可梦")
+                self.state = "闪光·已停（神兽）"
+                self.say("神兽闪光 → 立即停手，程序即将完全退出")
+                self.log("warn", "【铁律】神兽闪光 → 立即停止：不按任何键，不再检查其他宝可梦")
                 if self._boss_exit:
-                    self.log("warn", "【铁律】关底 BOSS 闪光 → 程序将完全退出，之后不会再启动")
+                    self.log("warn", "【铁律】神兽闪光 → 程序将完全退出，之后不会再启动")
                     if self.on_boss_shiny:
                         try:
                             self.on_boss_shiny()
                         except Exception:  # noqa: BLE001
                             pass
                 else:
-                    self.log("warn", "【铁律】关底 BOSS 闪光 → 已停止（开关关闭：不退出程序）")
+                    self.log("warn", "【铁律】神兽闪光 → 已停止（开关关闭：不退出程序）")
                 return "stop"
         if len(records) != n:
             self._back_to_list()
-            self.log("warn", "闪光检查没跑完整，无法确认关底是否闪光")
+            self.log("warn", "闪光检查没跑完整，无法确认神兽是否闪光")
             self._notify("incomplete", "", 0.0, boss_captured,
                          f"只检查了 {len(records)}/{n} 只")
             return "unsafe" if (take == "shiny" and boss_captured) else "fallback"
@@ -4198,20 +4416,20 @@ class Engine:
         records.sort(key=lambda r: r["i"])
 
         boss_idx = n if (self._trip_catches[-1] or {}).get("boss") else 0
-        # 关底安全优先：分数落在 70~94 的灰色区间也按闪光处理（宁可停下，绝不带走）
+        # 神兽安全优先：分数落在 70~94 的灰色区间也按闪光处理（宁可停下，绝不带走）
         if boss_idx:
             bs = float(records[boss_idx - 1].get("score") or 0.0)
             if bs >= 70.0 and not records[boss_idx - 1]["shiny"]:
-                self.log("warn", f"关底闪光分数 {bs:.0f} 在灰色区间 → 按闪光处理（安全优先）")
+                self.log("warn", f"神兽闪光分数 {bs:.0f} 在灰色区间 → 按闪光处理（安全优先）")
                 records[boss_idx - 1]["shiny"] = True
         if boss_idx and records[boss_idx - 1].get("name"):
             want = _dlg_norm(str((self.profile or {}).get("name") or ""))
             got = records[boss_idx - 1]["name"]
             if want and want not in got and got not in want:
-                self.log("warn", f"关底名字对不上：设置「{want}」/ 详情「{got}」→ 以程序设置为准")
+                self.log("warn", f"神兽名字对不上：设置「{want}」/ 详情「{got}」→ 以程序设置为准")
         shinies = [r["i"] for r in records if r["shiny"]]
         self.log("info", f"闪光检查结果：{shinies or '无'}"
-                         + (f"（关底 #{boss_idx}）" if boss_idx else ""))
+                         + (f"（神兽 #{boss_idx}）" if boss_idx else ""))
 
         for r in records:
             if r["shiny"] and r["i"] != boss_idx:
@@ -4220,13 +4438,13 @@ class Engine:
             self.mark_shiny(boss=True)
 
         # ============================================================
-        # 【最高优先级铁律】关底 BOSS 闪光 → 不做任何操作，直接退出程序
+        # 【最高优先级铁律】神兽闪光 → 不做任何操作，直接退出程序
         #
         # 目的：防止后续任何“重试 / 自动恢复 / 自动重启”逻辑误操作，
-        #       把已经闪了的关底 BOSS 带走、或把游戏关掉，导致这只闪光永久丢失。
+        #       把已经闪了的神兽 带走、或把游戏关掉，导致这只闪光永久丢失。
         #
         # 规则（改这段前必须保证以下几条不被破坏）：
-        #   1. 识别到关底闪光后只允许「停止」，不允许再发送任何按键；
+        #   1. 识别到神兽闪光后只允许「停止」，不允许再发送任何按键；
         #   2. 开关 boss_shiny_exit 打开时（默认）：整个程序立即退出，之后不自动启动；
         #   3. 开关关闭时：只停止并停在详情页 —— 绝不自动重启游戏、
         #      绝不自动重启程序、绝不带走任何宝可梦；
@@ -4235,20 +4453,20 @@ class Engine:
         # ============================================================
         if boss_idx and boss_idx in shinies:
             if cur != boss_idx and not self._detail_goto(cur, boss_idx):
-                self.log("warn", "没能移回关底详情页，就停在当前页")
-            self.state = "闪光·已停（关底）"
-            self.say("关底 BOSS 闪光 → 停在这里，程序即将完全退出")
+                self.log("warn", "没能移回神兽详情页，就停在当前页")
+            self.state = "闪光·已停（神兽）"
+            self.say("神兽闪光 → 停在这里，程序即将完全退出")
             self._safety_stop = True
             self._boss_shiny_hit = True
             if self._boss_exit:
-                self.log("warn", "【铁律】关底 BOSS 闪光 → 程序将完全退出，之后不会再启动")
+                self.log("warn", "【铁律】神兽闪光 → 程序将完全退出，之后不会再启动")
                 if self.on_boss_shiny:
                     try:
                         self.on_boss_shiny()
                     except Exception:  # noqa: BLE001
                         pass
             else:
-                self.log("warn", "【铁律】关底 BOSS 闪光 → 已停止（开关关闭：不退出程序）")
+                self.log("warn", "【铁律】神兽闪光 → 已停止（开关关闭：不退出程序）")
                 self.log("warn", "【铁律】绝不会自动重启游戏 / 自动重启程序 / 带走任何宝可梦")
             return "stop"
 
@@ -4268,9 +4486,9 @@ class Engine:
                 self.log("warn", "没移到目标闪光页，退回普通结算")
                 self._back_to_list()
                 return "fallback"
-            # 铁律：只带走「确认过是普通闪」的那一只，关底一律不碰。
+            # 铁律：只带走「确认过是普通闪」的那一只，神兽一律不碰。
             # 名字读不出来**不能当成安全**——之前就是这里的空值让校验整段跳过，
-            # 结果在索引错位时把关底当普通闪带走了。现在读不出名字 = 放弃带走。
+            # 结果在索引错位时把神兽当普通闪带走了。现在读不出名字 = 放弃带走。
             landed = self._detail_name()
             if not landed:
                 self.log("warn", "切过去后没读出名字 → 再确认一次（最多 1.5 秒）")
@@ -4281,11 +4499,11 @@ class Engine:
             boss_name = records[boss_idx - 1]["name"] if boss_idx else ""
             want_name = records[k - 1].get("name") or ""
             if not landed:
-                self.log("error", "名字始终读不出来 → 无法确认不是关底，放弃带走，改为直接离开")
+                self.log("error", "名字始终读不出来 → 无法确认不是神兽，放弃带走，改为直接离开")
                 self._back_to_list()
                 return "leave"
             if boss_name and (landed == boss_name or boss_name in landed or landed in boss_name):
-                self.log("warn", "切换后停在关底页面 → 铁律：绝不带走，直接离开")
+                self.log("warn", "切换后停在神兽页面 → 铁律：绝不带走，直接离开")
                 self._back_to_list()
                 return "leave"
             if want_name and want_name not in landed and landed not in want_name:
@@ -4303,9 +4521,9 @@ class Engine:
             self.log("warn", self.last_error)
             return "unsafe"
 
-        # 没有任何普通闪光：绝不带走关底（带走了普通形态就再也刷不了闪）→ 直接离开
+        # 没有任何普通闪光：绝不带走神兽（带走了普通形态就再也刷不了闪）→ 直接离开
         if take == "shiny":
-            self.log("info", "本趟没有普通宝可梦闪光 → 按铁律不带走任何宝可梦（关底也绝不带走），直接离开")
+            self.log("info", "本趟没有普通宝可梦闪光 → 按铁律不带走任何宝可梦（神兽也绝不带走），直接离开")
         self._back_to_list()
         return "leave"
 
@@ -4313,9 +4531,9 @@ class Engine:
         """⑧ 结算。
 
         铁律：
-          · 任何时候都不主动带走关底 BOSS（闪的、不闪的都不带）
+          · 任何时候都不主动带走神兽（闪的、不闪的都不带）
           · 只带走「确认过是普通闪」的那一只；否则直接离开（B）继续下一轮
-          · 不做反应：不带走，查到闪光就停在闪光页（关底闪优先）
+          · 不做反应：不带走，查到闪光就停在闪光页（神兽闪优先）
         """
         self.state = "结算·等提示"
         self.phase = "结算"
@@ -4327,7 +4545,7 @@ class Engine:
         flow = settings_mod.load().get("flow") or {}
         check_shiny = bool(flow.get("shiny_check", True))
         self.log("info", f"【⑧ 结算】策略={take} · 闪光检查={'开' if check_shiny else '关'}")
-        self.log("warn", "【铁律】关底闪=停下等你处理；关底未闪=绝不带走关底；只带确认过的普通闪")
+        self.log("warn", "【铁律】神兽闪=停下等你处理；神兽未闪=绝不带走神兽；只带确认过的普通闪")
         # 结算页上**一个键都不按**（A 会弹菜单，再按就可能把宝可梦带走）。
         # 认不出结算页就停下，绝不盲按。
         end_wait = time.time() + 40
@@ -4371,10 +4589,10 @@ class Engine:
         if seen_title:
             self._sleep(600)   # 等列表动画停稳再开菜单
         if not seen_title:
-            # 结算页没认出来 = 列表里可能有关底闪光，绝不能自动关游戏恢复
+            # 结算页没认出来 = 列表里可能有神兽闪光，绝不能自动关游戏恢复
             self._safety_stop = True
             self._notify("incomplete", "", 0.0, True, "没认出结算页（一个键都没按）")
-            self.last_error = "没认出结算页，为避免误带走关底，一个键都没按，已停下"
+            self.last_error = "没认出结算页，为避免误带走神兽，一个键都没按，已停下"
             self.log("error", self.last_error)
             raise StopRequested
         self.state = "结算"
@@ -4388,14 +4606,14 @@ class Engine:
                 self.log("warn", "已停在闪光宝可梦页面，等你处理")
                 raise StopRequested
             if outcome == "taken":
-                self.log("info", "普通闪光已带走（关底没动）")
+                self.log("info", "普通闪光已带走（神兽没动）")
                 if not self._stage_restart(90):
                     self.last_error = "收尾没推进到洞口，已停下（避免下一轮在错误画面盲按）"
                     self.log("error", self.last_error)
                     raise StopRequested
                 return True
             if outcome == "unsafe":
-                # 没确认完闪光 = 可能漏看关底闪 → 绝不自动关游戏/重启
+                # 没确认完闪光 = 可能漏看神兽闪 → 绝不自动关游戏/重启
                 if not getattr(self, "_take_fail", False):
                     self._safety_stop = True
                     self.last_error = ("没能完整确认闪光情况，为安全起见本趟不带走任何宝可梦，已停下。"
@@ -4414,14 +4632,14 @@ class Engine:
             self._stage_restart(0)
             return True
 
-        # 不带走：光标移到非关底 → B → A（只按一次，验证不过就停下）
+        # 不带走：光标移到非神兽 → B → A（只按一次，验证不过就停下）
         boss_only = bool(self._trip_catches and len(self._trip_catches) == 1
                          and (self._trip_catches[-1] or {}).get("boss"))
         if boss_only:
-            self.log("warn", "【⑧ 单只关底】列表里只有关底 BOSS → 不移动光标，只走 B 确认流程")
+            self.log("warn", "【⑧ 单只神兽】列表里只有神兽 → 不移动光标，只走 B 确认流程")
         self.say("结算：不带走，退出中…")
         if not self._leave_settle(boss_only=boss_only):
-            # 还在结算列表 = 可能有关底闪，不允许自动关游戏恢复
+            # 还在结算列表 = 可能有神兽闪，不允许自动关游戏恢复
             self._safety_stop = True
             self.last_error = self.last_error or "结算页没退出，已停下（避免误按带走）"
             self.log("error", self.last_error)
