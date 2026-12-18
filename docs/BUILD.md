@@ -57,6 +57,6 @@ cd <项目目录>\build
 ## 版本与发布
 
 - 日常构建**不升版本号、不推 GitHub**。
-- 所有未发布改动记录在 [`PENDING.md`](PENDING.md)。
-- 等确认发布时，汇总 PENDING、升一次版本、更新 RELEASE_NOTES，再推送 GitHub。
+- 内部工作记录只保留在本地，不提交到公开仓库，也不放进发布包。
+- 等确认发布时，更新 RELEASE_NOTES、升一次版本，再推送 GitHub。
 - 在线更新继续保留，发布时另行生成带版本号的 Release 资产。

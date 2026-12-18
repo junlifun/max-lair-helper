@@ -125,6 +125,11 @@ foreach ($file in @("app.py", "launcher.py", "requirements.txt", "requirements-h
 foreach ($dir in @("core", "ui", "resources", "docs")) {
   Copy-Tree (Join-Path $Root $dir) (Join-Path $Stage $dir)
 }
+# 内部工作记录绝不能进入安装包/更新包；基础包可能来自旧版，必须主动剔除。
+foreach ($internalDoc in @("docs\HANDOFF.md", "docs\WORKLOG.md", "docs\PENDING.md")) {
+  $staleDoc = Join-Path $Stage $internalDoc
+  if (Test-Path $staleDoc) { Remove-Item $staleDoc -Force }
+}
 if (Test-Path (Join-Path $Root "vendor\pokeldn\bin\swsh_host.py")) {
   Copy-Item (Join-Path $Root "vendor\pokeldn\bin\swsh_host.py") `
     (Join-Path $Stage "vendor\pokeldn\bin\swsh_host.py") -Force

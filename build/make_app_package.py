@@ -10,6 +10,8 @@ INCLUDE_FILES = ("app.py", "launcher.py", "README.md", "LICENSE", "LICENSES.md",
                  "requirements.txt", "requirements-host.txt",
                  "vendor/pokeldn/bin/swsh_host.py")
 INCLUDE_DIRS = ("core", "ui", "resources", "docs")
+# 内部工作记录不属于发行内容；即使旧 stage 里残留，也不打进更新包。
+EXCLUDE_FILES = {"docs/HANDOFF.md", "docs/WORKLOG.md", "docs/PENDING.md"}
 
 
 def main() -> None:
@@ -37,7 +39,7 @@ def main() -> None:
             for p in sorted(base.rglob("*")):
                 if p.is_file():
                     rel = p.relative_to(stage).as_posix()
-                    if "/__pycache__/" in rel or rel.endswith(".pyc"):
+                    if rel in EXCLUDE_FILES or "/__pycache__/" in rel or rel.endswith(".pyc"):
                         continue
                     zf.write(p, f"{a.display_name}/{rel}")
     print(out, out.stat().st_size)
