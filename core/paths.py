@@ -159,8 +159,8 @@ def init() -> None:
             shutil.copy2(seed, legendaries_file())
         except OSError:
             pass
-    # 首次安装带上一份默认方案（含用户已调好的 seed/路线）。
-    # 已存在的真实用户数据绝不覆盖；只有“刚建出来的全空默认方案”才升级为预设。
+    # 首次安装带上一份空白默认方案（不含个人路线、统计或已闪标记）。
+    # 已存在的真实用户数据绝不覆盖；只有“刚建出来的全空默认方案”才载入种子。
     profile_seed = resources_dir() / "profiles.json"
     if profile_seed.is_file():
         marker = data_dir() / ".profiles_seeded"

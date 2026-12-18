@@ -5,7 +5,7 @@ param(
   [string]$PythonExe = "",
   [switch]$PortableOnly,
   [string]$BasePackage = "",
-  [string]$OutputDir = "D:\ai项目\大冒险自动化\00_发布"
+  [string]$OutputDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,6 +15,10 @@ $StageRoot = Join-Path $BuildDir "stage"
 $StageName = "MaxLairHelper"
 $Stage = Join-Path $StageRoot $StageName
 $DisplayName = "极巨大冒险助手"
+if (-not $OutputDir) {
+  # 公开源码保持通用默认目录：源码目录的上一级/release。
+  $OutputDir = Join-Path (Split-Path -Parent $Root) "release"
+}
 $ReleaseDir = $OutputDir
 
 function Fail($msg) { throw $msg }
