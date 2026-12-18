@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable
@@ -33,6 +34,20 @@ APP_ITEMS = ("app.py", "launcher.py", "README.md", "LICENSE", "LICENSES.md", "AG
 
 class UpdateCancelled(Exception):
     """用户暂停后选择停止更新。"""
+
+
+def _friendly_error(exc: Exception) -> str:
+    """把 GitHub 连接问题转成用户能看懂的提示，避免把浏览器终止信号当原因。"""
+    text = str(exc).strip() or exc.__class__.__name__
+    reason = getattr(exc, "reason", None)
+    lower = text.lower()
+    if isinstance(exc, TimeoutError) or isinstance(reason, TimeoutError) or "timed out" in lower:
+        return "连接 GitHub 超时，请检查网络后重试"
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"GitHub 返回 HTTP {exc.code}，请稍后重试"
+    if isinstance(exc, urllib.error.URLError):
+        return "无法连接 GitHub，请检查网络后重试"
+    return text[:200]
 
 
 def _ver(value: str) -> tuple[int, int, int, int, int]:
@@ -96,7 +111,8 @@ class Updater:
         # GitHub Release 资产会被 CDN 缓存；加时间戳避免刚发布的 update.json 仍读到旧版本。
         url = f"{MANIFEST}?t={int(time.time())}"
         req = urllib.request.Request(url, headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        # 国内访问 GitHub release 重定向链路经常需要十几秒，给足时间。
+        with urllib.request.urlopen(req, timeout=30) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"HTTP {resp.status}")
             raw = resp.read(1024 * 1024)
@@ -149,9 +165,10 @@ class Updater:
                     "current": self.current, "notes": self._state["notes"],
                     "setup": asset, "mode": mode, "size": size}
         except Exception as exc:  # noqa: BLE001
+            message = _friendly_error(exc)
             with self._lock:
-                self._state.update({"status": "error", "error": str(exc)[:200]})
-            return {"ok": False, "error": str(exc)[:200], "current": self.current}
+                self._state.update({"status": "error", "error": message})
+            return {"ok": False, "error": message, "current": self.current}
 
     def install(self) -> dict[str, Any]:
         if not paths.is_installed():

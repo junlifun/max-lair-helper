@@ -66,7 +66,7 @@ window.addEventListener("resize", () => {
   try { if ((localStorage.getItem("gd_ui_scale") || "auto") === "auto") applyUiScale("auto"); } catch (e) {}
 });
 
-async function api(name, body) {
+async function api(name, body, timeoutMs) {
   if (S.mockHardware) {
     if (name === "preview") return { jpeg: null, signal: false, capture: {}, test_mode: true };
     if (TEST_FAKE_APIS.has(name)) {
@@ -77,7 +77,9 @@ async function api(name, body) {
   }
   // 加超时：某个请求卡住（后端某一刻阻塞）时，轮询链不能跟着一起死。
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 15000);
+  const ms = Number(timeoutMs) > 0 ? Number(timeoutMs) : 15000;
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, ms);
   try {
     const res = await fetch(`/api/${name}`, {
       method: "POST",
@@ -88,6 +90,9 @@ async function api(name, body) {
     const data = await res.json().catch(() => ({ ok: false, error: "返回不是 JSON" }));
     if (!data.ok) throw new Error(data.error || "请求失败");
     return data.result;
+  } catch (err) {
+    if (timedOut) throw new Error(`请求超时（${Math.round(ms / 1000)} 秒），请检查网络后重试`);
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -4484,7 +4489,8 @@ function bindUpdateButtons() {
   if (check) check.addEventListener("click", async () => {
     setUpdatePanel("checking", "正在检查更新", "连接 GitHub…", 0, "正在读取最新版本信息…", "");
     try {
-      const r = await api("update_check");
+      // 后端读 GitHub 最多等 30 秒；前端多留余量，避免先被 15 秒通用超时中止。
+      const r = await api("update_check", undefined, 45000);
       if (r && r.ok === false) {
         setUpdatePanel("error", "检查更新失败", "", 0, r.error || "未知错误", "bad");
         toast(r.error || "检查失败", true);
