@@ -51,7 +51,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.4.12"   # 启动日志和界面右上角都会显示
+APP_VERSION = "0.4.13"   # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -2242,12 +2242,18 @@ class Api:
                                resume=str(resume or ""))
         self.log("info" if ok else "warn",
                  f"状态机{'启动' if ok else '已在运行'}：{profile['name']}"
-                 f"（{'演练' if dry_run else '实跑'}{'·每步暂停' if single_step else ''}）")
+                 f"（{'演练' if dry_run else '实跑'}{'·逐步调试' if single_step else ''}）")
         return {"ok": ok, **self.engine.status()}
 
     def engine_stop(self) -> dict[str, Any]:
         self.engine.stop()
         self.log("info", "状态机已停止")
+        return self.engine.status()
+
+    def engine_finish(self) -> dict[str, Any]:
+        """结束停止：等当前这一趟结算并回到洞口后再停，不开始下一趟。"""
+        if not self.engine.request_finish():
+            return {"ok": False, "error": "当前没有正在运行的任务"}
         return self.engine.status()
 
     def engine_pause(self) -> dict[str, Any]:
@@ -3070,7 +3076,7 @@ def main() -> None:
                     time.sleep(0.1)
                 state["api"] = api
                 state["server"] = server
-                api.log("warn", f"版本 {APP_VERSION} · 铁律：神兽闪=退出/停止等你处理；神兽未闪=绝不带走；过载先暂停")
+                api.log("warn", f"版本 {APP_VERSION} · 铁律：神兽闪=退出/停止等你处理；神兽未闪=绝不带走；过载先保护暂歇")
                 api.start_guard()
                 threading.Thread(target=api.restart_watch, daemon=True, name="restart-watch").start()
                 time.sleep(0.25)                          # 让启动画面先画一帧，不等事件

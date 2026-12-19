@@ -4020,13 +4020,10 @@ html[data-theme="dark"] .moncard.is-shiny{background:linear-gradient(180deg,#282
 #btnUpdateStop:hover{background:var(--pink-l)}
 .updacts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 
-/* 运行中的暂停键 / 指示灯 */
-.pacts .cta.is-pause{background:var(--amber)!important;color:#2B1B00!important;
+/* 运行中的「结束停止」键（琥珀色提醒：先安全收尾，不是立即停） / 指示灯 */
+.pacts .cta.is-finishing{background:var(--amber)!important;color:#2B1B00!important;
   box-shadow:0 4px 0 #B47A15!important}
-.pacts .cta.is-pause:hover:not(:disabled){background:#C98B1B!important}
-.pacts .cta.is-resume{background:var(--green)!important;color:#fff!important;
-  box-shadow:0 4px 0 #2E7C48!important}
-.pacts .cta.is-resume:hover:not(:disabled){background:#329252!important}
+.pacts .cta.is-finishing:hover:not(:disabled){background:#C98B1B!important}
 .mp-acts .mp-btn.pause{background:var(--amber)!important;color:#2B1B00!important;
   box-shadow:0 3px 0 #B47A15!important}
 html[data-theme="dark"] .mp-acts .mp-btn.pause{background:var(--amber)!important;color:#2B1B00!important}
@@ -4047,12 +4044,32 @@ body[data-state="run"] .mp-pill.run::before{
 }
 
 /* ============================================================
+   完整窗口 ⇄ 极简悬浮窗：深色柔焦幕布覆盖原生几何切换的瞬间。
+   幕布中间只留一点低对比柔光，进出不同步长，避免生硬闪切。
+   ============================================================ */
+.mode-veil{
+  position:fixed;inset:0;z-index:9000;display:grid;place-items:center;overflow:hidden;
+  background:radial-gradient(125% 140% at 50% 43%,#11171e 0%,#080b10 50%,#030405 100%);
+  opacity:0;pointer-events:none;transition:opacity .38s cubic-bezier(.22,.61,.36,1);
+}
+.mode-veil[hidden]{display:none!important}
+.mode-veil.show{opacity:1;pointer-events:auto;transition-duration:.2s;transition-timing-function:ease-out}
+.mode-veil::before{
+  content:"";width:60px;height:60px;border-radius:50%;
+  background:radial-gradient(circle at 43% 38%,rgba(130,234,176,.24),rgba(48,209,88,.07) 46%,transparent 72%);
+  box-shadow:0 0 0 1px rgba(160,242,194,.09),0 0 48px rgba(48,209,88,.12);
+  opacity:0;transform:scale(.62);transition:opacity .26s ease,transform .5s cubic-bezier(.22,1,.36,1);
+}
+.mode-veil.show::before{opacity:1;transform:scale(1)}
+@media (prefers-reduced-motion:reduce){.mode-veil,.mode-veil::before{transition:none}}
+
+/* ============================================================
    极简悬浮窗（独立于常规小窗；只负责状态显示和四个快捷操作）
    ============================================================ */
 .floatpage{display:none}
 html[data-float="1"] body{background:#000!important;overflow:hidden!important}
 html[data-float="1"][data-float-alpha="1"] body{background:transparent!important}
-html[data-float="1"] body > :not(#floatPage){display:none!important}
+html[data-float="1"] body > :not(#floatPage):not(#modeVeil){display:none!important}
 html[data-float="1"] #floatPage{
   display:block;position:fixed;inset:0;z-index:3000;overflow:hidden;
   --float-ease:cubic-bezier(.25,.6,.35,1);
@@ -4190,6 +4207,8 @@ html[data-float="1"][data-float-alpha="1"] #floatPage{background:transparent}
   font-size:11px;line-height:1;font-weight:720;letter-spacing:.1px;
   transition:opacity .22s var(--float-ease);
 }
+#floatRun>span{font-size:10px;letter-spacing:0}
+#floatStop>span{font-size:10px;letter-spacing:0}
 .float-btn:hover>svg,.float-btn:focus-visible>svg{opacity:0}
 .float-btn:hover>span,.float-btn:focus-visible>span{opacity:1;transition:opacity .28s var(--float-ease) .06s}
 

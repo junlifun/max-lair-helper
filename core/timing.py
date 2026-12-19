@@ -16,12 +16,22 @@ from typing import Any
 SCHEMA = 1
 MAX_SAMPLES = 7          # 每个路线只保留最近 7 次正常样本，超过时删除最早的
 MAX_TIMINGS = 16         # 每个预设最多保留 16 条不同 seed/配置/路径
+STAGE_KEYS = ("prep", "stage1", "stage2", "stage3", "final")
+STAGE_LABELS = {
+    "prep": "阶段1前准备",
+    "stage1": "阶段1",
+    "stage2": "阶段2",
+    "stage3": "阶段3",
+    "final": "最终段",
+}
+STAGE_MODEL_KIND = "stage-totals-v2"
+MAX_STAGE_SAMPLES = 40    # 跨 seed/路线/事件共享的最近 40 次正常样本
 
 # 不影响路线耗时的可变字段，不能算进配置指纹。
 _CFG_IGNORE = {
     "id", "name", "preset_name", "en", "enabled", "seed", "species",
-    "stats", "shiny_mark", "notes", "updated", "route_id",
-    "timings", "timing",
+    "stats", "preset_stats", "shiny_mark", "notes", "updated", "route_id",
+    "timings", "timing", "timing_stats",
 }
 
 
@@ -121,25 +131,196 @@ def _rebuild(item: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def normalize_timings(raw: Any) -> list[dict[str, Any]]:
-    """把 profiles.json / 导出文件里的时间轴清洗成可用列表。"""
+def _op_group(op_id: Any) -> int:
+    """把操作 ID 归到开始..结束的五个时段：0准备 1阶段1 2阶段2 3阶段3 4最终段 5结束。"""
+    s = str(op_id or "").strip().lower()
+    if s.startswith("finish."):
+        return 5
+    if s.startswith("final") or s.startswith("boss"):
+        return 4
+    for n in (1, 2, 3):
+        if s.startswith(f"b{n}"):
+            return n
+    return 0
+
+
+def stage_durations(ops: Any, times: Any) -> dict[str, float] | None:
+    """由一次完整样本的操作时间换算五个时段耗时；缺少阶段边界就返回 None。"""
+    clean = _norm_ops(ops)
+    if len(clean) < 2 or not isinstance(times, (list, tuple)) or len(times) != len(clean):
+        return None
     try:
-        out: list[dict[str, Any]] = []
+        ts = [max(0.0, float(x)) for x in times]
+    except (TypeError, ValueError):
+        return None
+    if any(ts[i] < ts[i - 1] - 0.05 for i in range(1, len(ts))):
+        return None
+    groups = [_op_group(o.get("id")) for o in clean]
+    if not groups or groups[0] != 0 or groups[-1] != 5:
+        return None
+    starts: dict[int, float] = {}
+    for i, g in enumerate(groups):
+        if 0 <= g < 5 and g not in starts:
+            starts[g] = ts[i]
+    if any(k not in starts for k in range(5)):
+        return None
+    total = ts[-1]
+    if total <= 0.5:
+        return None
+    starts[0] = ts[0]
+    out: dict[str, float] = {}
+    for i, key in enumerate(STAGE_KEYS):
+        start = starts[i]
+        end = starts[i + 1] if i < 4 else total
+        dur = float(end - start)
+        if dur < -0.05:
+            return None
+        out[key] = round(max(0.0, dur), 3)
+    # 用相邻边界相减应恰好覆盖整趟；数据损坏/时间跳变则弃用。
+    if abs(sum(out.values()) - total) > max(1.0, total * 0.02):
+        return None
+    return out
+
+
+def _rebuild_stage_item(item: dict[str, Any]) -> dict[str, Any] | None:
+    """清洗跨路线的阶段耗时样本，不绑定 seed/配置/精确操作路径。"""
+    samples: list[dict[str, Any]] = []
+    raw_samples = item.get("samples") if isinstance(item.get("samples"), list) else []
+    for raw in raw_samples[-MAX_STAGE_SAMPLES:]:
+        if not isinstance(raw, dict) or not isinstance(raw.get("stages"), dict):
+            continue
+        try:
+            stages = {k: max(0.0, float(raw["stages"][k])) for k in STAGE_KEYS}
+            total = sum(stages.values())
+        except (KeyError, TypeError, ValueError):
+            continue
+        if total <= 0.5:
+            continue
+        samples.append({"stages": {k: round(stages[k], 3) for k in STAGE_KEYS},
+                        "total": round(total, 3)})
+    if not samples:
+        return None
+    return {
+        "kind": STAGE_MODEL_KIND,
+        "version": 1,
+        "samples": samples,
+        "updated": str(item.get("updated") or time.strftime("%Y-%m-%d %H:%M:%S")),
+    }
+
+
+def normalize_timings(raw: Any) -> list[dict[str, Any]]:
+    """把 profiles.json / 导出文件里的旧路径时间轴和新阶段累计记录清洗成可用列表。"""
+    try:
+        legacy: list[dict[str, Any]] = []
+        stage_item: dict[str, Any] | None = None
         if not isinstance(raw, list):
-            return out
+            return []
         for item in raw:
             if not isinstance(item, dict):
                 continue
             try:
+                if item.get("kind") == STAGE_MODEL_KIND:
+                    clean_stage = _rebuild_stage_item(item)
+                    if clean_stage:
+                        stage_item = clean_stage
+                    continue
                 clean = _rebuild(item)
             except Exception:  # noqa: BLE001
                 continue
             if clean:
-                out.append(clean)
-        return out[-MAX_TIMINGS:]
+                legacy.append(clean)
+        out = legacy[-MAX_TIMINGS:]
+        if stage_item:
+            out.insert(0, stage_item)
+        return out
     except Exception:  # noqa: BLE001
         # 损坏的时间轴绝不能影响方案读取/保存。
         return []
+
+
+def _legacy_stage_samples(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if row.get("kind") == STAGE_MODEL_KIND:
+            continue
+        ops = row.get("ops") or []
+        for sample in row.get("samples") or []:
+            durations = stage_durations(ops, sample.get("times") or [])
+            if durations:
+                out.append({"stages": durations, "total": round(sum(durations.values()), 3)})
+    return out[-MAX_STAGE_SAMPLES:]
+
+
+def stage_model(timings: Any) -> dict[str, Any] | None:
+    """返回跨重启可用的阶段中位数模型；旧路径样本在无新聚合记录时自动换算。"""
+    rows = normalize_timings(timings)
+    stored = next((r for r in rows if r.get("kind") == STAGE_MODEL_KIND), None)
+    samples = list(stored.get("samples") or []) if stored else _legacy_stage_samples(rows)
+    if not samples:
+        return None
+    stages = {k: round(_median([float(s["stages"][k]) for s in samples]), 3) for k in STAGE_KEYS}
+    total = round(sum(stages.values()), 3)
+    if total <= 0.5:
+        return None
+    return {
+        "stages": stages,
+        "total_s": total,
+        "samples": len(samples),
+        "updated": str((stored or {}).get("updated") or ""),
+    }
+
+
+def add_stage_sample(timings: Any, ops: Any, times: Any) -> list[dict[str, Any]]:
+    """追加一趟正常样本到跨路径阶段统计（上限 40，中位数自动抗单次异常）。"""
+    rows = normalize_timings(timings)
+    durations = stage_durations(ops, times)
+    if not durations:
+        return rows
+    stored = next((r for r in rows if r.get("kind") == STAGE_MODEL_KIND), None)
+    legacy = [r for r in rows if r.get("kind") != STAGE_MODEL_KIND]
+    # 第一次写新格式时把旧路径样本也迁入，之后以聚合记录为准，防止新老重复计数。
+    samples = list(stored.get("samples") or []) if stored else _legacy_stage_samples(legacy)
+    samples.append({"stages": durations, "total": round(sum(durations.values()), 3)})
+    item = {
+        "kind": STAGE_MODEL_KIND,
+        "version": 1,
+        "samples": samples[-MAX_STAGE_SAMPLES:],
+        "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    return [item] + legacy[:MAX_TIMINGS]
+
+
+def stage_progress_pct(model: dict[str, Any], ops: Any, times: Any, now_elapsed: float,
+                       finished: bool = False) -> float | None:
+    """用历史阶段中位数给当前路径推进度；不要求随机事件/具体路线一致。"""
+    if finished:
+        return 100.0
+    if not isinstance(model, dict):
+        return None
+    stages = model.get("stages") if isinstance(model.get("stages"), dict) else {}
+    try:
+        durs = [max(0.0, float(stages.get(k) or 0.0)) for k in STAGE_KEYS]
+    except (TypeError, ValueError):
+        return None
+    total = sum(durs)
+    if total <= 0.5:
+        return None
+    clean = _norm_ops(ops)
+    if not clean or not isinstance(times, (list, tuple)) or len(times) != len(clean):
+        return None
+    groups = [_op_group(o.get("id")) for o in clean]
+    g = groups[-1]
+    if g >= 5:
+        return 100.0
+    # 当前阶段第一项操作的相对时间 = 本阶段起点；start 固定为 0。
+    first = next((i for i, x in enumerate(groups) if x == g), 0)
+    try:
+        start_at = 0.0 if g == 0 else max(0.0, float(times[first]))
+    except (IndexError, TypeError, ValueError):
+        return None
+    before = sum(durs[:g])
+    frac = max(0.0, min(0.98, (float(now_elapsed) - start_at) / max(0.05, durs[g])))
+    return round(min(99.0, (before + frac * durs[g]) / total * 100.0), 1)
 
 
 def add_sample(timings: list[dict[str, Any]], sample: dict[str, Any],
@@ -158,7 +339,9 @@ def add_sample(timings: list[dict[str, Any]], sample: dict[str, Any],
         return normalize_timings(timings)
     ts[-1] = max(ts[-1], total)
     path = path_fingerprint(ops)
-    rows = normalize_timings(timings)
+    all_rows = normalize_timings(timings)
+    stage_rows = [x for x in all_rows if x.get("kind") == STAGE_MODEL_KIND][:1]
+    rows = [x for x in all_rows if x.get("kind") != STAGE_MODEL_KIND]
     found = None
     for row in rows:
         if (row.get("seed") == normalize_seed(seed)
@@ -183,7 +366,7 @@ def add_sample(timings: list[dict[str, Any]], sample: dict[str, Any],
         rows = [x for x in rows if x is not found]
     rows.append(rebuilt)
     rows.sort(key=lambda x: str(x.get("updated") or ""), reverse=True)
-    return rows[:MAX_TIMINGS]
+    return stage_rows + rows[:MAX_TIMINGS]
 
 
 def select_plan(timings: Any, seed: Any, config: str) -> dict[str, Any] | None:

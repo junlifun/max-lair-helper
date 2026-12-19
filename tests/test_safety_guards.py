@@ -141,6 +141,28 @@ class LeaveTargetTests(unittest.TestCase):
         self.assertTrue(e._ensure_ordinary_leave_target())
         self.assertEqual(e.pressed, [])
 
+    def test_single_boss_still_uses_normal_b_then_a(self):
+        """只有神兽一只时应正常按 B→确认框→A；安全停手只针对“还有普通宝可梦但没移开”。"""
+        e = _leave_engine(self.BOSS_ONLY, [])
+        asking = [False]
+
+        def press(key, **kwargs):
+            e.pressed.append(key)
+            if key == "B":
+                asking[0] = True       # B 后真的出现「不带回，确定吗」
+            elif key == "A":
+                asking[0] = False      # 确认框上的 A 才允许生效
+
+        e.press = press
+        e._leave_ask_here = lambda: asking[0]
+        e._settle_menu_open = lambda: False
+        e._timing_finish = lambda *a, **k: None
+        e._await = lambda cond, timeout: bool(cond())
+        e._settle_leave_done = lambda: e.pressed[-1:] == ["A"] and not asking[0]
+        self.assertTrue(e._leave_settle(boss_only=True))
+        self.assertEqual(e.pressed, ["B", "A"])
+        self.assertFalse(e._safety_stop)
+
     def test_no_god_marked_needs_no_move(self):
         e = _leave_engine([{"boss": False}, {"boss": False}], [])
         self.assertTrue(e._ensure_ordinary_leave_target())
@@ -180,6 +202,46 @@ class LeaveTargetTests(unittest.TestCase):
         self.assertTrue(e._safety_stop)
         self.assertIn("未能确认", e.last_error)
         self.assertIn("leave_target_fail", e.dumped)
+
+    def test_confirmed_not_shiny_unknown_cursor_requests_exit_and_reenter(self):
+        """多只且神兽已完整查明未闪：不能停下发呆，也不补按 B/A，交给恢复退出重进。"""
+        e = _leave_engine(self.ONE_EACH, [None] * 20)
+        e._shiny_check_clear = True
+        e._settle_cursor_retry = False
+        with mock.patch.object(engine_mod, "time", _FakeTime()):
+            self.assertFalse(e._ensure_ordinary_leave_target())
+        self.assertFalse(e._safety_stop)
+        self.assertTrue(e._settle_cursor_retry)
+        self.assertEqual(e.pressed, [])
+        self.assertIn("神兽已完整检查并确认未闪", str(e.logs[-1]))
+        self.assertIn("退出游戏重新进入后继续刷", str(e.logs[-1]))
+
+    def test_confirmed_not_shiny_failed_move_requests_exit_and_reenter(self):
+        e = _leave_engine(self.ONE_EACH, [2, 2] + [2] * 20)
+        e._shiny_check_clear = True
+        e._settle_cursor_retry = False
+        with mock.patch.object(engine_mod, "time", _FakeTime()):
+            self.assertFalse(e._ensure_ordinary_leave_target())
+        self.assertEqual(e.pressed, ["UP"])
+        self.assertFalse(e._safety_stop)
+        self.assertTrue(e._settle_cursor_retry)
+        self.assertIn("leave_target_fail", e.dumped)
+        self.assertIn("未能确认落在普通宝可梦上", e.last_error)
+
+    def test_unconfirmed_shiny_or_safety_lock_never_requests_restart(self):
+        for flag in ("_shiny_check_clear", "_safety_stop", "_boss_shiny_hit"):
+            e = _leave_engine(self.ONE_EACH, [None] * 20)
+            e._settle_cursor_retry = False
+            if flag == "_shiny_check_clear":
+                e._shiny_check_clear = False
+            else:
+                e._shiny_check_clear = True
+                setattr(e, flag, True)
+            with mock.patch.object(engine_mod, "time", _FakeTime()):
+                self.assertFalse(e._ensure_ordinary_leave_target())
+            self.assertFalse(e._settle_cursor_retry)
+            self.assertTrue(e._safety_stop)
+            self.assertEqual(e.pressed, [])
 
     def test_not_on_list_stops_without_any_key(self):
         e = _leave_engine(self.ONE_EACH, [])

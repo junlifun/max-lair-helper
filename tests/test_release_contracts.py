@@ -15,15 +15,29 @@ class ReleaseContractTests(unittest.TestCase):
         raw = (ROOT / "app.py").read_bytes()
         self.assertTrue(raw.startswith(b"\xef\xbb\xbf"), "app.py 必须保持 UTF-8 BOM")
         text = raw.decode("utf-8-sig")
+        compile(text, "app.py", "exec")   # 安装版入口必须先能编译；v2 曾因缩进错误启动即退出
         m = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"', text, flags=re.M)
         self.assertIsNotNone(m)
-        self.assertEqual(m.group(1), "0.4.12")
+        self.assertEqual(m.group(1), "0.4.13")
         self.assertTrue((ROOT / "build" / "build_release.ps1").read_bytes().startswith(
             b"\xef\xbb\xbf"), "build_release.ps1 必须保持 UTF-8 BOM")
 
+    def test_all_shipped_python_sources_compile(self):
+        """启动语法错误必须在测试阶段拦截，不能等用户安装后才发现。"""
+        bad = []
+        for path in ROOT.rglob("*.py"):
+            rel = path.relative_to(ROOT)
+            if any(part in (".git", "__pycache__", "build", "release", "tests") for part in rel.parts):
+                continue
+            try:
+                compile(path.read_bytes().decode("utf-8-sig"), str(rel), "exec")
+            except Exception as exc:  # noqa: BLE001
+                bad.append(f"{rel}: {exc}")
+        self.assertEqual(bad, [], "随包 Python 源码存在语法错误，安装版将无法启动")
+
     def test_release_notes_and_public_terms_start_with_this_test_build(self):
         notes = (ROOT / "docs" / "RELEASE_NOTES.md").read_text(encoding="utf-8")
-        self.assertTrue(notes.startswith("# 极巨大冒险助手 v0.4.12（正式版）"))
+        self.assertTrue(notes.startswith("# 极巨大冒险助手 v0.4.13（正式版）"))
         self.assertIn("神兽闪光", notes)
         self.assertNotIn("关底", (ROOT / "README.md").read_text(encoding="utf-8"))
         self.assertNotIn("关底", (ROOT / "AGENTS.md").read_text(encoding="utf-8"))
@@ -116,9 +130,9 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertIn("animation:floatLampBreath 2.8s steps(8,end) infinite;will-change:transform,opacity", css)
         self.assertIn("@keyframes floatLampBreath{", css)
         self.assertIn('@media (prefers-reduced-motion:reduce){.floatpage[data-state="run"] .float-lamp{animation:none}}', css)
-        # 未启动显示“开始”并复用主开始按钮；运行后暂停，暂停后继续。
-        self.assertIn("const want = running ? (paused ? \"继续\" : \"暂停\") : \"开始\"", js)
-        self.assertIn("run.disabled = running ? false : (alert || !canStart)", js)
+        # 未启动显示“开始”；运行后是「结束停止」（安全收尾），不再有暂停/继续切换。
+        self.assertIn("const want = running ? (finishing ? \"收尾中\" : \"结束停止\") : \"开始\"", js)
+        self.assertIn("run.disabled = running ? finishing : (alert || !canStart)", js)
         self.assertIn("if (!e.running && S.floatAlert) return;", js)
         run_start = html.index('id="floatRun"')
         self.assertIn("<span>开始</span>", html[run_start:html.index('id="floatStop"', run_start)])
@@ -187,7 +201,7 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertIn("_progress_floor = 0.0", engine_text)
         self.assertIn("不能在这里回 0", engine_text)
         self.assertIn("def _reset_ui_progress_at", engine_text)
-        self.assertIn('self.state = "准备中"', engine_text)
+        self.assertIn('self.state = f"{self._stage_name(1)}·准备中"', engine_text)
         self.assertIn('self.phase = "准备"', engine_text)
         self.assertIn("self._reset_ui_progress_at(ui_started)", engine_text)
         self.assertIn("if not getattr(self, \"_ui_clock_started_at\", 0.0):", engine_text)
@@ -195,26 +209,114 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertNotIn('if (!e.timing_done && /结算|收尾/.test(String(e.phase || ""))) pct = Math.max(pct, 96);', js)
         # v13 提示文字：仅状态显示变化，关键控制调用/等待保持原样。
         for token in [
-            '·等待后续：选招-应援-捕获"',
-            'self.state = "捕获中"',
-            'self.state = "按照要求替换宝可梦中"',
-            'if "等待后续" in s:', 'if s == "捕获中":', 'if "按照要求替换宝可梦" in s:',
+            '·等待后续：选招 / 应援 / 捕获"',
+            '·捕获中"',
+            '·按照要求替换宝可梦中"',
+            'if "等待后续" in s:', 'if "捕获中" in s:', 'if "按照要求替换宝可梦" in s:',
         ]:
             self.assertIn(token, engine_text)
-        # v14 战斗结束后的捕获提示、选路确认 3 秒后的后续预告与战斗等待选择技能。
+        # 阶段1/2/3/最终段贯穿所有提示；切换模式先落幕再改原生几何；菜单提示长按拖动。
+        self.assertIn('return f"{self._stage_name(index, final)}·等待选择技能"', engine_text)
+        self.assertIn("battle_index=index", engine_text)
+        self.assertIn('<em>极简两行 · 长按拖动</em>', html)
+        self.assertNotIn('极简两行 · 悬停展开操作', html)
+        self.assertIn('id="modeVeil"', html)
+        self.assertIn("html[data-float=\"1\"] body > :not(#floatPage):not(#modeVeil){display:none!important}", css)
+        self.assertIn("transition:opacity .38s cubic-bezier(.22,.61,.36,1)", css)
+        for token in ("async function modeVeilIn", "async function modeVeilOut", "function nextModePaint",
+                      "async function enterFloatMode", "async function leaveFloatMode",
+                      'S._modeSwitching = "to-float"', 'S._modeSwitching = "to-full"',
+                      "await modeVeilIn();", "await modeVeilOut();", "await nextModePaint();"):
+            self.assertIn(token, js)
+        self.assertEqual(js.count("await modeVeilIn();"), 2)
+        self.assertEqual(js.count("await modeVeilOut();"), 3)
+        # v0.4.13-v2：所有运行控制改为「结束停止」；阶段提示统一前缀；两类安全识别误判加防线。
+        for token in ("def request_finish", "self._finish_requested = True",
+                      "【结束停止】已请求：完成当前这一趟", "【结束停止】当前趟已结算并回到洞口"):
+            self.assertIn(token, engine_text)
+        self.assertIn("def engine_finish(self)", app_text)
+        self.assertIn('apiOk("engine_finish")', js)
+        self.assertIn('btn.textContent = finishing ? "结束停止中…" : "结束停止"', js)
+        self.assertIn('second.textContent = "立即停止"', js)
+        self.assertIn('run.textContent = on ? (finishing ? "结束停止中…" : "结束停止") : "开始"', js)
+        self.assertIn('<em>极简两行 · 长按拖动</em>', html)
+        self.assertNotIn("engine_pause", js)
+        self.assertNotIn("engine_resume", js)
+        self.assertIn("const STAGE_NAME = [\"阶段1\", \"阶段2\", \"阶段3\"]", js)
+        self.assertIn("m = s.match(/^(阶段\\s*\\d+|最终段)(?:·(.+))?$/)", js)
+        self.assertIn('self.state = f"{stage_prefix}·捕获中"', engine_text)
+        self.assertIn('self.state = f"{stage_prefix}·按照要求替换宝可梦中"', engine_text)
+        # 最终结算按真实固定行心；进洞匹配状态既要有右下白色按钮，又要跨帧确认。
+        self.assertIn("first = 412", engine_text)
+        self.assertIn("centers = [first + i * 105 for i in range(n)]", engine_text)
+        self.assertIn("means[best] < 95", engine_text)
+        self.assertIn("def _confirm_match_screen", engine_text)
+        self.assertIn("tm = self._hit((\"一起挑战\", \"准备就绪\"))[0] if panel else \"\"", engine_text)
+        self.assertIn("self._confirm_match_screen(waiting=False)", engine_text)
+        self.assertIn("return first if self._match_screen_state(waiting=waiting) == first else \"\"", engine_text)
+        self.assertNotIn("按默认第 1 项处理", engine_text)
+        self.assertIn("匹配菜单高亮无法确认", engine_text)
+        # v0.4.13-v3：完整查闪确认神兽未闪后，多只光标失败强制退出重进继续刷；
+        # 闪光/安全锁/未完整确认仍只能停手。
+        for token in ("def _cursor_restart_allowed", "def _cursor_leave_failed",
+                      "self._settle_cursor_retry = True", "self._shiny_check_clear = True",
+                      "self._shiny_check_clear = False",
+                      "if self._recover_game(force=True):",
+                      'if getattr(self, "_settle_cursor_retry", False):',
+                      "神兽已完整检查并确认未闪 → 不补按 B／A，退出游戏重新进入后继续刷",
+                      "神兽已确认未闪，只是结算光标无法移动/确认 → 退出游戏、重新进入，继续刷"):
+            self.assertIn(token, engine_text)
+        self.assertIn("self._cursor_restart_allowed(n, boss_idx)", engine_text)
+        self.assertIn("self._shiny_check_clear = True", engine_text)
+        # v0.4.13-v4：进匹配最后一下 A 的残影不抢按；选择挑战后等待/转场只观察。
+        for token in ("menu_since: float | None = None", "if time.time() - menu_since < 1.6:",
+                      "看到「大家一起挑战」菜单 → 先等画面稳定，不抢按 A",
+                      "对话框「正在等待连接」→ 匹配等待中，只观察、绝不按 A",
+                      "已选「大家一起挑战」→ 等待匹配/房间中，只观察，不按任何键"):
+            self.assertIn(token, engine_text)
+        self.assertIn("if tried_join:\n                unknown += 1", engine_text)
+        self.assertIn("waiting_seen = False", engine_text)
+        # 状态气泡只展示小窗原有状态，不再在尾部追加 next_hint 造成重复。
+        bubble = js[js.index("function renderRunBubble(s)"):js.index("const runBubbleEl", js.index("function renderRunBubble(s)"))]
+        self.assertIn('eng.state || "…"', bubble)
+        self.assertNotIn("next_hint", bubble)
+        self.assertIn('self.state = f"{self._stage_name(index, final)}·等待后续：选招 / 应援 / 捕获"', engine_text)
+        self.assertNotIn("选招-应援-捕获", engine_text)
+        # 选招：等够长稳定窗口、按真实位置闭环纠正；只认技能条最左侧凸出的 > 形游标。
+        for token in ("quiet_ms=900, query_timeout=3.2", "quiet_ms: int = 600",
+                      "_MOVE_CURSOR_X = (0.642, 0.695)",
+                      "cv2.connectedComponentsWithStats(core, 8)",
+                      "0.55 <= aspect <= 0.95 and 0.32 <= fill <= 0.68",
+                      "向目标第 {target} 招微调", "def _stable_cmd_sel",
+                      "指令栏高亮也要持续稳定", "默认按键时长",
+                      "招式光标已稳定停在第 {target} 招"):
+            self.assertIn(token, engine_text)
+        self.assertNotIn("hold_ms=35", engine_text)
+        self.assertNotIn("_reset_move_top", engine_text)
+        self.assertNotIn("招式光标回顶", engine_text)
+        # 最终神兽捕获过程保持“最终段·捕获中”；识别到结算后才切换到结算。
+        self.assertIn('if seen_title:\n            self.state = "最终段·结算·等提示"', engine_text)
+        self.assertNotIn('\n        self.state = "最终段·结算·等提示"\n        self.phase = "结算"\n        self.step = 4', engine_text)
+        # 更新说明面向用户保持简短：仅当前版本与近期亮点，不恢复逐轮开发记录。
+        notes = (ROOT / "docs" / "RELEASE_NOTES.md").read_text(encoding="utf-8")
+        self.assertLess(len(notes), 3600)
+        self.assertIn("## 近期更新亮点", notes)
+        self.assertNotIn("v0.4.11-v14（本地测试版）", notes)
+        self.assertNotIn("DWM", notes)
+        # 战斗结束后的捕获提示、选路确认 3 秒后的后续预告，全部带阶段前缀。
         for token in [
-            'self.state = "战斗结束-捕获" if mode == "ball" else "战斗结束-不捕获"',
-            'self.state = "按照要求投球"',
-            'return "最终战斗-等待选择技能" if final else "战斗-等待选择技能"',
+            '("战斗结束-捕获" if mode == "ball" else "战斗结束-不捕获")',
+            '·按照要求投球"',
+            'return f"{self._stage_name(index, final)}·等待选择技能"',
             "def _planned_npc_state", "def _route_followup_state",
             "self._route_followup_at = confirmed_at + 3.0",
             "if time.time() >= self._route_followup_at:",
             "_stage_event(previous, 25, final_next=True)",
             "followup_at=getattr(self, \"_route_followup_at\", None)",
             'if "等待选择技能" in s:',
-            'if s == "战斗结束-不捕获":',
+            'if "战斗结束-不捕获" in s:',
             'if "树果" in txt or "体力得到了回复" in txt:',
-            'return "路上事件-树果自动回复"',
+            'return f"{prefix}·路上事件-树果自动回复"',
         ]:
             self.assertIn(token, engine_text)
         # 明确禁止持久保存悬浮窗的位置或置顶；常规小窗原有 dsh.pinTop 不在范围内。

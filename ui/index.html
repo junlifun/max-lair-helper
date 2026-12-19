@@ -160,8 +160,8 @@
           </div>
 
           <div class="psteps" id="prog">
-            <i data-step="0">前置准备</i><i data-step="1">第 1 批</i><i data-step="2">第 2 批</i>
-            <i data-step="3">第 3 批</i><i data-step="4">最终</i>
+            <i data-step="0">前置准备</i><i data-step="1">阶段1</i><i data-step="2">阶段2</i>
+            <i data-step="3">阶段3</i><i data-step="4">最终段</i>
           </div>
           <div class="runbar"><i id="runBar"></i></div>
           <div class="runpct">
@@ -215,10 +215,10 @@
             <div class="resumerow">
               <select class="inp" id="resumeWave">
                 <option value="">从头开始（进洞）</option>
-                <option value="1">第 1 波</option>
-                <option value="2">第 2 波</option>
-                <option value="3">第 3 波</option>
-                <option value="final">最终战</option>
+                <option value="1">阶段 1</option>
+                <option value="2">阶段 2</option>
+                <option value="3">阶段 3</option>
+                <option value="final">最终段</option>
               </select>
               <button class="sub" id="btnResume" type="button">继续刷</button>
             </div>
@@ -487,7 +487,7 @@
               <label class="sw"><input type="checkbox" id="swShinyCheck"><i></i> 结算前检查闪光</label>
               <label class="sw"><input type="checkbox" id="swAutoRecover"><i></i> 出错时自动重启游戏（HOME→关闭→重新打开）</label>
               <label class="sw"><input type="checkbox" id="swBossExit"><i></i> 神兽闪光 → 直接退出程序（最高优先）</label>
-              <label class="sw"><input type="checkbox" id="swGuard"><i></i> 过载 / 卡死保护（先暂停，持续过载再安全停止）</label>
+          <label class="sw"><input type="checkbox" id="swGuard"><i></i> 过载 / 卡死保护（先保护暂歇，持续过载再安全停止）</label>
               <label class="fl">保护档位
                 <span class="seg" id="segGuard"><b data-v="strict">严格</b><b data-v="normal">标准</b><b data-v="loose">宽松</b></span>
               </label>
@@ -621,9 +621,9 @@
                 <button class="sub" id="btnDialogDir" type="button">对话记录</button>
                 <button class="sub danger" id="btnQuit" type="button">退出程序</button>
               </div>
-              <details class="adv"><summary>进阶：每步暂停 / 识别阈值</summary>
+        <details class="adv"><summary>进阶：逐步调试 / 识别阈值</summary>
                 <div class="advbody">
-                  <label class="sw"><input type="checkbox" id="optStep"><i></i> 每步暂停</label>
+          <label class="sw"><input type="checkbox" id="optStep"><i></i> 逐步调试（每按一次才走一步）</label>
                   <div class="acts"><button class="sub" id="btnNextStep" type="button" disabled>下一步</button></div>
                   <label class="fl">识别阈值<input class="inp" id="vTh" type="number" min="1" max="100" value="94"></label>
                 </div>
@@ -704,8 +704,8 @@
   </div>
 
   <div class="dnav2" id="dNav">
-    <b data-go="basic" class="on">基本</b><b data-go="nodes">批次</b>
-    <b data-go="final">最终战</b><b data-go="notes">备注</b>
+          <b data-go="basic" class="on">基本</b><b data-go="nodes">阶段</b>
+          <b data-go="final">最终段</b><b data-go="notes">备注</b>
   </div>
 
   <div class="dbody" id="pBody">
@@ -895,8 +895,8 @@
   </div>
 
   <div class="mp-steps" id="mpProg">
-    <i data-step="0">前置</i><i data-step="1">第1批</i><i data-step="2">第2批</i>
-    <i data-step="3">第3批</i><i data-step="4">最终</i>
+      <i data-step="0">前置</i><i data-step="1">阶段1</i><i data-step="2">阶段2</i>
+      <i data-step="3">阶段3</i><i data-step="4">最终段</i>
   </div>
 
   <div class="mp2-card now">
@@ -922,7 +922,7 @@
 
   <div class="mp-acts">
     <button class="mp-btn big" id="mpRun" type="button">开始</button>
-    <button class="mp-btn ghost" id="mpStop" type="button">停止</button>
+    <button class="mp-btn ghost" id="mpStop" type="button">立即停止</button>
     <button class="mp-btn ghost" id="mpKeys" type="button">手柄</button>
   </div>
 
@@ -1008,9 +1008,9 @@
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 3.3 12.2 8l-7 4.7z" fill="currentColor" stroke="none"/></svg>
         <span>开始</span>
       </button>
-      <button class="float-btn" id="floatStop" type="button" aria-label="停止">
+      <button class="float-btn" id="floatStop" type="button" aria-label="立即停止">
         <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.2"/></svg>
-        <span>停止</span>
+        <span>立即停止</span>
       </button>
       <button class="float-btn" id="floatExit" type="button" aria-label="恢复主窗口">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2.5H3.2a.7.7 0 0 0-.7.7v9.6a.7.7 0 0 0 .7.7H6M6.5 8H14M10.8 4.8 14 8l-3.2 3.2"/></svg>
@@ -1028,7 +1028,7 @@
   </button>
   <button type="button" id="miniMenuFloat" role="menuitem">
     <i class="mm-ico" aria-hidden="true">●</i>
-    <span><b>悬浮窗</b><em>极简两行 · 悬停展开操作</em></span>
+    <span><b>悬浮窗</b><em>极简两行 · 长按拖动</em></span>
   </button>
 </div>
 <div class="runbubble" id="runBubble" hidden></div>
@@ -1043,6 +1043,7 @@
   </div>
 </div>
 <div class="toast" id="toast"></div>
+<div class="mode-veil" id="modeVeil" aria-hidden="true" hidden></div>
 <script src="app.js"></script>
 </body>
 </html>

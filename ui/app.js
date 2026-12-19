@@ -53,7 +53,7 @@ const S = {
 const MOVE_LABEL = ["第 1 招", "第 2 招", "第 3 招", "第 4 招"];
 const RIGHT_LABEL = ["第 1 条", "第 2 条", "第 3 条"];
 const BALL_OPTS = Array.from({ length: 9 }, (_, i) => [String(i), String(i)]);
-const BATCH_NAME = ["第一批", "第二批", "第三批"];
+const STAGE_NAME = ["阶段1", "阶段2", "阶段3"];
 const batchLine = (n) => `${RIGHT_LABEL[n.route - 1]} · 第 ${n.move} 招 · ${n.capture === "ball" ? (n.swap_after ? "抓·带走" : "抓·不带走") : "不抓"}`;
 
 /* ---------------- 基础 ---------------- */
@@ -294,10 +294,10 @@ $("#btnTheme").addEventListener("click", () => {
 /* 引擎状态 → 五个阶段里第几个（0..4），空串表示不在这条线上 */
 function stepIndex(state) {
   const s = String(state || "");
-  // 先认「第 N 批」：捕捉/对战都可能发生在第 1~3 批，不能一律算神兽战
-  const m = s.match(/第\s*([123])\s*批/);
+  // 先认「阶段N」：选路/战斗/捕获/结算都可能发生在同一阶段，不能一律算最终段。
+  const m = s.match(/阶段\s*([123])/) || s.match(/第\s*([123])\s*批/);
   if (m) return Number(m[1]);
-  if (/最终战|BOSS|神兽|结算/.test(s)) return 4;
+  if (/最终段|最终战|BOSS|神兽|结算|收尾|闪光/.test(s)) return 4;
   if (/第\s*3|第3/.test(s)) return 3;
   if (/第\s*2|第2/.test(s)) return 2;
   if (/第\s*1|第1|租借|等队友|选路|进洞|洞口|开房|匹配/.test(s)) return 1;
@@ -310,7 +310,7 @@ const STEP_SECONDS = [47, 145, 153, 116, 191];
 const PHASES = ["洞口准备", "匹配中", "选租借", "分岔选路", "事件", "战斗中", "处理宝可梦", "结算", "收尾"];
 
 /* 按“阶段块”点亮：当前=黑底，走过=绿 */
-/* 5 段整体进度：0 前置准备 1 第1批 2 第2批 3 第3批 4 最终 */
+/* 5 段整体进度：0 前置准备 1 阶段1 2 阶段2 3 阶段3 4 最终段 */
 function renderSteps(root, step) {
   if (!root) return;
   const now = Number(step);
@@ -651,7 +651,7 @@ function renderChrome(s) {
     st.className = "schip state ok"; st.querySelector("b").textContent = "观察中";
     st.title = "只读画面，不按键";
   } else if (e.running) {
-    st.className = "schip state ok"; st.querySelector("b").textContent = e.paused ? "已暂停" : "运行中";
+    st.className = "schip state ok"; st.querySelector("b").textContent = e.finish_requested ? "结束停止中" : (e.paused ? "保护暂歇" : "运行中");
     st.title = e.state || "";
   } else if (blocked) {
     st.className = "schip state warn"; st.querySelector("b").textContent = "无法开始";
@@ -1004,7 +1004,7 @@ function renderPopBody() {
         ready.cap ? "ok" : ((s.capture || {}).running ? "warn" : "bad")],
       ["手柄", ready.pad ? "就绪" : "没连上", ready.pad ? "ok" : "bad"],
       ["方案", activeProfile() ? activeProfile().name : "没选", activeProfile() ? "ok" : "bad"],
-      ["引擎", e.running ? (e.paused ? "已暂停" : "运行中") : "空闲"],
+  ["引擎", e.running ? (e.finish_requested ? "结束停止中" : (e.paused ? "保护暂歇" : "运行中")) : "空闲"],
     ];
   }
   $("#pop").innerHTML = `<h4>${esc(title)}</h4>` + rows.map(([k, v, cls]) =>
@@ -1189,6 +1189,8 @@ function renderTimingProgress(e) {
     if (ts === "preparing") {
       label = "等待开始";
       text = "等待选中「现在就出发」";
+      const total = Number(e.timing_total || 0);
+      if (total > 0) text += ` · 历史预计 ${fmtDur(total)}`;
     } else if (e && e.timing_done) {
       pct = 100;
       label = "100%";
@@ -1196,10 +1198,16 @@ function renderTimingProgress(e) {
     } else if (e && e.running) {
       pct = Math.max(0, Math.min(99, Number(e.progress || 0)));
       label = (Math.round(pct * 10) / 10) + "%";
-      if (e.paused) text = "已暂停";
+      if (e.finish_requested) text = "结束停止中";
+      else if (e.paused) text = "保护暂歇中";
       else if (ts === "learned") {
         const total = Number(e.timing_total || 0);
-        text = `已学习 ${Number(e.timing_samples || 0)} 次` + (total > 0 ? ` · 预计 ${fmtDur(total)}` : "");
+        const samples = Number(e.timing_samples || 0);
+        text = `基于 ${samples} 趟历史` + (total > 0 ? ` · 预计 ${fmtDur(total)}` : "");
+        if (total > 0) {
+          const remain = Math.max(0, Math.round(total * (1 - pct / 100)));
+          if (remain > 5) text += ` · 还剩约 ${fmtDur(remain)}`;
+        }
       }
       else if (ts === "mismatch") text = "路线/事件不同 · 粗略进度";
       else text = "尚未学习当前路线 · 粗略进度";
@@ -1230,7 +1238,8 @@ function renderRun(s) {
     $("#nextText").textContent = o.next || "等你操作";
     $("#nextWhy").textContent = o.cached ? "画面没变 · 复用上次判断" : (o.ms ? `判页耗时 ${o.ms}ms` : "");
   } else {
-    $("#hudState").textContent = e.running ? (e.paused ? "已暂停" : (e.state || "运行中")) : "未开始";
+    $("#hudState").textContent = e.running
+      ? (e.finish_requested ? "结束停止中" : (e.paused ? "保护暂歇中" : (e.state || "运行中"))) : "未开始";
     const top = Object.entries(e.scores || {})[0];
     $("#hudJudge").textContent = top ? `判据：${top[0]} ${Math.round(top[1])} 分` : (e.last_action ? `上一步：${e.last_action}` : "");
     // 没在跑的时候，"下一步"要说出卡在哪，而不是只说"去选神兽"
@@ -1300,7 +1309,8 @@ function renderRun(s) {
   const stageTime = document.getElementById("stageTime");
   if (stageTime) stageTime.textContent = fmtDur(e.stage_elapsed || 0);
   const heroState = document.getElementById("heroState");
-  if (heroState) heroState.textContent = S.observing ? "观察中" : (e.running ? (e.paused ? "已暂停" : (e.state || "运行中")) : "空闲");
+  if (heroState) heroState.textContent = S.observing ? "观察中" : (e.running
+    ? (e.finish_requested ? "结束停止中" : (e.paused ? "保护暂歇中" : (e.state || "运行中"))) : "空闲");
   const heroChips = document.querySelector("#page-run .rh-chips");
   if (heroChips) heroChips.classList.toggle("idle", !e.running && !S.observing);
   const rhLive = document.getElementById("rhLive");
@@ -1310,7 +1320,7 @@ function renderRun(s) {
     rhLive.classList.toggle("paused", !!(e.running && e.paused));
     const lt = document.getElementById("rhLiveText");
     const ls = document.getElementById("rhLiveSub");
-    if (lt) lt.textContent = S.observing ? "观察中" : (e.paused ? "已暂停" : "运行中");
+    if (lt) lt.textContent = S.observing ? "观察中" : (e.finish_requested ? "结束停止中" : (e.paused ? "保护暂歇中" : "运行中"));
     if (ls) ls.textContent = `${e.phase || e.state || ""}${e.running ? " · 第 " + ((e.trips || 0) + 1) + " 趟" : ""}`;
     const hero = document.querySelector(".runhero");
     if (hero) hero.classList.toggle("running", !!e.running && !e.paused);
@@ -1325,7 +1335,7 @@ function renderRun(s) {
   renderMiniPage(s, e);
   $("#liveText").textContent = S.observing ? "观察中"
     : (booting() ? "连接中…"
-      : (e.running ? (e.paused ? "已暂停" : "运行中")
+      : (e.running ? (e.finish_requested ? "结束停止中" : (e.paused ? "保护暂歇" : "运行中"))
         : ((s.capture || {}).signal ? "待机" : ((s.capture || {}).running ? "黑帧" : "无画面"))));
 
   renderSteps(document.getElementById("prog"), e.stage_step);
@@ -1356,13 +1366,16 @@ function renderRun(s) {
   const btn = $("#btnPrimary"), second = $("#btnSecondary");
   btn.disabled = false;
   btn.title = "";
-  btn.classList.toggle("is-pause", !!e.running && !e.paused && !S.observing);
-  btn.classList.toggle("is-resume", !!e.running && !!e.paused && !S.observing);
+  btn.classList.toggle("is-finishing", !!e.running && !e.finish_requested && !S.observing);
+  btn.classList.remove("is-pause", "is-resume");
   const runLamp = $("#runLamp");
   if (runLamp) runLamp.hidden = !(e.running && !e.paused);
   const runHint = $("#runActionsHint");
   if (runHint) {
-    runHint.textContent = e.running ? (e.paused ? "已暂停" : "") : "就绪后开始刷";
+    runHint.textContent = e.running
+      ? (e.finish_requested ? "结束停止中 · 本趟收尾后不再开下一趟"
+        : (e.paused ? "负载保护暂歇 · 可点结束停止安排收尾" : "结束停止 = 本趟结算回洞口后再停"))
+      : "就绪后开始刷";
     runHint.hidden = !runHint.textContent;
   }
   if (S.observing) {
@@ -1372,9 +1385,13 @@ function renderRun(s) {
     second.textContent = "停止观察";
     second.hidden = false;
   } else if (e.running) {
-    btn.textContent = e.paused ? "继续" : "暂停";
-    btn.title = e.paused ? "继续跑状态机" : "暂停（画面和采集还在，按了不推进）";
-    second.textContent = "停止";
+    const finishing = !!e.finish_requested;
+    btn.textContent = finishing ? "结束停止中…" : "结束停止";
+    btn.disabled = finishing;
+    btn.title = finishing
+      ? "正在完成当前这趟：检查闪光、结算并回到洞口后停止"
+      : "结束停止：完成当前这趟（检查闪光、结算并回到洞口）后停止，不再开始下一趟；要立刻停请点「立即停止」";
+    second.textContent = "立即停止";
     second.hidden = false;
   } else {
     btn.textContent = "开始刷";
@@ -1459,7 +1476,7 @@ function renderTimeline(e) {
   if (current && rows.length && rows[rows.length - 1].title !== current) {
     rows[rows.length - 1] = { cls: e.running ? "current" : "wait", title: current, meta: e.last_action || "进行中", tag: e.running ? "当前" : "等待" };
   }
-  box.innerHTML = `<div class="rt-head"><span>本批动作</span><span>${e && e.running ? "自动推进" : "待机"}</span></div>` +
+  box.innerHTML = `<div class="rt-head"><span>本段动作</span><span>${e && e.running ? "自动推进" : "待机"}</span></div>` +
     rows.map((r) => `<div class="rt-row ${r.cls}"><i></i><div><b>${esc(r.title)}</b><span>${esc(r.meta)}</span></div><em>${esc(r.tag)}</em></div>`).join("");
 }
 
@@ -1479,7 +1496,7 @@ function renderFeed() {
   if (nearBottom) ul.scrollTop = ul.scrollHeight;
 }
 
-/* 主按钮：开始 / 暂停 / 继续 */
+/* 主按钮：开始 / 结束停止（当前这一趟查闪、结算、回洞口后停止） */
 /* 继续刷：用户选大概进度，程序自动识别当前画面后接上 */
 const btnResume = document.getElementById("btnResume");
 if (btnResume) {
@@ -1494,7 +1511,7 @@ if (btnResume) {
     btnResume.dataset.busy = "1"; btnResume.disabled = true; btnResume.textContent = "接上中…";
     try {
       await apiOk("engine_start", [S.currentId, false, S.singleStep, w]);
-      toast(`已从「${w === "final" ? "最终战" : "第 " + w + " 波"}」继续：先识别当前画面…`);
+      toast(`已从「${w === "final" ? "最终段" : "阶段" + w}」继续：先识别当前画面…`);
     } catch (err) { toast("继续失败：" + err.message, true); }
     finally { delete btnResume.dataset.busy; btnResume.disabled = false; btnResume.textContent = old; }
     refreshState().catch(() => {});
@@ -1504,16 +1521,17 @@ if (btnResume) {
 $("#btnPrimary").addEventListener("click", async () => {
   const e = (S.state && S.state.engine) || {};
   if (S.observing) return;
+  if (e.running && e.finish_requested) return;
   const btn = $("#btnPrimary");
   if (btn.dataset.busy === "1") return;
   const old = btn.textContent;
   btn.dataset.busy = "1";
   btn.disabled = true;
-  btn.textContent = e.running ? (e.paused ? "继续中…" : "暂停中…") : "启动中…";
+  btn.textContent = e.running ? "正在安排结束…" : "启动中…";
   try {
     if (e.running) {
-      const r = await apiOk(e.paused ? "engine_resume" : "engine_pause");
-      toast(r.paused ? "已暂停（画面还在，按继续恢复）" : "已继续");
+      await apiOk("engine_finish");
+      toast("已设为结束停止：跑完当前这趟、检查闪光并结算回洞口后停止，不再开始下一趟");
     } else {
       if (!activeProfile()) { toast("先去「宝可梦」页选一只", true); go("plan"); return; }
       await apiOk("engine_start", [S.currentId, false, S.singleStep, ""]);
@@ -1533,9 +1551,9 @@ $("#btnSecondary").addEventListener("click", async () => {
     const old = btn.textContent;
     btn.dataset.busy = "1";
     btn.disabled = true;
-    btn.textContent = "停止中…";
-    try { await apiOk("engine_stop"); toast("已停止"); }
-    catch (err) { toast("停止失败：" + err.message, true); }
+    btn.textContent = "立即停止中…";
+    try { await apiOk("engine_stop"); toast("已立即停止"); }
+    catch (err) { toast("立即停止失败：" + err.message, true); }
     finally { delete btn.dataset.busy; btn.disabled = false; btn.textContent = old; }
     refreshState();
     return;
@@ -1709,9 +1727,9 @@ function renderRouteDetail(data) {
   const route = raw[0] || {};
   const nodes = Array.isArray(route.nodes) ? route.nodes : [];
   const nodeHtml = nodes.map((n, i) => `
-    <div class="route-node"><b>第 ${i + 1} 批</b>
+    <div class="route-node"><b>阶段${i + 1}</b>
       选路 ${Number(n.route) || 1} · 招式 ${Number(n.move) || 1} · ${n.dynamax ? "极巨" : "不极巨"} · ${n.capture === "ball" ? "捕捉" : "不抓"}
-    </div>`).join("") || `<div class="route-node">没有批次数据</div>`;
+    </div>`).join("") || `<div class="route-node">没有阶段数据</div>`;
   box.innerHTML = `
     <h3>${esc(route.name || "路线")}</h3>
     <div class="route-kv">
@@ -1720,7 +1738,7 @@ function renderRouteDetail(data) {
       <span>初始租借</span><b>第 ${Number(route.rental) || 1} 只</b>
       <span>作者</span><b>${esc(route.author || "—")}</b>
     </div>
-    <h4>三批路线</h4>
+    <h4>三阶段路线</h4>
     <div class="route-nodes">${nodeHtml}</div>
     ${route.notes ? `<h4>备注</h4><div class="route-node">${esc(route.notes)}</div>` : ""}
     <h4>导入说明</h4>
@@ -1994,7 +2012,7 @@ function renderHome() {
   const start = document.getElementById("homeStart");
   if (start) {
     if (e.running) {
-      start.textContent = e.paused ? "回到运行 · 已暂停" : "回到运行";
+  start.textContent = e.finish_requested ? "回到运行 · 结束停止中" : (e.paused ? "回到运行 · 保护暂歇中" : "回到运行");
       start.disabled = false;
     } else {
       const ready = readiness(S.state || {});
@@ -2227,7 +2245,7 @@ if ($("#btnSetCur")) {
 }
 if ($("#cfgMask")) $("#cfgMask").addEventListener("click", closeCfg);
 
-/* 配置抽屉顶部小节导航：基本 / 批次 / 最终战 / 备注 */
+/* 配置抽屉顶部小节导航：基本 / 阶段 / 最终段 / 备注 */
 if ($("#dNav")) {
   $("#dNav").addEventListener("click", (ev) => {
     const b = ev.target.closest("b[data-go]");
@@ -2648,7 +2666,7 @@ function renderSeedPool(p) {
     return;
   }
   const tile = (id, tag) => `<span class="enct" draggable="true" data-enc="${id}"`
-    + ` title="#${id}${tag ? " · " + tag : ""}（可拖到某一批）">` + spriteImg(id) + `</span>`;
+    + ` title="#${id}${tag ? " · " + tag : ""}（可拖到某一阶段）">` + spriteImg(id) + `</span>`;
   api("seed_pool", [p.seed]).then((r) => {
     if (!r || !r.ok) {
       box.innerHTML = `<div class="ench"><span>种子解析失败</span><i>SEED POOL</i></div><em>${esc((r && r.error) || "未知错误")}</em>`;
@@ -2760,8 +2778,8 @@ function renderPlan() {
 
   const nodeCard = (n, i) => `
     <div class="node" data-drop="${i}">
-      <div class="nh"><span class="no">${i + 1}</span><b>第 ${i + 1} 批</b><i class="lat">BATCH ${i + 1}</i>
-        ${n.encounter ? `<span class="pinned" data-pin="${i}" title="第 ${i + 1} 批遇到的宝可梦">
+      <div class="nh"><span class="no">${i + 1}</span><b>阶段${i + 1}</b><i class="lat">STAGE ${i + 1}</i>
+        ${n.encounter ? `<span class="pinned" data-pin="${i}" title="阶段${i + 1}遇到的宝可梦">
           <img class="px" src="/api/sprite/${n.encounter}.png" alt="" onerror="this.style.display='none'">
           <button class="pinx" type="button" data-unpin="${i}" title="移除">×</button></span>` : ""}
       </div>
@@ -2788,7 +2806,7 @@ function renderPlan() {
      </div>
      <div class="nodes" data-sec="nodes">${p.nodes.map(nodeCard).join("")}</div>
      <div class="blk" data-sec="final">
-       <div class="bh"><b>最终战</b><i class="lat">FINAL</i><em>神兽那一场，打完就结算</em></div>
+       <div class="bh"><b>最终段</b><i class="lat">FINAL</i><em>神兽那一段，之后检查闪光并结算</em></div>
        <div class="finline">
          <div class="f"><span>招式</span><span class="ctl">${segHTML("move", [[1, "1"], [2, "2"], [3, "3"], [4, "4"]], p.final.move, 'data-scope="final"')}</span></div>
          <div class="f"><span>极巨化</span><span class="ctl">${segHTML("dynamax", [[false, "不用"], [true, "用"]], p.final.dynamax, 'data-scope="final"')}</span></div>
@@ -3194,7 +3212,7 @@ if (segGuard) {
     if (!b) return;
     segValue(segGuard, b.dataset.v);
     scheduleSave();
-    const label = b.dataset.v === "strict" ? "严格（先暂停更早）" : (b.dataset.v === "loose" ? "宽松（尽量不停）" : "标准");
+  const label = b.dataset.v === "strict" ? "严格（更早保护暂歇）" : (b.dataset.v === "loose" ? "宽松（尽量不停）" : "标准");
     toast("保护档位：" + label);
   });
 }
@@ -3479,7 +3497,7 @@ $("#drawerClose").addEventListener("click", closeDrawer);
 $("#dmask").addEventListener("click", closeDrawer);
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { closeDrawer(); closePop(); } });
 
-/* 空格 = 主按钮（开始 / 暂停 / 继续）。输入框里打字、抽屉打开时不抢 */
+/* 空格 = 主按钮（开始 / 运行中为结束停止）。输入框里打字、抽屉打开时不抢 */
 document.addEventListener("keydown", (ev) => {
   if (ev.code !== "Space" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   const t = ev.target;
@@ -3907,8 +3925,7 @@ function renderRunBubble(s) {
   const show = !!eng.running && (S.page !== "run" || settingsOpen);
   bub.hidden = !show;
   if (!show) return;
-  const bits = [eng.paused ? "已暂停" : "运行中", eng.state || "…"];
-  if (eng.next_hint) bits.push(eng.next_hint);
+  const bits = [eng.finish_requested ? "结束停止中" : (eng.paused ? "保护暂歇" : "运行中"), eng.state || "…"];
   bub.textContent = bits.join(" · ");
 }
 
@@ -4032,14 +4049,14 @@ document.addEventListener("scroll", () => { if (ballPopOpen) closeBallPop(); }, 
 function renderMini(s, e) {
   const st = document.getElementById("mState");
   if (!st) return;
-  st.textContent = e.running ? (e.paused ? "已暂停" : "运行中") : "空闲";
+  st.textContent = e.running ? (e.finish_requested ? "结束停止中" : (e.paused ? "保护暂歇" : "运行中")) : "空闲";
   const sub = document.getElementById("mSub");
   if (sub) sub.textContent = ($("#nextText") || {}).textContent || "未开始";
   const runs = document.getElementById("mRuns"), shiny = document.getElementById("mShiny");
   if (runs) runs.textContent = String((S.stats || {}).runs ?? 0);
   if (shiny) shiny.textContent = String((S.stats || {}).shinies ?? 0);
   const run = document.getElementById("mBtnRun");
-  if (run) run.textContent = e.running ? (e.paused ? "继续" : "暂停") : "开始";
+  if (run) run.textContent = e.running ? (e.finish_requested ? "收尾中" : "结束停止") : "开始";
   const log = document.getElementById("mLog");
   if (log) {
     const last = (S.logs || []).slice(-3).reverse();
@@ -4062,62 +4079,63 @@ if ($("#mBtnStop")) $("#mBtnStop").addEventListener("click", () => $("#btnSecond
 
 /* ===== 小窗口挂机模式 ===== */
 /* ===== 极简悬浮窗：两行状态 + 悬停操作 ===== */
-const FLOAT_CN_NUM = ["", "一", "二", "三", "四", "五", "六"];
+function floatStageName(n) {
+  return `阶段${Math.max(1, Number(n) || 1)}`;
+}
 
-function floatBatchWord(n) {
-  const i = Math.max(1, Number(n) || 1);
-  return `${FLOAT_CN_NUM[i] || String(i)}批`;
+function floatActionText(action) {
+  const a = String(action || "").trim();
+  if (!a || a === "准备中") return "准备中";
+  if (a === "进洞") return "准备进洞";
+  if (a === "匹配界面") return "等待匹配";
+  if (a === "选租借" || a === "等队友选宝可梦") return "选宝可梦";
+  if (a === "选招") return "选招 · 按方案出招";
+  if (a === "捕捉") return "捕捉 · 按方案投球";
+  if (a === "对战") return "战斗";
+  return a.replace(/·/g, " · ");
 }
 
 function floatFlowText(e) {
   const s = String((e || {}).state || "").trim();
   if (!s || s === "已暂停" || s === "已停止" || s === "空闲") return "";
-  let m = s.match(/^第\s*(\d+)\s*批(?:·(.+))?$/);
+  const m = s.match(/^(阶段\s*\d+|最终段)(?:·(.+))?$/);
   if (m) {
-    const batch = floatBatchWord(m[1]);
-    const action = String(m[2] || "").trim();
-    if (!action) return `${batch} · 准备`;
-    const detail = {
-      "选路": "按方案选路",
-      "选招": "按方案出招",
-      "对战": "按方案出招",
-      "捕捉": "按方案投球",
-    }[action] || "";
-    return detail ? `${batch} · ${action} · ${detail}` : `${batch} · ${action}`;
+    const prefix = m[1].replace(/\s+/g, "");
+    if (e && e.finish_requested) return `${prefix} · 正在结束停止…`;
+    return `${prefix} · ${floatActionText(m[2])}`;
   }
+  // 兼容旧状态文本（正常轮询已全部使用阶段N/最终段）。
+  const legacy = s.match(/^第\s*(\d+)\s*批(?:·(.+))?$/);
+  if (legacy) return `${floatStageName(legacy[1])} · ${floatActionText(legacy[2])}`;
   switch (s) {
-    case "进洞": return "准备 · 进洞";
-    case "匹配界面": return "准备 · 匹配";
+    case "进洞": return "阶段1 · 准备进洞";
+    case "匹配界面": return "阶段1 · 等待匹配";
     case "选租借":
-    case "等队友选宝可梦": return "准备 · 选宝可梦";
-    case "选路后事件": return `${floatBatchWord(Number(e.stage_step) || 1)} · 事件 · NPC`;
-    case "最终战": return "最终 · 神兽战";
-    case "最终战·对战": return "最终 · 神兽战 · 按方案出招";
-    case "最终战·选招": return "最终 · 选招 · 按方案出招";
-    case "最终战·捕捉": return "最终 · 捕捉 · 神兽";
+    case "等队友选宝可梦": return "阶段1 · 选宝可梦";
+    case "最终战": return "最终段 · 准备中";
     case "结算·等提示":
-    case "结算": return "结算 · 检查闪光";
-    case "结算·等你操作": return "结算 · 等待手动";
-    case "闪光·已停": return "结算 · 闪光已停";
-    case "闪光·已停（神兽）": return "神兽闪光 · 已停手";
+    case "结算": return "最终段 · 结算 · 检查闪光";
+    case "结算·等你操作": return "最终段 · 结算 · 等待手动";
+    case "闪光·已停": return "最终段 · 结算 · 闪光已停";
+    case "闪光·已停（神兽）": return "最终段 · 神兽闪光 · 已停手";
     case "收尾·回洞口":
-    case "等待下一轮": return "收尾 · 回洞口";
-    case "恢复·重启游戏": return "恢复 · 重启游戏";
-    case "继续·等画面": return "继续 · 等待画面";
+    case "等待下一轮": return "最终段 · 收尾 · 回洞口";
+    case "恢复·重启游戏": return "阶段1 · 恢复 · 重启游戏";
+    case "继续·等画面": return "阶段1 · 继续等待画面";
     default:
-      if (s.startsWith("单步等待")) return "单步 · 等待确认";
-      return s.replace(/·/g, " · ").replace(/\s+/g, " ").trim();
+      if (s.startsWith("单步等待")) return `阶段1 · ${s.replace(/·/g, " · ").replace(/\s+/g, " ").trim()}`;
+      return `阶段1 · ${s.replace(/·/g, " · ").replace(/\s+/g, " ").trim()}`;
   }
 }
 
 function floatFlowFallback(e) {
   const phase = String((e || {}).phase || "").trim();
   const map = {
-    "洞口准备": "准备 · 进洞", "匹配中": "准备 · 匹配", "选租借": "准备 · 选宝可梦",
+    "准备": "准备中", "洞口准备": "准备进洞", "匹配中": "等待匹配", "选租借": "选宝可梦",
     "分岔选路": "选路", "战斗中": "战斗", "处理宝可梦": "捕捉", "事件": "事件",
     "结算": "结算 · 检查闪光", "收尾": "收尾 · 回洞口",
   };
-  return map[phase] || "准备 · 进行中";
+  return `阶段1 · ${map[phase] || "准备中"}`;
 }
 
 function floatPercent(e) {
@@ -4348,6 +4366,30 @@ function syncFloatLayout(on) {
   if (page) page.hidden = !on;
 }
 
+function nextModePaint() {
+  return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+}
+
+async function modeVeilIn() {
+  const veil = document.getElementById("modeVeil");
+  if (!veil) return;
+  clearTimeout(S._modeVeilTimer);
+  S._modeVeilTimer = 0;
+  veil.hidden = false;
+  void veil.offsetWidth;              // 先落一帧透明态，再触发柔焦幕布淡入
+  veil.classList.add("show");
+  if (!_floatFxEnabled()) return;
+  await new Promise((resolve) => setTimeout(resolve, 215));
+}
+
+async function modeVeilOut() {
+  const veil = document.getElementById("modeVeil");
+  if (!veil) return;
+  veil.classList.remove("show");
+  if (_floatFxEnabled()) await new Promise((resolve) => setTimeout(resolve, 390));
+  if (!veil.classList.contains("show")) veil.hidden = true;
+}
+
 function paintFloatControls(e) {
   const pin = document.getElementById("floatPin");
   const run = document.getElementById("floatRun");
@@ -4360,13 +4402,14 @@ function paintFloatControls(e) {
   }
   const running = !!e.running;
   const paused = !!e.paused;
+  const finishing = !!e.finish_requested;
   if (run) {
     const alert = !running && !!S.floatAlert;
     const primary = document.getElementById("btnPrimary");
     const canStart = !!primary && !primary.disabled && primary.dataset.busy !== "1" && !S.observing;
-    const want = running ? (paused ? "继续" : "暂停") : "开始";
-    const playLike = !running || paused;
-    run.disabled = running ? false : (alert || !canStart);
+    const want = running ? (finishing ? "收尾中" : "结束停止") : "开始";
+    const playLike = !running;
+    run.disabled = running ? finishing : (alert || !canStart);
     if (run.dataset.mode !== want) {
       run.dataset.mode = want;
       const label = run.querySelector("span");
@@ -4374,15 +4417,15 @@ function paintFloatControls(e) {
       if (label) label.textContent = want;
       if (svg) svg.innerHTML = playLike
         ? '<path d="M5.2 3.3 12.2 8l-7 4.7z" fill="currentColor" stroke="none"/>'
-        : '<path d="M5 3.5v9M11 3.5v9"/>';
+        : '<path d="M5 3.5h9M5 8h9M5 12.5h9"/>';
     }
     run.setAttribute("aria-label", running
-      ? (paused ? "继续运行" : "暂停")
+      ? (finishing ? "正在结束停止：本趟收尾后不再开始下一趟" : "结束停止：完成当前这一趟并结算回洞口后停止")
       : (alert ? "开始（当前为异常停止状态）" : (canStart ? "开始运行" : "开始（当前条件未就绪）")));
   }
   if (stop) {
     stop.disabled = !running;
-    stop.setAttribute("aria-label", running ? "停止任务" : "停止（当前没有运行中的任务）");
+    stop.setAttribute("aria-label", running ? "立即停止（不等待本趟结束）" : "停止（当前没有运行中的任务）");
   }
   if (exit) exit.disabled = false;
 }
@@ -4590,39 +4633,49 @@ function endFloatDrag(ev) {
 }
 
 async function enterFloatMode() {
-  if (S.floatMode) return;
+  if (S.floatMode || S._modeSwitching) return;
+  S._modeSwitching = "to-float";
   hideMiniMenu();
   cancelFloatLongPress(true);
-  S.floatMode = true;
-  S.floatExpanded = false;
-  S.floatPinned = true;
-  S.floatDragging = false;
-  S._floatDragPointer = null;
-  S._floatDragDirty = false;
   clearFloatHoverTimers();
   try { closeDrawer(); } catch (e) { /* 未初始化 */ }
   try { closePop(); } catch (e) { /* 未初始化 */ }
   try { closeBallPop(); } catch (e) { /* 未初始化 */ }
   try { closeCfg(); } catch (e) { /* 未初始化 */ }
   const page = document.getElementById("floatPage");
-  if (page) page.classList.remove("expanded", "armed", "dragging");
-  syncFloatLayout(true);
-  renderFloat(S.state || {}, ((S.state || {}).engine) || {});
   try {
+    // 先在完整窗口上缓缓暗下来，遮住原生改尺寸/圆角的那一瞬间，再让胶囊轻轻显现。
+    await modeVeilIn();
+    S.floatMode = true;
+    S.floatExpanded = false;
+    S.floatPinned = true;
+    S.floatDragging = false;
+    S._floatDragPointer = null;
+    S._floatDragDirty = false;
+    if (page) page.classList.remove("expanded", "armed", "dragging");
+    syncFloatLayout(true);
+    renderFloat(S.state || {}, ((S.state || {}).engine) || {});
     const r = await queueFloatNative("float_enter");
     if (r && r.ok === false) throw new Error(r.error || "进入悬浮窗失败");
     document.documentElement.dataset.floatAlpha = r && r.alpha ? "1" : "0";
+    await nextModePaint();
+    await modeVeilOut();
   } catch (err) {
     S.floatMode = false;
     syncFloatLayout(false);
     S._floatQueue = Promise.resolve();
     try { await api("float_restore"); } catch (e) { /* 忽略 */ }
+    await modeVeilOut();
     toast("进入悬浮窗失败：" + (err.message || err), true);
+  } finally {
+    S._modeSwitching = null;
   }
 }
 
-function leaveFloatMode() {
+async function leaveFloatMode() {
   if (!S.floatMode) return Promise.resolve();
+  if (S._modeSwitching) return;
+  S._modeSwitching = "to-full";
   clearFloatHoverTimers();
   cancelFloatLongPress(true);
   S.floatExpanded = false;
@@ -4632,8 +4685,17 @@ function leaveFloatMode() {
   S.floatMode = false;
   const page = document.getElementById("floatPage");
   if (page) page.classList.remove("expanded", "armed", "dragging");
-  syncFloatLayout(false);
-  return queueFloatNative("float_restore").catch(() => {});
+  try {
+    // 胶囊下的界面先收暗，恢复完整窗口的动作完全藏在幕布后面；
+    // 等新尺寸完成首帧绘制后再慢慢揭开，避免先闪一下半成品布局。
+    await modeVeilIn();
+    syncFloatLayout(false);
+    await queueFloatNative("float_restore").catch(() => {});
+    await nextModePaint();
+    await modeVeilOut();
+  } finally {
+    S._modeSwitching = null;
+  }
 }
 
 function bindFloat() {
@@ -4805,7 +4867,7 @@ const PHASE_DESC = {
   "匹配中": "按下「大家一起挑战」→ 切到选租借页之前",
   "选租借": "选租借页 → 大家一起出发",
   "分岔选路": "选路页出现 → 按下投票（有 NPC 事件先处理）",
-  "事件": "选路后 / 第 3 批战斗后，路上的研究员、背包客、树果",
+    "事件": "选路后 / 阶段3战斗后，路上的研究员、背包客、树果",
   "战斗中": "事件或选路结束 → 出现「是否捕捉」之前",
   "处理宝可梦": "捕捉提示 → 替换界面消失",
   "结算": "结算列表 → 闪光检查 / 带走 / 离开",
@@ -4825,12 +4887,12 @@ function renderMiniPage(s, e) {
   if (!okPad) missing.push("手柄没连");
   if (!okPlan) missing.push("未选方案");
   const readyOK = missing.length === 0;
-  st.textContent = on ? (paused ? "已暂停" : "运行中") : (e.error ? "已停止" : "空闲");
+  st.textContent = on ? (e.finish_requested ? "结束停止中" : (paused ? "保护暂歇" : "运行中")) : (e.error ? "已停止" : "空闲");
   // 顶部状态胶囊：不可开始 / 可开始 / 运行中 / 处理运行错误
   const pill = document.getElementById("mpPill");
   if (pill) {
     let text = "不可开始", cls = "no";
-    if (on) { text = paused ? "已暂停" : "运行中"; cls = "run"; }
+    if (on) { text = e.finish_requested ? "结束停止中" : (paused ? "保护暂歇" : "运行中"); cls = "run"; }
     else if (e.error) { text = "处理运行错误"; cls = "err"; }
     else if (readyOK) { text = "可开始"; cls = "ok"; }
     pill.textContent = text;
@@ -4841,7 +4903,7 @@ function renderMiniPage(s, e) {
   const rt = document.getElementById("mpReadyText");
   if (rdy && rt) {
     rdy.className = "mp-ready " + (readyOK ? "ok" : "bad");
-    rt.textContent = on ? (paused ? "已暂停" : "运行中") : (readyOK ? "可以开始" : "还不能开始：" + missing.join(" · "));
+    rt.textContent = on ? (e.finish_requested ? "结束停止中" : (paused ? "保护暂歇" : "运行中")) : (readyOK ? "可以开始" : "还不能开始：" + missing.join(" · "));
   }
   const dot = document.getElementById("mpDot");
   if (dot) { dot.className = "mp-dot" + (on ? (paused ? " paused" : " run") : ""); }
@@ -4951,8 +5013,10 @@ function renderMiniPage(s, e) {
 
   const run = document.getElementById("mpRun");
   if (run) {
-    run.textContent = on ? (paused ? "继续" : "暂停") : "开始";
-    run.classList.toggle("pause", on && !paused);
+    const finishing = !!e.finish_requested;
+    run.textContent = on ? (finishing ? "结束停止中…" : "结束停止") : "开始";
+    run.disabled = on && finishing;
+    run.classList.toggle("pause", on && !finishing);
   }
   const stopB = document.getElementById("mpStop");
   if (stopB) {
@@ -4984,8 +5048,10 @@ function renderMiniPage(s, e) {
   if (eta) {
     if (!on) {
       eta.textContent = e.error ? "已停止 · 看日志" : ((e.trips || 0) > 0 ? "本趟已结束" : "未开始");
+    } else if (e.finish_requested) {
+      eta.textContent = "结束停止中 · 本趟收尾后不再开下一趟";
     } else if (paused) {
-      eta.textContent = "已暂停";
+      eta.textContent = "保护暂歇中";
     } else if (e.timing_done) {
       eta.textContent = "本趟已结束";
     } else if (pct < 14) {
