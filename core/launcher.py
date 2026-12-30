@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import threading
 import time
@@ -47,6 +48,21 @@ class HostLauncher:
     def logs(self, count: int = 80) -> list[str]:
         with self._lock:
             return self._lines[-count:]
+
+    @staticmethod
+    def startup_error_from_log(text: str) -> str:
+        """把子进程“串口被独占”的堆栈翻成用户能处理的提示；其它启动错误不误分类。"""
+        raw = str(text or "")
+        m = re.search(r"could not open port ['\"]([^'\"]+)['\"]:\s*PermissionError", raw)
+        if m:
+            port = m.group(1)
+            return (f"开房板 {port} 被其他程序独占（Windows 拒绝访问），不是板子没插或驱动坏了。"
+                    "请关闭正在占用该串口的程序（另一个助手实例、串口监视器、烧录工具等），"
+                    f"或拔插开房板后再试；若仍失败请重启电脑释放被占用的 {port}。")
+        m = re.search(r"could not open port ['\"]([^'\"]+)['\"]:", raw)
+        if m:
+            return f"打不开开房板串口 {m.group(1)}：请检查开房板是否插稳、是否被其它程序占用，必要时拔插后再试。"
+        return ""
 
     def status(self) -> dict[str, Any]:
         return {
@@ -317,6 +333,32 @@ class HostLauncher:
         self._log(f"[cmd] {' '.join(cmd)}")
         self._reader = threading.Thread(target=self._read, daemon=True, name="host-log")
         self._reader.start()
+        # Popen 成功不等于开房程序真的起来了：串口被独占等错误会在一瞬间退出。
+        # 等过启动初期再返回；若已退出，把真实原因写进 last_error，让上层现有重试立刻生效。
+        grace_end = time.monotonic() + 1.2
+        while time.monotonic() < grace_end:
+            proc = self._proc
+            if proc is None or proc.poll() is not None:
+                break
+            time.sleep(0.05)
+        proc = self._proc
+        if proc is not None and proc.poll() is not None:
+            try:
+                self._reader.join(timeout=1.0)
+            except Exception:  # noqa: BLE001
+                pass
+            with self._lock:
+                tail = "\n".join(self._lines[-120:])
+            hint = self.startup_error_from_log(tail)
+            if hint:
+                self.last_error = hint
+                self._log("[host] " + hint)
+            elif not self.last_error:
+                last = next((x.strip() for x in reversed(self._lines[-40:]) if x.strip()), "")
+                self.last_error = "开房进程启动后立即退出" + (f"：{last[-240:]}" if last else "")
+                self._log("[host] " + self.last_error)
+            self._proc = None
+            return False
         return True
 
     @staticmethod
@@ -343,8 +385,20 @@ class HostLauncher:
                 self._log(line.rstrip())
         except OSError:
             pass
-        code = proc.poll()
+        try:
+            code = proc.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            code = proc.poll()
         self._log(f"[host] 进程结束，返回码 {code}")
+        if code not in (0, None):
+            with self._lock:
+                tail = "\n".join(self._lines[-120:])
+            hint = self.startup_error_from_log(tail)
+            if hint:
+                self.last_error = hint
+            elif not self.last_error:
+                last = next((x.strip() for x in reversed(self._lines[-40:]) if x.strip()), "")
+                self.last_error = f"开房进程异常退出（返回码 {code}）" + (f"：{last[-240:]}" if last else "")
 
     def stop(self) -> None:
         proc = self._proc

@@ -573,9 +573,11 @@
               <div class="swrow">
                 <label class="sw"><input type="checkbox" id="swNotifyBoss"><i></i> 神兽闪</label>
                 <label class="sw"><input type="checkbox" id="swNotifyNormal"><i></i> 普通闪</label>
-                <label class="sw"><input type="checkbox" id="swNotifyIncomplete"><i></i> 检查未完成</label>
-              </div>
-              <div class="acts"><button class="sub" id="btnNotifyTest" type="button">发送测试邮件</button></div>
+<label class="sw"><input type="checkbox" id="swNotifyIncomplete"><i></i> 闪光检查未完成</label>
+<label class="sw"><input type="checkbox" id="swNotifyStopped"><i></i> 停机未自动重开</label>
+</div>
+<div class="vhint" id="notifyHint">「闪光检查未完成」只指验闪流程中断、无法确认是否闪光；不是所有停机。「停机未自动重开」是新增兜底：异常停止后没有通过重开游戏继续时发邮件（用户主动停止、正常结束、演练不发）。</div>
+<div class="acts"><button class="sub" id="btnNotifyTest" type="button">发送测试邮件</button></div>
             </div>
           </div>
         </details>
@@ -610,15 +612,17 @@
 
             <div class="sc2" id="cardDebug">
               <div class="shd"><b>调试</b><i>排查识别与按键</i></div>
-              <label class="sw"><input type="checkbox" id="swDialogCap"><i></i> 对话采集（截图 + 日志）</label>
-              <label class="sw"><input type="checkbox" id="swPreview"><i></i> 运行页显示画面预览（用 OBS 看时关掉）</label>
-              <div class="acts">
+<label class="sw"><input type="checkbox" id="swDialogCap"><i></i> 对话采集（截图 + 日志）</label>
+<label class="sw"><input type="checkbox" id="swPreview"><i></i> 运行页显示画面预览（用 OBS 看时关掉）</label>
+<label class="sw"><input type="checkbox" id="swBossJudgeShot"><i></i> 神兽判定页面截图（每次到神兽判定存一张整页图，复盘用）</label>
+<div class="acts">
                 <button class="sub" id="btnVision" type="button">识别调试</button>
                 <button class="sub" id="btnKeys" type="button">手动按键</button>
                 <button class="sub" id="btnDebugRecover" type="button">调试：退出游戏并重开</button>
                 <button class="sub" id="btnAllLogs2" type="button">全部日志</button>
-                <button class="sub" id="btnLogDir" type="button">打开日志目录</button>
-                <button class="sub" id="btnDialogDir" type="button">对话记录</button>
+<button class="sub" id="btnLogDir" type="button">打开日志目录</button>
+<button class="sub" id="btnDialogDir" type="button">对话记录</button>
+<button class="sub" id="btnBossJudgeDir" type="button">神兽判定截图目录</button>
                 <button class="sub danger" id="btnQuit" type="button">退出程序</button>
               </div>
         <details class="adv"><summary>进阶：逐步调试 / 识别阈值</summary>
@@ -653,10 +657,10 @@
             </div>
             <div class="sc2" id="cardStorage">
               <div class="shd"><b>日志与空间</b><i>查看占用，必要时一键清理</i></div>
-              <div class="vhint" id="storageHint">可清理运行日志、对话采集和更新包缓存；闪光截图、宝可梦图片、方案备份会保留。</div>
-              <div class="acts">
-                <button class="sub" id="btnLogsManage" type="button">查看日志与占用</button>
-                <button class="sub danger" id="btnDiagnosticsClean" type="button">一键清理诊断文件</button>
+<div class="vhint" id="storageHint">可按分类勾选清理：运行日志与排查图、对话采集、神兽判定截图、更新包缓存。真实闪光截图、宝可梦图片、方案备份等会保留。</div>
+<div class="acts">
+<button class="sub" id="btnLogsManage" type="button">查看日志与占用</button>
+<button class="sub" id="btnDiagnosticsClean" type="button">选择要清理的日志/缓存…</button>
               </div>
             </div>
           </div>
@@ -679,6 +683,7 @@
       <span id="pId">点一只宝可梦</span>
       <div class="types" id="dTypes"></div>
     </div>
+    <div class="preset-run" id="pPresetStats" aria-label="当前预设运行统计"></div>
     <button class="curtag" id="btnSetCur" type="button" title="把这套设为当前上阵的方案">设为当前</button>
     <div class="dsum" id="pStats"></div>
     <button class="cfgx" id="btnCfgClose" type="button" aria-label="关闭">×</button>
@@ -842,7 +847,8 @@
   <div class="dbody2" id="drawerLogs" hidden>
     <div class="srow">
       <button class="sub" id="btnClearLogs" type="button">清空本页日志</button>
-      <button class="sub danger" id="btnDiagnosticsClean2" type="button">一键清理诊断文件</button>
+      <button class="sub" id="btnDiagToggleAll" type="button">全选可清理</button>
+      <button class="sub danger" id="btnDiagnosticsClean2" type="button">清理所选分类</button>
       <button class="sub" id="btnLogDir2" type="button">打开日志目录</button>
     </div>
     <div class="logsum" id="logStorageSummary">正在统计日志占用…</div>

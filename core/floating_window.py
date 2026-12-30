@@ -380,10 +380,12 @@ class FloatingWindow:
                 x, y, w, h, radius = compute_layout(
                     scale, work, self._anchor_right, self._anchor_top)
                 self._set_rect((x, y, w, h))
-                if self._alpha_surface:
-                    self._clear_region()
-                else:
-                    self._set_region(w, h, radius)
+                # 即使 DWM 的逐像素 Alpha 已开启，也始终保留原生圆形裁剪作为第二道
+                # 几何边界。WebView2 在某些还原/重组时序会短暂用默认白底重绘透明
+                # 圆角外的矩形区域；只靠 Alpha 会出现四角白方块。GDI 裁剪不依赖
+                # 浏览器背景是否透明，能保证窗口外轮廓始终是圆角；内部仍由 DWM
+                # Alpha 合成文字与柔光，不改尺寸、悬停或拖动逻辑。
+                self._set_region(w, h, radius)
                 self._set_topmost_native(True)
                 self._last_rect, self._last_radius = (x, y, w, h), radius
                 return {"ok": True, "x": x, "y": y, "width": w, "height": h,

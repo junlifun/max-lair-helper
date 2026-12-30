@@ -25,6 +25,10 @@ DEFAULTS: dict[str, Any] = {
     "dialog": {
         "enabled": False,         # 底部对话采集（默认关闭；设置里可开）
     },
+    "debug": {
+        # 每次到达神兽判定详情页存一张整页截图，供人工复盘；默认关闭，不影响闪光判定。
+        "boss_judge_shot": False,
+    },
     "pokeldn": {
         "repo": "vendor/pokeldn",
         "python": "",
@@ -76,6 +80,7 @@ DEFAULTS: dict[str, Any] = {
         "on_boss_shiny": True,     # 神兽闪光
         "on_normal_shiny": True,   # 普通闪光
         "on_incomplete": True,     # 闪光检查没跑完（可能漏看神兽）
+        "on_stopped_unrecovered": True,  # 异常停机且没有重开游戏继续时的兜底提醒
         "email": {
             "smtp": "smtp.qq.com",
             "port": 465,

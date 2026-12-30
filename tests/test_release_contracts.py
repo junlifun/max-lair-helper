@@ -18,7 +18,7 @@ class ReleaseContractTests(unittest.TestCase):
         compile(text, "app.py", "exec")   # 安装版入口必须先能编译；v2 曾因缩进错误启动即退出
         m = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"', text, flags=re.M)
         self.assertIsNotNone(m)
-        self.assertEqual(m.group(1), "0.4.13")
+        self.assertEqual(m.group(1), "0.4.14")
         self.assertTrue((ROOT / "build" / "build_release.ps1").read_bytes().startswith(
             b"\xef\xbb\xbf"), "build_release.ps1 必须保持 UTF-8 BOM")
 
@@ -37,7 +37,7 @@ class ReleaseContractTests(unittest.TestCase):
 
     def test_release_notes_and_public_terms_start_with_this_test_build(self):
         notes = (ROOT / "docs" / "RELEASE_NOTES.md").read_text(encoding="utf-8")
-        self.assertTrue(notes.startswith("# 极巨大冒险助手 v0.4.13（正式版）"))
+        self.assertTrue(notes.startswith("# 极巨大冒险助手 v0.4.14（正式版）"))
         self.assertIn("神兽闪光", notes)
         self.assertNotIn("关底", (ROOT / "README.md").read_text(encoding="utf-8"))
         self.assertNotIn("关底", (ROOT / "AGENTS.md").read_text(encoding="utf-8"))
@@ -47,7 +47,7 @@ class ReleaseContractTests(unittest.TestCase):
 
     def test_blank_profile_template_is_still_empty(self):
         data = json.loads((ROOT / "resources" / "profiles.json").read_text(encoding="utf-8"))
-        self.assertEqual(data, {"version": 5, "profiles": [], "species_stats": {},
+        self.assertEqual(data, {"version": 6, "profiles": [], "species_stats": {},
                                 "species_marks": {}})
 
     def test_floating_window_contract_is_independent_from_regular_mini(self):
@@ -297,10 +297,15 @@ class ReleaseContractTests(unittest.TestCase):
         # 最终神兽捕获过程保持“最终段·捕获中”；识别到结算后才切换到结算。
         self.assertIn('if seen_title:\n            self.state = "最终段·结算·等提示"', engine_text)
         self.assertNotIn('\n        self.state = "最终段·结算·等提示"\n        self.phase = "结算"\n        self.step = 4', engine_text)
-        # 更新说明面向用户保持简短：仅当前版本与近期亮点，不恢复逐轮开发记录。
+        # v0.4.14 是 v1-v12 累计正式版：发布说明按主题汇总，不再逐轮堆叠原始测试记录。
         notes = (ROOT / "docs" / "RELEASE_NOTES.md").read_text(encoding="utf-8")
-        self.assertLess(len(notes), 3600)
-        self.assertIn("## 近期更新亮点", notes)
+        self.assertLess(len(notes), 7000)
+        self.assertIn("## 一、结算与验闪可靠性", notes)
+        self.assertIn("## 二、手柄服务与开房可靠性", notes)
+        self.assertIn("## 三、方案隔离与显示正确性", notes)
+        self.assertIn("## 四、复盘、通知与清理", notes)
+        self.assertIn("## 五、预设统计与近期功能亮点", notes)
+        self.assertNotIn("（本地测试版）", notes)
         self.assertNotIn("v0.4.11-v14（本地测试版）", notes)
         self.assertNotIn("DWM", notes)
         # 战斗结束后的捕获提示、选路确认 3 秒后的后续预告，全部带阶段前缀。

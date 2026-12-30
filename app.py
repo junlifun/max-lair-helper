@@ -51,7 +51,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.4.13"   # 启动日志和界面右上角都会显示
+APP_VERSION = "0.4.14"   # 启动日志和界面右上角都会显示
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -131,6 +131,7 @@ class Api:
         # 用户上次保存的开关必须在冷启动时就应用到引擎，不能等再次保存设置。
         self.engine.apply_flow_settings(flow_cfg)
         self.engine.set_dialog_capture(bool((self.settings.get("dialog") or {}).get("enabled", False)))
+        self.engine.set_boss_judge_shot(bool((self.settings.get("debug") or {}).get("boss_judge_shot", False)))
         # 观察模式：复用同一个 OCR 实例，只读判页、不发按键
         self.observer = Observer(self.engine.ocr, self.templates)
         # 过载 / 卡死保护：过载先暂停，持续过载或长时间没动作再安全停止
@@ -333,6 +334,10 @@ class Api:
         surface_ok = self._float_surface(True)
         result = self.floating.enter(self._app_hwnd(), alpha_surface=surface_ok)
         if result.get("ok"):
+            if surface_ok:
+                # pywebview 在切无边框/移动窗口后可能让 WebView2 重新使用默认背景；
+                # 原生圆角裁剪已兜底，这里再补一次透明表面，确保圆角外始终透出桌面。
+                self._float_surface(True)
             self.log("info", "已进入极简悬浮窗模式")
         else:
             self._float_surface(False)
@@ -447,13 +452,23 @@ class Api:
 
     def _on_notify(self, kind: str, name: str, score: float, boss: bool, extra: str,
                    image: str = "") -> None:
-        """引擎发现闪光/检查未完成时回调：发 QQ 邮箱通知（神兽同步发，其它后台发）。"""
+        """引擎发现闪光、检查未完成或异常停机未恢复时回调；只发通知，不碰游戏。"""
         try:
             cfg = self.settings.get("notify") or {}
             if not cfg.get("enabled"):
                 return
+            if kind == "stopped_unrecovered":
+                # 通用兜底与专属告警去重：只有本轮专属告警的类别确实已开启（会发）才跳过；
+                # 用户关掉「闪光检查未完成」等专属项后，通用兜底仍能提醒这类停手。
+                flags = {"boss": "on_boss_shiny", "normal": "on_normal_shiny",
+                         "incomplete": "on_incomplete"}
+                raised = {k[0] for k in getattr(self.engine, "_notified", set())
+                          if isinstance(k, tuple) and k}
+                if any(cfg.get(flags[k], True) is not False for k in raised if k in flags):
+                    return
             flag = {"boss": "on_boss_shiny", "normal": "on_normal_shiny",
-                    "incomplete": "on_incomplete"}.get(str(kind))
+                    "incomplete": "on_incomplete",
+                    "stopped_unrecovered": "on_stopped_unrecovered"}.get(str(kind))
             if flag and cfg.get(flag, True) is False:
                 return
             prof = self.engine.profile or {}
@@ -482,19 +497,33 @@ class Api:
                         f"时间：{when}\n"
                         + ("截图见附件。\n" if image else "")
                         + f"{extra}")
-            else:
+            elif kind == "incomplete":
                 subject = f"【闪光检查未完成】{who}"
                 body = (f"本趟闪光检查没有跑完，可能漏看神兽闪光。\n\n"
                         f"方案：{who}（#{sp}）\n"
                         f"时间：{when}\n"
                         f"工具已安全停下，请人工确认。\n"
                         f"{extra}")
+            elif kind == "stopped_unrecovered":
+                auto = "开" if getattr(self.engine, "_auto_recover", False) else "关"
+                subject = f"【异常停止·未自动重开】{who}"
+                body = (f"自动化已经停止，并且没有重启游戏来继续。\n\n"
+                        f"方案：{who}（#{sp}，seed {seed or '随机'}）\n"
+                        f"时间：{when}\n"
+                        f"原因：{extra or '未提供原因'}\n"
+                        f"本趟：第 {self.engine.trips + 1} 趟\n"
+                        f"自动重开游戏开关：{auto}\n"
+                        f"神兽闪停手：{'是' if boss else '否'}\n\n"
+                        f"程序没有自动重开游戏继续。请查看游戏/采集卡状态，确认后手动处理。")
+            else:
+                return
 
-            if kind == "boss":
-                # 神兽闪：交给脱离进程发，主程序不被 SMTP 的 4~10 秒拖住；
-                # 子进程独立存活，主程序退出后它继续把邮件发完。
+            if kind in {"boss", "stopped_unrecovered"}:
+                # 神兽闪会退出，停机告警旁可能触发程序自动重启：交给脱离的子进程，
+                # 主程序不被 SMTP 的 4~10 秒拖住，退出后也能把邮件发完。
                 if self._notify_detached(cfg, subject, body, image):
-                    self.log("info", "出闪通知已交给后台进程发送（不阻塞退出）")
+                    self.log("info", ("出闪通知" if kind == "boss" else "停机告警")
+                             + "已交给后台进程发送（不阻塞退出/重启）")
                 else:
                     ok, err = notify_mod.send(cfg, subject, body, image=image)
                     self.log("info" if ok else "warn",
@@ -814,19 +843,28 @@ class Api:
     def logs_info(self) -> dict[str, Any]:
         """列出日志/诊断占用的空间和可查看的日志文件。只读。"""
         categories = [
-            ("logs", "运行日志", paths.logs_dir(), True),
-            ("dialog", "对话截图与日志", paths.dialog_dir(), True),
-            ("updates", "更新包缓存", paths.cache_dir() / "updates", True),
-            ("captures", "闪光截图（保留）", paths.captures_dir(), False),
-            ("sprites", "宝可梦图片（保留）", paths.sprites_dir(), False),
-            ("webview", "网页缓存（保留）", paths.webview_dir(), False),
-            ("backups", "方案备份（保留）", paths.data_dir() / "backups", False),
+            ("logs", "运行日志与排查图", paths.logs_dir(), True,
+             "engine/app/采集/手柄的运行记录、逐趟步骤，以及识别失败时的排查图；用于追查问题和回溯流程。"),
+            ("dialog", "对话采集", paths.dialog_dir(), True,
+             "只有手动开启「对话采集」才生成：游戏对话的截图和逐句 JSONL，用来校对识图，不参与闪光判定。"),
+            ("boss_judge", "神兽判定截图", paths.boss_judge_dir(), True,
+             "只有开启调试「神兽判定页面截图」才生成：每次到达神兽判定详情页的整页图，供人工复盘；不参与闪光判定。"),
+            ("updates", "更新包缓存", paths.cache_dir() / "updates", True,
+             "检查/下载程序更新留下的安装包与缓存，可重新下载；正在下载或正在选用的本地更新包会保留。"),
+            ("captures", "闪光截图（保留）", paths.captures_dir(), False,
+             "程序判定为闪光时保存的证据图，包含神兽和普通闪光。属于实闪记录，不参与清理。"),
+            ("sprites", "宝可梦图片（保留）", paths.sprites_dir(), False,
+             "界面和方案列表使用的宝可梦图标/立绘缓存；删后会重新生成，为避免界面缺图默认保留。"),
+            ("webview", "网页缓存（保留）", paths.webview_dir(), False,
+             "界面窗口的浏览器缓存；不含方案统计，程序运行时占用中，默认保留。"),
+            ("backups", "方案备份（保留）", paths.data_dir() / "backups", False,
+             "修改方案、升级迁移前自动保存的备份，用于恢复配置和统计，默认保留。"),
         ]
         items = []
-        for key, label, root, cleanable in categories:
+        for key, label, root, cleanable, desc in categories:
             size, count = self._dir_usage(root)
             items.append({"key": key, "label": label, "bytes": size,
-                          "files": count, "cleanable": cleanable})
+                          "files": count, "cleanable": cleanable, "desc": desc})
 
         base = paths.logs_dir()
         files: list[dict[str, Any]] = []
@@ -938,16 +976,26 @@ class Api:
                 out["failed"] += 1
         return out
 
-    def clear_diagnostics(self, scope: str = "all") -> dict[str, Any]:
-        """清空诊断文件。只动 logs/dialog/updates 三类；不动截图、方案、备份和设置。"""
+    DIAG_SCOPES = ("logs", "dialog", "boss_judge", "updates")
+
+    @classmethod
+    def _diag_scope_tuple(cls, scope: Any) -> tuple[str, ...]:
+        """把 all/单个 key/勾选 key 列表规范成去重元组；未知范围一律拒绝。"""
+        if isinstance(scope, str):
+            raw = list(cls.DIAG_SCOPES) if scope == "all" else [scope]
+        elif isinstance(scope, (list, tuple)):
+            raw = [str(x) for x in scope]
+        else:
+            return ()
+        if not raw or any(x not in cls.DIAG_SCOPES for x in raw):
+            return ()
+        return tuple(dict.fromkeys(raw))
+
+    def clear_diagnostics(self, scope: Any = "all") -> dict[str, Any]:
+        """清理勾选的诊断分类；只允许 logs/dialog/boss_judge/updates，绝不碰真闪图/方案/备份。"""
         if self.engine.running:
             return {"ok": False, "error": "自动化正在运行，先停止后再清理诊断文件"}
-        scopes = {
-            "all": ("logs", "dialog", "updates"),
-            "logs": ("logs",),
-            "dialog": ("dialog",),
-            "updates": ("updates",),
-        }.get(str(scope or "all"), ())
+        scopes = self._diag_scope_tuple(scope)
         if not scopes:
             return {"ok": False, "error": "不支持的清理范围"}
         if "updates" in scopes:
@@ -957,6 +1005,7 @@ class Api:
         targets = {
             "logs": paths.logs_dir(),
             "dialog": paths.dialog_dir(),
+            "boss_judge": paths.boss_judge_dir(),
             "updates": paths.cache_dir() / "updates",
         }
         preserve: set[Path] = set()
@@ -986,16 +1035,11 @@ class Api:
             "details": details,
         }
 
-    def start_clear_diagnostics(self, scope: str = "all") -> dict[str, Any]:
+    def start_clear_diagnostics(self, scope: Any = "all") -> dict[str, Any]:
         """后台清理诊断文件，立即返回；前端轮询 diagnostics_clean_status 看进度。"""
         if self.engine.running:
             return {"ok": False, "error": "自动化正在运行，先停止后再清理诊断文件"}
-        scopes = {
-            "all": ("logs", "dialog", "updates"),
-            "logs": ("logs",),
-            "dialog": ("dialog",),
-            "updates": ("updates",),
-        }.get(str(scope or "all"), ())
+        scopes = self._diag_scope_tuple(scope)
         if not scopes:
             return {"ok": False, "error": "不支持的清理范围"}
         if "updates" in scopes:
@@ -1023,10 +1067,12 @@ class Api:
         targets = {
             "logs": paths.logs_dir(),
             "dialog": paths.dialog_dir(),
+            "boss_judge": paths.boss_judge_dir(),
             "updates": paths.cache_dir() / "updates",
         }
         labels = {"logs": "正在清理运行日志…",
                   "dialog": "正在清理对话截图与日志…",
+                  "boss_judge": "正在清理神兽判定截图…",
                   "updates": "正在清理更新包缓存…"}
         try:
             totals: dict[str, tuple[int, int]] = {}
@@ -1099,11 +1145,18 @@ class Api:
             return
         if pid != self._stat_id:
             self._load_stat(profile)
-        runs = 1 if kind == "run" else 0
+        # win/fail 是完整跑完一趟的两种结果，各同时记一次总运行；
+        # recover 只在游戏重开成功后记帐，不增加总运行。兼容旧调用 run（只计总趟）。
+        runs = 1 if kind in ("run", "win", "fail") else 0
+        wins = 1 if kind == "win" else 0
+        fails = 1 if kind == "fail" else 0
+        recoveries = 1 if kind == "recover" else 0
         shinies = 1 if kind == "shiny" else 0
         boss = 1 if kind == "shiny_boss" else 0
         try:
-            row = self.store.bump_stats(pid, runs=runs, shinies=shinies, boss_shinies=boss)
+            row = self.store.bump_stats(
+                pid, runs=runs, wins=wins, fails=fails, recoveries=recoveries,
+                shinies=shinies, boss_shinies=boss)
         except Exception as exc:  # noqa: BLE001
             self.log("warn", f"计数写入失败：{exc}")
             return
@@ -1186,6 +1239,12 @@ class Api:
             self._error_last_text = ""
         eng["error_count"] = int(self._error_count)
         eng["boss_shiny_hit"] = bool(getattr(self.engine, "_boss_shiny_hit", False))
+        # 运行中的权威身份来自引擎启动时拿到的 profile 快照，而不是前端可改的“当前上阵”选择。
+        # 只暴露显示所需字段，供运行页/悬浮窗在小窗或编辑其他宝可梦时仍显示实际执行对象。
+        rp = self.engine.profile if isinstance(getattr(self.engine, "profile", None), dict) else {}
+        run_profile = ({"id": str(rp.get("id") or ""), "name": str(rp.get("name") or ""),
+                        "species": int(rp.get("species") or 0), "seed": str(rp.get("seed") or ""),
+                        "preset_name": str(rp.get("preset_name") or "")} if eng.get("running") and rp else None)
         return {
             "version": APP_VERSION,
             "capture": self._capture_status(),
@@ -1194,6 +1253,7 @@ class Api:
             "host": self.host.status(),
             "board": dict(self.board_state or {}),
             "engine": eng,
+            "run_profile": run_profile,
             "ocr": {"name": self.engine.my_name,
                     "available": bool(getattr(self.engine.ocr, "available", False)),
                     "error": getattr(self.engine.ocr, "error", "") or ""},
@@ -2306,6 +2366,9 @@ class Api:
                 self.engine.set_auto_recover(bool(flow.get("auto_recover")))
             if "boss_shiny_exit" in flow:
                 self.engine.set_boss_exit(bool(flow.get("boss_shiny_exit")))
+            debug = (patch or {}).get("debug") or {}
+            if "boss_judge_shot" in debug:
+                self.engine.set_boss_judge_shot(bool(debug.get("boss_judge_shot")))
         except Exception:  # noqa: BLE001
             pass
         # 手柄服务地址可能被改了：不重建客户端的话，保存后还是连旧端口
@@ -2560,7 +2623,8 @@ class Api:
         targets = {"app": paths.app_dir(), "data": paths.data_dir(),
                    "labels": paths.labels_dir(), "captures": paths.captures_dir(),
                    "logs": paths.logs_dir(), "keys": paths.keys_dir(),
-                   "dialog": paths.dialog_dir(), "cache": paths.cache_dir()}
+                   "dialog": paths.dialog_dir(), "cache": paths.cache_dir(),
+                   "boss_judge": paths.boss_judge_dir()}
         path = targets.get(str(which))
         if path is None:
             return {"ok": False}

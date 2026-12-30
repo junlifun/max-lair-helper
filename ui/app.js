@@ -340,6 +340,15 @@ function editingProfile() {
   return S.profiles.find((p) => p.id === (S.editingId || S.currentId)) || null;
 }
 
+/* 运行中的显示身份必须来自后端实际启动的快照；本地 currentId 只是“下次开始”的选择。
+   两者分离后，编辑/保存/粘贴另一只宝可梦的配置绝不会把运行页显示成错误对象。 */
+function shownProfile(s) {
+  const state = s || S.state || {};
+  const rp = state.run_profile;
+  if ((state.engine || {}).running && rp && rp.id) return rp;
+  return activeProfile();
+}
+
 
 /* ---------------- 属性 / 精灵（与 UI 试作三 对齐） ---------------- */
 const TYPES = {
@@ -674,7 +683,7 @@ function renderChrome(s) {
   sb("bHost", !!board.online, board.online ? `${board.device} 已找到` : "未检测到");
   sb("bKeys", !!board.keys_ok, board.keys_ok ? "已找到" : "缺失");
 
-  const mon = activeProfile();
+  const mon = shownProfile(s);
   if ($("#monAv")) $("#monAv").textContent = mon ? mon.name[0] : "?";
   if ($("#monAv")) paintHue($("#monAv"), mon ? mon.name : "");
   if ($("#monName")) $("#monName").textContent = mon ? mon.name : "未选方案";
@@ -1225,7 +1234,7 @@ function renderTimingProgress(e) {
 function renderRun(s) {
   const e = s.engine || {};
   const st = s.stats || {};
-  const mon = activeProfile();
+  const mon = shownProfile(s);
   const ready = readiness(s);
   renderTimingProgress(e);
 
@@ -1878,6 +1887,16 @@ async function loadProfiles(force) {
     }
     renderMons();
     renderHome();
+    // 运行中每完成一趟都会更新该预设的 stats；编辑副本只同步统计，不能覆盖未保存的配置。
+    if (S.current) {
+      const live = S.profiles.find((p) => p.id === S.current.id);
+      if (live) {
+        for (const k of ["stats", "preset_stats", "updated"]) {
+          if (live[k] !== undefined) S.current[k] = JSON.parse(JSON.stringify(live[k]));
+        }
+      }
+    }
+    renderPresets();
     if (!S.dirty) renderPlan();
   } catch (err) { /* ignore */ }
 }
@@ -2175,6 +2194,10 @@ async function openCfgFor(id) {
 function pickProfile(id) {
   const p = S.profiles.find((x) => x.id === id);
   if (!p) return;
+  if ((S.state && S.state.engine || {}).running) {
+    toast("任务正在运行，不能切换当前上阵；可以先查看配置，停止后再点「选用」", true);
+    return;
+  }
   if (S.currentId === id) { toast(`${p.name} 已经是当前上阵`); return; }
   S.currentId = id;
   try { localStorage.setItem("gd_active", id); } catch (e) { /* 忽略 */ }
@@ -2263,12 +2286,63 @@ function speciesProfiles() {
   return S.profiles.filter((p) => String(p.species) === String(cur.species));
 }
 
+/* 预设统计：旧记录只有总运行，tracked=0 时成败/重开不能伪装成真实的0。 */
+function presetStatsView(p) {
+  const raw = (p && p.preset_stats) || {};
+  const num = (v) => {
+    const n = Math.round(Number(v) || 0);
+    return Number.isFinite(n) ? Math.max(0, n) : 0;
+  };
+  const runs = num(raw.runs);
+  const wins = num(raw.wins);
+  const fails = num(raw.fails);
+  const recoveries = num(raw.recoveries);
+  const decided = wins + fails;
+  const tracked = Number(raw.tracked) > 0 || runs === 0;
+  return { runs, wins, fails, recoveries, decided, tracked,
+           legacy: Math.max(0, runs - decided),
+           rate: decided > 0 ? wins * 100 / decided : null };
+}
+
+function presetRateText(v) {
+  return v.rate === null ? "—" : `${Math.round(v.rate * 10) / 10}%`;
+}
+
+function presetStatsTitle(name, label, v) {
+  const val = (x) => v.tracked ? x : "—";
+  let text = `${name} · ${label}\n总运行 ${v.runs} 次 · 成功 ${val(v.wins)} · 失败 ${val(v.fails)} · 重开 ${val(v.recoveries)} · 成功率 ${presetRateText(v)}`;
+  if (!v.tracked) text += "\n旧版只保存了总运行，成功/失败/重开无法回填；新完成趟次会开始分类累计。";
+  else if (v.legacy > 0) text += `\n成功率按已分类的 ${v.decided} 次计算；另有 ${v.legacy} 次旧历史未分类。`;
+  return text;
+}
+
+/* 当前展开／正在编辑的预设：宝可梦名称右侧显示四项原始次数。 */
+function renderPresetStats(p) {
+  const box = $("#pPresetStats");
+  if (!box) return;
+  if (!p) {
+    box.innerHTML = "";
+    box.removeAttribute("title");
+    return;
+  }
+  const v = presetStatsView(p);
+  const label = p.preset_name || "默认预设";
+  const val = (x) => v.tracked ? x : "—";
+  box.title = presetStatsTitle(p.name || "", label, v);
+  box.innerHTML =
+    `<div class="prun-item total"><b>${v.runs}</b><span>总运行次数</span></div>` +
+    `<div class="prun-item ok"><b>${val(v.wins)}</b><span>成功次数</span></div>` +
+    `<div class="prun-item bad"><b>${val(v.fails)}</b><span>失败次数</span></div>` +
+    `<div class="prun-item retry"><b>${val(v.recoveries)}</b><span>重开次数</span></div>`;
+}
+
 function renderPresets() {
   const list = $("#presetList");
   if (!list) return;
   const cur = S.current || editingProfile() || activeProfile();
   if (!cur) {
     list.innerHTML = `<span class="small muted">先在图鉴墙点一只宝可梦</span>`;
+    renderPresetStats(null);
     const hint = $("#presetHint");
     if (hint) hint.textContent = "点一只宝可梦后，这里会列出它的所有预设";
     return;
@@ -2276,14 +2350,17 @@ function renderPresets() {
   const editingId = S.editingId || S.currentId;
   const rows = speciesProfiles();
   list.innerHTML = rows.map((p, i) => {
-    // 预设条显示这套配置自己的累计；右上角「已刷趟数」继续显示物种总账。
-    const st = p.preset_stats || {};
+    // 每条预设都显示这套配置自己的累计和成功率；右上角「已刷趟数」继续显示物种总账。
+    const v = presetStatsView(p);
+    const val = (x) => v.tracked ? x : "—";
     const label = p.preset_name || (rows.length > 1 ? `预设 ${i + 1}` : "默认预设");
     return `<button class="pb-chip${p.id === editingId ? " on" : ""}" data-id="${esc(p.id)}" type="button"
-        title="${esc(p.name)} · ${Number(st.runs) || 0} 趟 · ${Number(st.shinies) || 0} 闪">
-      <span>${label}</span><em>${Number(st.runs) || 0}趟</em>${p.id === S.currentId ? `<i class="pc-cur">当前</i>` : ""}
+        title="${esc(presetStatsTitle(p.name || "", label, v))}">
+      <span class="pb-top"><span class="pb-name">${esc(label)}</span>${p.id === S.currentId ? `<i class="pc-cur">当前</i>` : ""}</span>
+      <span class="pb-brief"><span>总运行 <b>${v.runs}</b></span><span class="pb-win">成功 <b>${val(v.wins)}</b></span><span class="pb-fail">失败 <b>${val(v.fails)}</b></span><span>重开 <b>${val(v.recoveries)}</b></span><span class="pb-rate">成功率 <b>${presetRateText(v)}</b></span></span>
     </button>`;
   }).join("");
+  renderPresetStats(cur);
   const hint = $("#presetHint");
   if (hint) {
     hint.textContent = rows.length > 1
@@ -2398,9 +2475,7 @@ async function pasteCurrentConfig() {
     if (!r || r.ok === false) throw new Error((r && r.error) || "粘贴失败");
     S.profiles = r.profiles || S.profiles;
     const saved = S.profiles.find((x) => x.id === r.id) || target;
-    S.currentId = saved.id;
     S.editingId = saved.id;
-    try { localStorage.setItem("gd_active", saved.id); } catch (e) { /* 忽略 */ }
     S.current = JSON.parse(JSON.stringify(saved));
     S.dirty = false;
     renderMons(false);
@@ -2432,6 +2507,10 @@ if ($("#btnPresetDel")) {
   $("#btnPresetDel").addEventListener("click", async () => {
     const editId = S.editingId || S.currentId;
     if (!editId) return;
+    if (editId === S.currentId && (S.state && S.state.engine || {}).running) {
+      toast("任务正在运行，不能删除当前上阵的预设；请先停止任务", true);
+      return;
+    }
     const rows = speciesProfiles();
     if (rows.length <= 1) { toast("至少保留一套预设", true); return; }
     if (!await askConfirm("删除预设", "删除正在编辑的这套预设？这只宝可梦的其他预设不受影响。", "删除", "取消")) return;
@@ -2751,6 +2830,7 @@ function renderPlan() {
     $("#pAv").style.cssText = "";
     $("#pAv").textContent = "?";
     $("#pStats").innerHTML = "";
+    renderPresetStats(null);
     const dt0 = $("#dTypes"); if (dt0) dt0.innerHTML = "";
     $("#planFoot").textContent = "—";
     return;
@@ -2760,6 +2840,7 @@ function renderPlan() {
   $("#pAv").innerHTML = spriteImg(p.species, p.name[0]);
   $("#pName").textContent = p.name;
   $("#pId").textContent = `#${p.species}${p.en ? " · " + p.en : ""} · 初始租借 ${p.rental}`;
+  renderPresetStats(p);
   const sc = $("#btnSetCur");
   if (sc) {
     const isCur = p.id === S.currentId;
@@ -3054,6 +3135,7 @@ async function fillSettings() {
     const cap = s.capture || {}, pad = s.pad || {}, host = s.host || {}, flow = s.flow || {};
     const nf = s.notify || {}, ne = nf.email || {};
     if ($("#swDialogCap")) $("#swDialogCap").checked = !!(s.dialog && s.dialog.enabled);
+    if ($("#swBossJudgeShot")) $("#swBossJudgeShot").checked = !!((s.debug || {}).boss_judge_shot);
     if ($("#swShinyCheck")) $("#swShinyCheck").checked = !(flow.shiny_check === false);
     setV("#setCapIndex", cap.index ?? 0);
     setV("#setCapSize", `${cap.width ?? 1920}x${cap.height ?? 1080}`);
@@ -3090,6 +3172,7 @@ async function fillSettings() {
     setC("#swNotifyBoss", nf.on_boss_shiny !== false);
     setC("#swNotifyNormal", nf.on_normal_shiny !== false);
     setC("#swNotifyIncomplete", nf.on_incomplete !== false);
+    setC("#swNotifyStopped", nf.on_stopped_unrecovered !== false);
     setSeg("#hostMode", host.use_lan === false ? "radio" : "lan");
     setC("#hostAuto", host.auto_start !== false);
     setC("#optStep", S.singleStep);
@@ -3131,6 +3214,7 @@ function collectSettings() {
       on_boss_shiny: $("#swNotifyBoss") ? $("#swNotifyBoss").checked : true,
       on_normal_shiny: $("#swNotifyNormal") ? $("#swNotifyNormal").checked : true,
       on_incomplete: $("#swNotifyIncomplete") ? $("#swNotifyIncomplete").checked : true,
+      on_stopped_unrecovered: $("#swNotifyStopped") ? $("#swNotifyStopped").checked : true,
       email: {
         smtp: ($("#notifySmtp").value || "smtp.qq.com").trim(),
         port: Number($("#notifyPort").value) || 465,
@@ -3141,6 +3225,9 @@ function collectSettings() {
     },
     ocr: {
       my_name: (($("#setMyName") || {}).value || "").trim(),
+    },
+    debug: {
+      boss_judge_shot: $("#swBossJudgeShot") ? $("#swBossJudgeShot").checked : false,
     },
     flow: {
       lair_timeout: Number($("#setLairTimeout").value) || (S.settings && S.settings.flow && S.settings.flow.lair_timeout) || 180,
@@ -3453,19 +3540,31 @@ bind("#btnNextStep", () => actBtn("#btnNextStep", "走一步…", async () => {
 }));
 bind("#btnLogDir", () => api("folder", ["logs"]).catch((e) => toast(e.message, true)));
 bind("#btnLogDir2", () => api("folder", ["logs"]).catch((e) => toast(e.message, true)));
+bind("#btnBossJudgeDir", () => api("folder", ["boss_judge"]).catch((e) => toast(e.message, true)));
 bind("#btnClearLogs", async () => {
   try { await api("clear_logs"); S.logs = []; renderLogDrawer(); toast("本页日志已清空"); }
   catch (e) { toast(e.message, true); }
 });
 bind("#btnLogsManage", () => openDrawer("logs"));
-bind("#btnDiagnosticsClean", cleanDiagnostics);
+bind("#btnDiagnosticsClean", () => openDrawer("logs"));
 bind("#btnDiagnosticsClean2", cleanDiagnostics);
+bind("#btnDiagToggleAll", toggleAllDiagScopes);
 bind("#btnLogPeekClose", hideLogPeek);
 {
   const filesEl = $("#logFiles");
   if (filesEl) filesEl.addEventListener("click", (ev) => {
     const btn = ev.target && ev.target.closest ? ev.target.closest("[data-log-file]") : null;
     if (btn) viewLogFile(btn.getAttribute("data-log-file") || "");
+  });
+}
+{
+  const sumEl = $("#logStorageSummary");
+  if (sumEl) sumEl.addEventListener("change", (ev) => {
+    const box = ev.target && ev.target.closest ? ev.target.closest(".diag-check") : null;
+    if (!box) return;
+    const key = box.getAttribute("data-scope") || "";
+    if (box.checked) _diagSelected.add(key); else _diagSelected.delete(key);
+    syncDiagButtons();
   });
 }
 
@@ -3558,19 +3657,57 @@ function hideLogPeek() {
   if (text) text.textContent = "";
 }
 
+let _diagSelected = new Set();
+
+function syncDiagButtons() {
+  const info = S.logInfo || {};
+  const items = info.items || [];
+  const valid = new Set(items.filter((x) => x.cleanable).map((x) => x.key));
+  for (const k of [..._diagSelected]) if (!valid.has(k)) _diagSelected.delete(k);
+  const btn = $("#btnDiagnosticsClean2");
+  const toggle = $("#btnDiagToggleAll");
+  const running = !!(info.running || _cleanRunning);
+  if (btn) {
+    btn.disabled = running || _diagSelected.size === 0;
+    btn.textContent = _diagSelected.size ? `清理所选分类（${_diagSelected.size}）` : "清理所选分类";
+  }
+  if (toggle) {
+    const allOn = valid.size > 0 && _diagSelected.size === valid.size;
+    toggle.textContent = allOn ? "取消全选" : "全选可清理";
+    toggle.disabled = running || valid.size === 0;
+  }
+}
+
+function toggleAllDiagScopes() {
+  const items = ((S.logInfo || {}).items || []).filter((x) => x.cleanable);
+  const allOn = items.length > 0 && _diagSelected.size === items.length;
+  _diagSelected = allOn ? new Set() : new Set(items.map((x) => x.key));
+  renderLogInfo(S.logInfo || {});
+}
+
 function renderLogInfo(info) {
   const sum = $("#logStorageSummary");
   const filesEl = $("#logFiles");
   if (!sum || !filesEl) return;
   const items = (info && info.items) || [];
-  const cleanBytes = items.filter((x) => x.cleanable)
+  const cleanItems = items.filter((x) => x.cleanable);
+  for (const k of [..._diagSelected]) if (!cleanItems.some((x) => x.key === k)) _diagSelected.delete(k);
+  const cleanBytes = cleanItems.reduce((a, x) => a + Number(x.bytes || 0), 0);
+  const rows = items.map((x) => {
+    const desc = x.desc ? `<small>${esc(x.desc)}</small>` : "";
+    const usage = `<b>${fmtStorage(x.bytes)}</b><i>${Number(x.files || 0)} 个文件</i>`;
+    if (x.cleanable) {
+      return `<label class="logstat clean pick">` +
+        `<input type="checkbox" class="diag-check" data-scope="${esc(x.key)}"${_diagSelected.has(x.key) ? " checked" : ""}>` +
+        `<span class="diag-info"><strong>${esc(x.label)}</strong>${desc}</span>${usage}</label>`;
+    }
+    return `<div class="logstat keep"><span class="diag-info"><strong>${esc(x.label)}</strong>${desc}</span>${usage}</div>`;
+  }).join("");
+  const selectedBytes = cleanItems.filter((x) => _diagSelected.has(x.key))
     .reduce((a, x) => a + Number(x.bytes || 0), 0);
-  const rows = items.map((x) => (
-    `<div class="logstat ${x.cleanable ? "clean" : "keep"}"><span>${esc(x.label)}</span>` +
-    `<b>${fmtStorage(x.bytes)}</b><i>${Number(x.files || 0)} 个文件</i></div>`
-  )).join("");
-  sum.innerHTML = `<div class="logsum-h"><span>可清理占用</span><b>${fmtStorage(cleanBytes)}</b></div>${rows}` +
-    `<div class="vhint">${info && info.running ? "自动化正在运行，先停止后再清理。" : "清理不会删除：闪光截图、宝可梦图片、方案、统计、备份和设置。"}</div>`;
+  sum.innerHTML = `<div class="logsum-h"><span>可勾选清理 <small>${_diagSelected.size ? `已选 ${fmtStorage(selectedBytes)}` : `合计 ${fmtStorage(cleanBytes)}`}</small></span>` +
+    `<b>${info && info.running ? "自动化运行中" : "未勾选的不会删除"}</b></div>${rows}` +
+    `<div class="vhint">${info && info.running ? "自动化正在运行：请先停止再清理（对话采集可单独关闭，判定截图可随时切换）。" : "只删除已勾选的分类；标注「保留」的项不会动。正在选用的更新包会保留，本页日志可用上方按钮单独清空。"}</div>`;
   const files = (info && info.files) || [];
   filesEl.innerHTML = files.length ? files.map((f) => {
     const view = f.viewable
@@ -3578,6 +3715,7 @@ function renderLogInfo(info) {
     return `<div class="logfile"><span class="lname" title="${esc(f.rel)}">${esc(f.rel)}</span>` +
       `<span class="lsize">${fmtStorage(f.bytes)}</span>${view}</div>`;
   }).join("") : `<div class="empty">还没有磁盘日志</div>`;
+  syncDiagButtons();
 }
 
 async function refreshLogInfo() {
@@ -3654,21 +3792,27 @@ async function cleanDiagnostics() {
     return;
   }
   const info = S.logInfo;
-  const cleanBytes = info
-    ? (info.items || []).filter((x) => x.cleanable).reduce((a, x) => a + Number(x.bytes || 0), 0)
-    : 0;
+  const cleanItems = ((info && info.items) || []).filter((x) => x.cleanable);
+  const selected = cleanItems.filter((x) => _diagSelected.has(x.key));
+  if (!selected.length) {
+    toast("请先勾选要清理的分类（例如只勾「神兽判定截图」）");
+    return;
+  }
+  const selectedBytes = selected.reduce((a, x) => a + Number(x.bytes || 0), 0);
   const ok = await askConfirm(
-    "清空诊断文件",
-    "将清空运行日志、对话截图与日志、更新包缓存" +
-    (cleanBytes > 0 ? `，共约 ${fmtStorage(cleanBytes)}` : "") + "。\n\n" +
-    "不会删除：闪光截图、宝可梦图片、方案、统计、备份和设置。\n\n确定清空？",
-    "清空", "取消",
+    "清理所选分类",
+    `只清理以下已勾选的分类：\n${selected.map((x) => `· ${x.label}`).join("\n")}` +
+    (selectedBytes > 0 ? `\n共约 ${fmtStorage(selectedBytes)}` : "") + "。\n\n" +
+    "不会删除未勾选的分类，也不会动真实闪光截图、宝可梦图片、方案、统计、备份和设置。\n\n确定清理？",
+    "清理所选", "取消",
   );
   if (!ok) return;
   _cleanRunning = true;
   showCleanProgress("准备清理…");
+  syncDiagButtons();
   try {
-    await apiOk("start_clear_diagnostics", ["all"]);
+    const scopeKeys = selected.map((x) => x.key);
+    await apiOk("start_clear_diagnostics", [scopeKeys]);
     let st = null;
     const started = Date.now();
     while (Date.now() - started < 600000) {
@@ -3681,8 +3825,8 @@ async function cleanDiagnostics() {
     if (st.running) throw new Error("清理仍在后台进行，请稍后重新打开日志查看结果");
     if (st.error) throw new Error(st.error);
     const r = st.result || {};
-    S.logs = [];
-    hideLogPeek();
+    if (scopeKeys.includes("logs")) { S.logs = []; hideLogPeek(); }
+    _diagSelected.clear();
     renderLogDrawer();
     await refreshLogInfo();
     let msg = `已清理 ${Number(r.removed || 0)} 个文件，释放 ${fmtStorage(r.bytes)}`;
@@ -3695,6 +3839,7 @@ async function cleanDiagnostics() {
   } finally {
     _cleanRunning = false;
     hideCleanProgress();
+    syncDiagButtons();
   }
 }
 
@@ -4338,7 +4483,7 @@ function fmtFloatDuration(sec) {
 
 function floatProfileName() {
   try {
-    const p = activeProfile();
+    const p = shownProfile();
     return String((p && p.name) || "").replace(/\s+/g, " ").trim();
   } catch (e) {
     return "";
@@ -4912,7 +5057,7 @@ function renderMiniPage(s, e) {
   const see = [...(S.logs || [])].reverse().find((r) => /see/i.test(r.level));
   // 趟数 / seed
   const trip = document.getElementById("mpTrip"), seedEl = document.getElementById("mpSeed");
-  const mon = activeProfile();
+  const mon = shownProfile(s);
   const mpMonWrap = document.getElementById("mpMonWrap");
   const mpMon = document.getElementById("mpMon");
   const mpMonName = document.getElementById("mpMonName");
@@ -5651,7 +5796,7 @@ bind("#btnDialogDir", async () => {
   const card = document.getElementById("curMonCard");
   if (!card) return;
   card.addEventListener("click", () => {
-    const p = activeProfile();
+    const p = shownProfile();
     if (!p) { go("plan"); return; }
     selectProfile(p.id);
   });
@@ -5662,7 +5807,7 @@ bind("#btnDialogDir", async () => {
   const link = document.getElementById("btnRunCfg");
   if (!link) return;
   link.addEventListener("click", () => {
-    const p = activeProfile();
+    const p = shownProfile();
     if (!p) { go("plan"); return; }
     go("plan");
     setTimeout(() => openCfgFor(p.id), 20);

@@ -130,7 +130,7 @@ class LoadGuard:
             self.log("error", f"卡死保护：{int(self.STUCK_SECONDS / 60)} 分钟没有任何动作 → 安全停止")
             self.engine.last_error = "长时间没有任何动作，已安全停止（可能是画面卡住/手柄没发出去）"
             self.engine._guard_stop = True      # 保护停止：只停，不触发“关游戏恢复”
-            self.engine.stop()
+            self.engine.stop(user=False)
             if self._on_stop:
                 try:
                     self._on_stop("卡死")
@@ -147,7 +147,7 @@ class LoadGuard:
                 self.log("error", f"过载保护：持续过载（CPU {cpu:.0f}% / 可用 {mem:.0f}MB）→ 安全停止")
                 self.engine.last_error = "电脑过载，已自动停止（不是脚本出错）"
                 self.engine._guard_stop = True
-                self.engine.stop()
+                self.engine.stop(user=False)
                 if self._on_stop:
                     try:
                         self._on_stop("过载")

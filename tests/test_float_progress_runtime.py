@@ -513,6 +513,7 @@ class FloatProgressRuntimeTests(unittest.TestCase):
         e._check = lambda: None
         e.log = lambda *a, **k: None
         e.say = lambda *a, **k: None
+        e._frame = lambda: object()   # v0.4.14-v5 起结算等待会检查是否有新鲜帧；单元测试给假帧
         e._dialog_text = lambda: ""
         e._dlg_last_t = 0.0
         e._ocr_here = lambda *a, **k: ""

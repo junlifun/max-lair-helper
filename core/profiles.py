@@ -18,9 +18,9 @@ PROFILE_FILE = paths.profiles_file()
 SPECIES_FILE = paths.legendaries_file()
 
 EVENT_CHOICES = ("accept", "skip")
-# v5：stats 在 profiles.json 里重新表示“当前预设自己的累计”，物种总账单独在
-# species_stats 保留并在接口里继续提供给右上角/图鉴墙使用。
-PROFILE_VERSION = 5
+# v6：预设自己的 stats 增加成功/失败/重开次数，物种总账继续在 species_stats。
+# v5 旧记录没有结果分布，迁移后保留 runs，新增计数为 0，界面不能把它当成真实零成功。
+PROFILE_VERSION = 6
 CAPTURE_CHOICES = ("skip", "ball")
 SHINY_ROAD_CHOICES = ("keep", "ignore")
 SHINY_LEGEND_CHOICES = ("stop", "continue")
@@ -99,8 +99,10 @@ def new_profile(species: dict[str, Any]) -> dict[str, Any]:
         "shiny": {"road": "keep", "legend": "stop"},   # 旧字段，保留兼容；结算已不判闪
         "retry": {"on_fail": True, "max": 0},  # max 0 = 不限
         # 这只神兽的累计账本（跨重启保留）：
-        # runs 总趟数、shinies 出闪次数、first_run 第一次开刷日期
-        "stats": {"runs": 0, "shinies": 0, "boss_shinies": 0, "first_run": ""},
+        # runs 总趟数、wins/fails 成败次数、recoveries 成功重开游戏次数、
+        # shinies 出闪次数、first_run 第一次开刷日期
+        "stats": {"runs": 0, "wins": 0, "fails": 0, "recoveries": 0, "tracked": 0,
+                  "shinies": 0, "boss_shinies": 0, "first_run": ""},
         # 手动标记「已经刷到闪」：空 = 没标；非空 = 标记时间（YYYY-MM-DD HH:MM）。
         # 和 stats.shinies（程序自己数的出闪次数）分开，避免手动标记被自动统计覆盖。
         "shiny_mark": "",
@@ -187,6 +189,10 @@ def normalize(raw: dict[str, Any]) -> dict[str, Any]:
     stats = raw.get("stats") if isinstance(raw.get("stats"), dict) else {}
     item["stats"] = {
         "runs": max(0, int(stats.get("runs") or 0)),
+        "wins": max(0, int(stats.get("wins") or 0)),
+        "fails": max(0, int(stats.get("fails") or 0)),
+        "recoveries": max(0, int(stats.get("recoveries") or 0)),
+        "tracked": 1 if int(stats.get("tracked") or 0) else 0,
         "shinies": max(0, int(stats.get("shinies") or 0)),
         "boss_shinies": max(0, int(stats.get("boss_shinies") or 0)),
         "first_run": str(stats.get("first_run") or ""),
@@ -229,13 +235,18 @@ def _migrate_none_defaults(rows: list[dict[str, Any]]) -> None:
 
 
 def _zero_stats() -> dict[str, Any]:
-    return {"runs": 0, "shinies": 0, "boss_shinies": 0, "first_run": ""}
+    return {"runs": 0, "wins": 0, "fails": 0, "recoveries": 0, "tracked": 0,
+            "shinies": 0, "boss_shinies": 0, "first_run": ""}
 
 
 def _clean_stats(raw: Any) -> dict[str, Any]:
     st = raw if isinstance(raw, dict) else {}
     return {
         "runs": max(0, int(st.get("runs") or 0)),
+        "wins": max(0, int(st.get("wins") or 0)),
+        "fails": max(0, int(st.get("fails") or 0)),
+        "recoveries": max(0, int(st.get("recoveries") or 0)),
+        "tracked": 1 if int(st.get("tracked") or 0) else 0,
         "shinies": max(0, int(st.get("shinies") or 0)),
         "boss_shinies": max(0, int(st.get("boss_shinies") or 0)),
         "first_run": str(st.get("first_run") or ""),
@@ -256,10 +267,15 @@ def _migrate_species_totals(rows: list[dict[str, Any]]) -> tuple[dict[str, Any],
             continue
         g = groups.setdefault(sp, {"stats": _zero_stats(), "seen": set(), "mark": ""})
         st = _clean_stats(row.get("stats"))
-        key = (st["runs"], st["shinies"], st["boss_shinies"], st["first_run"])
+        key = (st["runs"], st["wins"], st["fails"], st["recoveries"], st["tracked"],
+               st["shinies"], st["boss_shinies"], st["first_run"])
         if key not in g["seen"]:
             g["seen"].add(key)
             g["stats"]["runs"] += st["runs"]
+            g["stats"]["wins"] += st["wins"]
+            g["stats"]["fails"] += st["fails"]
+            g["stats"]["recoveries"] += st["recoveries"]
+            g["stats"]["tracked"] = max(g["stats"]["tracked"], st["tracked"])
             g["stats"]["shinies"] += st["shinies"]
             g["stats"]["boss_shinies"] += st["boss_shinies"]
             fr = st["first_run"]
@@ -453,8 +469,9 @@ class ProfileStore:
         return _enrich_profiles(clean, stats, marks)
 
     def bump_stats(self, profile_id: str, runs: int = 0, shinies: int = 0,
-                   boss_shinies: int = 0) -> dict[str, Any] | None:
-        """给某只神兽记一笔账。每趟结束、每次标记闪光各调一次。
+                   boss_shinies: int = 0, wins: int = 0, fails: int = 0,
+                   recoveries: int = 0) -> dict[str, Any] | None:
+        """给某只神兽记一笔账；成功/失败/重开只累加到当前这套预设自己的账本。
 
         直接写盘：刷闪是几小时的长跑，程序被强杀时不能把计数丢掉。
         """
@@ -468,6 +485,10 @@ class ProfileStore:
             sp = str(row.get("species") or "")
             st = _clean_stats(stats.get(sp))
             st["runs"] = max(0, int(st.get("runs") or 0) + int(runs))
+            st["wins"] = max(0, int(st.get("wins") or 0) + int(wins))
+            st["fails"] = max(0, int(st.get("fails") or 0) + int(fails))
+            st["recoveries"] = max(0, int(st.get("recoveries") or 0) + int(recoveries))
+            st["tracked"] = max(st["tracked"], 1 if (wins or fails or recoveries) else 0)
             st["shinies"] = max(0, int(st.get("shinies") or 0) + int(shinies))
             st["boss_shinies"] = max(0, int(st.get("boss_shinies") or 0) + int(boss_shinies))
             if runs and not st.get("first_run"):
@@ -476,6 +497,10 @@ class ProfileStore:
             # 同一笔账也记到当前预设自己的累计里；其他预设不受影响。
             row_st = _clean_stats(row.get("stats"))
             row_st["runs"] = max(0, int(row_st.get("runs") or 0) + int(runs))
+            row_st["wins"] = max(0, int(row_st.get("wins") or 0) + int(wins))
+            row_st["fails"] = max(0, int(row_st.get("fails") or 0) + int(fails))
+            row_st["recoveries"] = max(0, int(row_st.get("recoveries") or 0) + int(recoveries))
+            row_st["tracked"] = max(row_st["tracked"], 1 if (wins or fails or recoveries) else 0)
             row_st["shinies"] = max(0, int(row_st.get("shinies") or 0) + int(shinies))
             row_st["boss_shinies"] = max(0, int(row_st.get("boss_shinies") or 0)
                                         + int(boss_shinies))

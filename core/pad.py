@@ -65,6 +65,7 @@ class PadClient:
         self._lock = threading.RLock()
         self.last_error = ""
         self.last_status: dict = {}
+        self.recovery_count = 0
 
     # ---------- 连接 ----------
     @property
@@ -108,13 +109,39 @@ class PadClient:
 
     # ---------- 协议 ----------
     def call(self, op: str, timeout: float | None = None, **fields) -> dict:
-        """发一条命令；连接被重置（服务重启/板子掉线）时自动重连并重试一次。"""
-        try:
-            return self._call_once(op, timeout=timeout, **fields)
-        except ConnectionError:
-            self.close()
-            time.sleep(0.6)
-            return self._call_once(op, timeout=timeout, **fields)
+        """发一条命令；服务连接重置，或BLE服务回复“disconnected”时自动恢复并重试一次。
+
+        BLE单次写失败时服务会丢掉旧链路并回复 ok:false/disconnected。旧实现只对TCP层
+        ConnectionError重试，板子瞬断一次就让整个状态机异常停机。这里只重试明确的链路
+        错误（写入没有成功）；超时、宏错误、参数错误等仍立即原样抛出。
+        """
+        last: Exception | None = None
+        for attempt in range(2):
+            if attempt:
+                time.sleep(0.6 if isinstance(last, ConnectionError) else 0.8)
+            try:
+                reply = self._call_once(op, timeout=timeout, **fields)
+                if attempt:
+                    self.recovery_count += 1
+                return reply
+            except ConnectionError as exc:
+                last = exc
+                self.close()
+            except RuntimeError as exc:
+                if not self._transient_board_error(exc):
+                    raise
+                last = exc
+                self.last_error = str(exc)
+                # 服务进程还活着，只是内部BLE对象已drop；保持本机TCP连接，下一次请求由服务重新找板子。
+        if isinstance(last, ConnectionError):
+            raise last
+        raise RuntimeError(f"手柄蓝牙连接断开，自动重连失败：{last}") from last
+
+    @staticmethod
+    def _transient_board_error(exc: Exception) -> bool:
+        """仅把明确的BLE链路丢失视为可重试；按键超时等可能有副作用的错误绝不重发。"""
+        text = str(exc or "").strip().lower()
+        return text in {"disconnected", "not connected"} or text.startswith("no pokeldn-pad found")
 
     def _call_once(self, op: str, timeout: float | None = None, **fields) -> dict:
         with self._lock:

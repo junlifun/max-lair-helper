@@ -83,6 +83,11 @@ def logs_dir() -> Path:
     return data_dir() / "logs"
 
 
+def boss_judge_dir() -> Path:
+    """神兽判定页面截图（独立调试开关；与真实闪光证据 captures/ 分开存）。"""
+    return data_dir() / "boss_judge"
+
+
 def cache_dir() -> Path:
     return data_dir() / "cache"
 

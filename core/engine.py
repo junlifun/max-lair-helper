@@ -142,7 +142,7 @@ class Engine:
         self.on_log = on_log
         # on_host()：让 app 层确认"开房程序在跑"，每趟开始和进匹配界面前各叫一次
         self.on_host = on_host
-        # on_stat("run" | "shiny", profile)：记账用，由 app 层写进 profiles.json
+        # on_stat("win"|"fail"|"recover"|"shiny"|"shiny_boss", profile)：预设累计账本
         self.on_stat = on_stat
         self.on_timing = on_timing
 
@@ -179,6 +179,8 @@ class Engine:
         self._speed = 1.0
         # 出错时自动重启游戏（开关在设置/主页/小窗，随时可切）
         self._auto_recover = False
+        # 仅用户主动「立即停止/结束停止/退出程序」置真；异常停机邮件不打扰主动停止。
+        self._user_stop_requested = False
         self.recoveries = 0
         # 安全停下（闪光/神兽）：绝不允许自动重启游戏来“恢复”
         self._safety_stop = False
@@ -192,6 +194,8 @@ class Engine:
         self._take_fail = False
         self._settle_cursor_retry = False
         self._shiny_check_clear = False
+        # 结算页遇到采集断帧时，允许暂停识别超时等采集恢复；绝不把“没有画面”当成“神兽未闪”。
+        self._allow_capture_wait = False
         self.step_started = 0.0
         self._step_started_active = 0.0
         self.progress = 0.0
@@ -221,6 +225,8 @@ class Engine:
         self._pause_started = 0.0
         self._paused_total = 0.0
         self._dlg_enabled = bool((settings_mod.load().get("dialog") or {}).get("enabled", False))
+        # 调试复盘：每次到达神兽判定详情页保存一张整页图（默认关；只写文件，不参与判定/按键）。
+        self._boss_judge_shot = bool((settings_mod.load().get("debug") or {}).get("boss_judge_shot", False))
         # 本趟捕获到的宝可梦（按顺序，最后一个是神兽）：结算时用来数「有几只可以检查」
         self._trip_catches: list[dict[str, Any]] = []
         self.boss_shinies = 0
@@ -261,6 +267,7 @@ class Engine:
         self._guard_stop = False
         self._settle_cursor_retry = False
         self._shiny_check_clear = False
+        self._allow_capture_wait = False
         self.trip_started = 0.0
         self.trip_ended = 0.0        # 停下时冻结用时，别让计时器一直走
         self.session_started = 0.0   # 本次「开始」的时间（总用时）
@@ -451,6 +458,7 @@ class Engine:
         self._resume = str(resume or "").strip().lower()
         self._alive.set()
         self._finish_requested = False
+        self._user_stop_requested = False
         self._paused.clear()
         self._pause_started = 0.0
         self._paused_total = 0.0
@@ -501,8 +509,11 @@ class Engine:
             self._dlg_thread.start()
         return True
 
-    def stop(self) -> None:
+    def stop(self, user: bool = True) -> None:
         self._dlg_stop.set()
+        # 保护看门狗也会调 stop() 来停线程；那不是用户主动停止，仍需发送停机兜底邮件。
+        if user:
+            self._user_stop_requested = True
         self._alive.clear()
         self._finish_requested = False
         self._gate.set()
@@ -560,7 +571,7 @@ class Engine:
         # 画面卡死保护：采集子进程 read 阻塞时帧会停住，所有识图都拿不到新帧，
         # 状态机会退化成「盲按 A」。宁可停下，也别在无人值守时乱按。
         try:
-            if self.capture.stale() > 40:
+            if self.capture.stale() > 40 and not getattr(self, "_allow_capture_wait", False):
                 self.last_error = "采集画面停了 40 秒没有新帧，已停下（工具菜单里可以重连采集卡）"
                 self.log("error", self.last_error)
                 raise StopRequested
@@ -1157,7 +1168,10 @@ class Engine:
         if self._dry_run:
             self.log("dry", f"[演练] 按键 {self.last_action}", step=self.step_index)
         else:
+            recovered_before = int(getattr(self.pad, "recovery_count", 0))
             self.pad.press(buttons, ms=hold_ms)
+            if int(getattr(self.pad, "recovery_count", 0)) > recovered_before:
+                self.log("warn", "手柄蓝牙瞬断一次 → 已自动重新找板子并补发本次按键")
             self.log("act", f"按键 {self.last_action}", step=self.step_index)
         self._log_action(note or buttons)
         if wait_ms:
@@ -1298,12 +1312,15 @@ class Engine:
         fails = 0
         self.log("info", f"开始：{name}（{'演练' if self._dry_run else '实跑'}）")
         door_miss = 0
+        planned_end = False
+        unexpected_reason = ""
         try:
             while self._alive.is_set():
                 if self._finish_requested:
                     self.log("info", "【结束停止】当前趟已结算并回到洞口，不再开始下一趟")
                     self._finish_requested = False
                     self._dlg_stop.set()
+                    planned_end = True
                     break
                 try:
                     ok = self._one_adventure(profile)
@@ -1326,6 +1343,11 @@ class Engine:
                         if self._recover_game(force=True):
                             self.recoveries += 1
                             self.session_recoveries += 1
+                            if self.on_stat and not self._dry_run:
+                                try:
+                                    self.on_stat("recover", profile)
+                                except Exception:  # noqa: BLE001
+                                    pass
                             self.last_error = ""
                             continue
                         raise
@@ -1338,6 +1360,11 @@ class Engine:
                             if self._recover_game():
                                 self.recoveries += 1
                                 self.session_recoveries += 1
+                                if self.on_stat and not self._dry_run:
+                                    try:
+                                        self.on_stat("recover", profile)
+                                    except Exception:  # noqa: BLE001
+                                        pass
                                 self.last_error = ""
                                 continue
                         raise
@@ -1348,6 +1375,11 @@ class Engine:
                         raise
                     self.recoveries += 1
                     self.session_recoveries += 1
+                    if self.on_stat and not self._dry_run:
+                        try:
+                            self.on_stat("recover", profile)
+                        except Exception:  # noqa: BLE001
+                            pass
                     self.last_error = ""
                     continue
                 if not ok:
@@ -1365,10 +1397,12 @@ class Engine:
                             self.log("warn", f"异常结算检查失败：{exc}")
                         self.trips += 1
                         self.session_trips += 1
+                        self.fails += 1
+                        self.session_fails += 1
                         self.last_result = "失败"
                         if self.on_stat and not self._dry_run:
                             try:
-                                self.on_stat("run", profile)
+                                self.on_stat("fail", profile)
                             except Exception:  # noqa: BLE001
                                 pass
                         continue
@@ -1395,7 +1429,8 @@ class Engine:
                 self.last_result = "成功" if ok else "失败"
                 if self.on_stat and not self._dry_run:
                     try:
-                        self.on_stat("run", profile)   # 记账：这只神兽累计趟数 +1（演练不算）
+                        # 同一笔同时记总运行 +1、成功或失败 +1；演练不算。
+                        self.on_stat("win" if ok else "fail", profile)
                     except Exception:  # noqa: BLE001
                         pass
                 if self._door_missed:
@@ -1404,6 +1439,7 @@ class Engine:
                     door_miss = 0
                 if door_miss >= 3:
                     self.last_error = "连续 3 次没找到「现在就出发」，已停下"
+                    unexpected_reason = self.last_error
                     self.log("error", "连续 3 次没看到「现在就出发」，已停下。"
                                        "请确认游戏正停在极巨大冒险门口，再点开始")
                     break
@@ -1417,21 +1453,37 @@ class Engine:
                     fails += 1
                     if profile.get("retry", {}).get("on_fail", True) is False:
                         self.log("warn", "失败后不重开，已停止")
+                        unexpected_reason = "失败后按方案设置不重开，已停止"
                         break
                     if retry_max and fails > retry_max:
                         self.log("warn", f"连续失败 {fails} 次，超过上限，已停止")
+                        unexpected_reason = f"连续失败 {fails} 次，超过方案上限，已停止"
                         break
                 self.log("info", f"第 {self.trips} 趟结束，累计成功 {self.wins} / 失败 {self.fails}")
                 self._sleep(1500)
         except StopRequested:
             self.log("info", "已停止")
+            if not self._user_stop_requested:
+                unexpected_reason = str(self.last_error or "").strip() or "触发停止条件，未自动重开游戏继续"
         except Exception as exc:  # noqa: BLE001 - 线程里必须把异常带回界面
             self.last_error = str(exc)
+            unexpected_reason = str(exc) or "状态机异常"
             self.log("error", f"状态机异常：{exc}")
         finally:
             self.trip_ended = time.time()
             self._finish_requested = False
             self.state = "空闲"
+            # 兜底提醒：自动化异常/安全/保护停止后，没有在 _run 内成功重开游戏继续才发。
+            # 用户主动停止、正常「结束停止」、演练不打扰。是否已有专属通知、是否去重由
+            # app 层按当前邮件开关决定，引擎只上报真实最终停机事件（只读状态，不碰游戏）。
+            user_stopped = bool(getattr(self, "_user_stop_requested", False))
+            if (not planned_end and not user_stopped and not self._dry_run
+                    and unexpected_reason):
+                try:
+                    self._notify("stopped_unrecovered", "", 0.0, bool(self._boss_shiny_hit),
+                                 unexpected_reason)
+                except Exception:  # noqa: BLE001 - 通知失败绝不影响停止状态
+                    pass
 
     def _one_adventure(self, profile: dict[str, Any]) -> bool:
         """一趟 = ⓪ 进洞 → ① 开房入房 → ② 选租借 → ③④⑤⑥ 三批循环 → ⑦⑧ 神兽与结算"""
@@ -1734,6 +1786,10 @@ class Engine:
         self._dlg_enabled = bool(on)
         if not on:
             self.latest_dialog = {}
+
+    def set_boss_judge_shot(self, on: bool) -> None:
+        """打开/关闭神兽判定页面截图。只影响调试留存，不参与闪光判定或按键。"""
+        self._boss_judge_shot = bool(on)
 
     def _dialog_dir(self):
         return paths.dialog_dir() / time.strftime("%Y-%m-%d")
@@ -2928,6 +2984,10 @@ class Engine:
                 # 展开动画可能停在同一读数数百毫秒后才切到真正初始行；
                 # 首读必须比普通转向等待更久，不能只凭“连续两次一样”就信。
                 cur = self._stable_move_cursor(quiet_ms=900, query_timeout=3.2)
+                if not cur:
+                    # 没看到技能行游标时先识别焦点：若稳定停在左侧极巨化
+                    # 按钮，只按 RIGHT 回技能行并重新读数，绝不按 A。
+                    cur = self._recover_move_cursor_from_dynamax()
                 if cur:
                     opened = True
                     self.log("see", f"招式菜单已可操作（光标第 {cur} 招）")
@@ -3076,6 +3136,9 @@ class Engine:
     _MOVE_CURSOR_X = (0.642, 0.695)
     _MOVE_CURSOR_NORMAL_Y = (0.653, 0.750, 0.840, 0.930)
     _MOVE_CURSOR_MAX_Y = (0.646, 0.729, 0.826, 0.924)
+    # 左侧「极巨化」按钮上的焦点游标。真帧芯约53×69、面积约1744，位于
+    # (1007,906)..(1060,975)；大按钮图标本体约15000像素，必须排除。
+    _DYNAMAX_CURSOR_ROI = (0.49, 0.56, 0.79, 0.99)
 
     _CMD_BANDS = ((735, 825), (840, 930), (960, 1050))
 
@@ -3086,6 +3149,11 @@ class Engine:
           ① 选中项是黑底（_menu_selected 的亮度判断）
           ② 选中项左侧有白色「>」箭头（黑底判断失灵时兜底）
         """
+        # 必须先确认真的是战斗指令栏（右侧有「逃走」）。招式界面／极巨化
+        # 图标上也有深浅区域，旧判据只按位置猜高亮，曾把那里错认成指令栏
+        # 第2项，随后在焦点仍位于极巨化时按 A，意外触发了极巨化。
+        if not self._ocr_here("battle_escape", ("逃走",)):
+            return None
         sel = self._menu_selected(self._CMD_BANDS, x0=1560, x1=1845)
         if sel is not None:
             return sel
@@ -3154,6 +3222,79 @@ class Engine:
         return 0
 
 
+    def _dynamax_cursor_focused(self) -> bool:
+        """游标是否停在左侧「极巨化」按钮上；只读画面，不按任何键。"""
+        frame = self._frame()
+        if frame is None:
+            return False
+        fh, fw = frame.shape[:2]
+        try:
+            import cv2
+        except Exception:  # noqa: BLE001
+            return False
+        x0, x1, y0, y1 = self._DYNAMAX_CURSOR_ROI
+        roi = frame[int(y0 * fh):int(y1 * fh), int(x0 * fw):int(x1 * fw)]
+        if roi.size == 0:
+            return False
+        core = (roi.max(axis=2) < 50).astype(np.uint8)
+        try:
+            count, labels, stats, _ = cv2.connectedComponentsWithStats(core, 8)
+        except Exception:  # noqa: BLE001
+            return False
+        scale = max(0.25, (fw * fh) / float(1920 * 1080))
+        for i in range(1, count):
+            x, y, w, h, area = [int(v) for v in stats[i]]
+            if h < 0.045 * fh or w < 0.020 * fw:
+                continue
+            aspect = w / float(max(1, h))
+            fill = area / float(max(1, w * h))
+            # 上限区分焦点箭头(约1750)与圆形的极巨化按钮图标(约15000)。
+            if (900 * scale <= area <= 4000 * scale
+                    and 0.55 <= aspect <= 0.95 and 0.32 <= fill <= 0.68):
+                return True
+        return False
+
+    def _stable_dynamax_cursor_focus(self, quiet_ms: int = 320,
+                                      query_timeout: float = 1.4) -> bool:
+        """极巨化按钮焦点也要持续稳定，不能见一帧黑形就当确认。"""
+        end = time.time() + float(query_timeout)
+        last = False
+        held_since = 0.0
+        while time.time() < end:
+            self._sleep(120)
+            cur = self._dynamax_cursor_focused()
+            now = time.time()
+            if cur:
+                if not last:
+                    last, held_since = True, now
+                elif now - held_since >= quiet_ms / 1000.0:
+                    return True
+            else:
+                last, held_since = False, 0.0
+        return False
+
+    def _recover_move_cursor_from_dynamax(self) -> int:
+        """确认焦点在极巨化按钮后，只按一次 RIGHT 回技能行并重新读游标。
+
+        方向键不会确认极巨化；这里绝不按 A。RIGHT 是游戏里从左侧按钮返回
+        右侧技能列表的方向。如果一次没回去或读数不稳定，就返回 0 交给上层
+        按 B 退出，不盲试其它方向。
+        """
+        if not self._stable_dynamax_cursor_focus():
+            return 0
+        self.log("see", "游标稳定停在左侧「极巨化」按钮（不是招式行，绝不按 A）→ 按 RIGHT 返回技能行")
+        self.press("RIGHT", note="从极巨化按钮返回技能行", wait_ms=200)
+        self._sleep(320)
+        cur = self._stable_move_cursor(quiet_ms=700, query_timeout=2.4)
+        if cur:
+            self.log("see", f"按 RIGHT 已从极巨化按钮回到技能行，游标稳定在第 {cur} 招")
+            return cur
+        if self._dynamax_cursor_focused():
+            self.log("warn", "按 RIGHT 后游标仍在「极巨化」按钮 → 不重试方向键，交给上层退回指令栏")
+        else:
+            self.log("warn", "按 RIGHT 后仍无法稳定确认技能行 → 不猜位置、不按 A")
+        return 0
+
     def _move_menu_ready(self) -> bool:
         """四行招式是否都已经出现（属性文字至少读到 3 行）。
 
@@ -3213,13 +3354,11 @@ class Engine:
             return False
         cur = self._stable_move_cursor(quiet_ms=700, query_timeout=3.2)
         if not cur:
-            # 光标可能停在左侧「极巨化」图标上（不能极巨化时会这样）。
-            # 先按 RIGHT 回到招式列表，再重新识别；绝不直接按 A。
-            self.press("RIGHT", note="光标不在招式行，右键回到招式列表", wait_ms=0)
-            self._sleep(360)
-            cur = self._stable_move_cursor()
+            # 游标不在招式行时先稳定识别它是否在左侧极巨化按钮上；确认后
+            # 才按 RIGHT 返回并重新读技能行。其它未知位置仍不盲按任何键。
+            cur = self._recover_move_cursor_from_dynamax()
         if not cur:
-            self.log("warn", "招式菜单的光标迟迟没有稳定位置 → 不按 A，退回指令栏重选")
+            self.log("warn", "招式菜单的游标不在可确认的技能行或极巨化按钮 → 不猜方向键或 A，退回指令栏重选")
             return False
         self.log("see", f"招式光标稳定确认在第 {cur} 招（目标第 {target} 招）")
         moved = self._step_move(target, cur)
@@ -3243,6 +3382,10 @@ class Engine:
         """
         frame = self._frame()
         if frame is None:
+            return 0
+        # 左侧极巨化按钮锁定焦点时绝不把其它暗形当成某个技能；必须先
+        # 交给恢复流程按 RIGHT 回到技能行，再继续正常选招。
+        if self._dynamax_cursor_focused():
             return 0
         fh, fw = frame.shape[:2]
         try:
@@ -4302,6 +4445,38 @@ class Engine:
             self._record_shiny(display_name, "", boss=boss, idx=idx)
             return ""
 
+    def _save_boss_judge_shot(self, idx: int, name: str = "") -> str:
+        """到达神兽判定详情页时保存整页图；无论判定结果如何都存，绝不修改判定和按键。"""
+        if not getattr(self, "_boss_judge_shot", False):
+            return ""
+        try:
+            import cv2
+            import re as _re
+            frame = self._frame()
+            if frame is None:
+                self.log("warn", "神兽判定截图未保存：当前没有可用画面")
+                return ""
+            who = _re.sub(r'[\\/:*?"<>|]', "_", str((self.profile or {}).get("name") or name or "其他")).strip()[:24] or "其他"
+            out_dir = paths.boss_judge_dir() / who
+            out_dir.mkdir(parents=True, exist_ok=True)
+            tag = _re.sub(r"\s*(LV|Lv|lv)\.?$", "", str(name or "")).strip()
+            tag = _re.sub(r'[\\/:*?"<>|]', "_", tag)[:16]
+            # 毫秒 + 进程内递增序号 + 趟次 + 序号避免同一秒内重试覆盖；与真实闪光证据 captures/ 分目录保存。
+            self._judge_shot_seq = int(getattr(self, "_judge_shot_seq", 0)) + 1
+            file_name = (f"judge_{time.strftime('%Y%m%d_%H%M%S')}_{int(time.time() * 1000) % 1000:03d}"
+                         f"_{self._judge_shot_seq:04d}_t{self.trips + 1:04d}_i{idx}{'_' + tag if tag else ''}.jpg")
+            ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+            if not ok:
+                self.log("warn", "神兽判定截图编码失败")
+                return ""
+            path = out_dir / file_name
+            path.write_bytes(buf.tobytes())
+            self.log("info", f"神兽判定截图已保存：data/boss_judge/{who}/{file_name}")
+            return str(path)
+        except Exception as exc:  # noqa: BLE001 - 截图失败绝不能影响验闪/停手
+            self.log("warn", f"神兽判定截图保存失败：{exc}")
+            return ""
+
     def _dump_frame(self, tag: str) -> None:
         """把当前帧存到 logs，识别失败时用来回看。"""
         try:
@@ -4329,6 +4504,13 @@ class Engine:
             return None
         return roi[::4, ::4].astype(np.int16)
 
+    def _screen_pixels(self):
+        """整屏粗粒度快照：用于确认按键前后的页面确实相同，而不只看某一块菜单区域。"""
+        frame = self._frame()
+        if frame is None:
+            return None
+        return frame[::8, ::8].astype(np.int16)
+
     def _open_detail(self) -> bool:
         """A 打开菜单 → ↓（用像素变化确认真的移了）→ A 进入详情。
 
@@ -4344,13 +4526,59 @@ class Engine:
                 break
             self.log("see", "残留「不带宝可梦」确认框 → 按 B 取消（绝不按 A）")
             self.press("B", note="取消确认框", wait_ms=600)
-        self.press("A", note="打开宝可梦菜单", wait_ms=600)
-        # A 有时会直接落到「查看能力」（菜单记住了上次位置），那同样是详情页
-        if self._ocr_here("summary_panel", ("名字", "初训家", "ID")):
-            self.log("see", "A 直接打开了详情页（菜单记住了上次位置）")
-            return True
-        # 菜单有淡入动画 + 采集有延迟，等久一点（最多 10 秒，不重复按 A）
-        if not self._wait_text("settle_menu", ("查看能力", "选择", "取消"), 10.0):
+        # 结算列表的入场动画还没结束时，第一次 A 可能被游戏吞掉。先等画面稳定再按。
+        if not self._stable(500, 3.5):
+            self.log("warn", "结算列表画面还在变化，暂不按 A 开菜单（避免动画期间按键被吞或点错）")
+            self._dump_frame("menu_unstable")
+            return False
+        list_pixels = self._menu_pixels()
+        list_screen = self._screen_pixels()
+        menu_seen = False
+        for attempt in range(2):
+            if attempt:
+                self._sleep(300)
+                if not self._stable(500, 2.5):
+                    self.log("warn", "重按前结算列表仍在变化 → 不重按 A")
+                    break
+            self.press("A", note="打开宝可梦菜单" if attempt == 0 else "重新打开宝可梦菜单（首次未生效）", wait_ms=600)
+            # A 有时会直接落到「查看能力」（菜单记住了上次位置），那同样是详情页
+            if self._ocr_here("summary_panel", ("名字", "初训家", "ID")):
+                self.log("see", "A 直接打开了详情页（菜单记住了上次位置）")
+                return True
+            # 菜单有淡入动画 + 采集有延迟。第一次短等，确认列表确实没变化才允许重按一次。
+            if self._wait_text("settle_menu", ("查看能力", "选择", "取消"), 5.0 if attempt == 0 else 10.0):
+                menu_seen = True
+                break
+            if attempt:
+                break
+            now_pixels = self._menu_pixels()
+            now_screen = self._screen_pixels()
+            menu_roi_same = (
+                list_pixels is not None and now_pixels is not None
+                and now_pixels.shape == list_pixels.shape
+                and float(np.abs(now_pixels - list_pixels).mean()) <= 2.0
+            )
+            if list_screen is not None and now_screen is not None and now_screen.shape == list_screen.shape:
+                screen_delta = np.abs(now_screen - list_screen)
+                screen_mean = float(screen_delta.mean())
+                # 允许录像噪声/小闪烁，但整屏大块区域一变（弹出菜单、详情、确认框）就绝不能补按。
+                changed_ratio = float((screen_delta.max(axis=2) > 18).mean()) if screen_delta.ndim == 3 else 0.0
+                screen_same = screen_mean <= 1.5 and changed_ratio <= 0.01
+            else:
+                screen_same = False
+            visually_same = bool(menu_roi_same and screen_same)
+            # 重新识别整页：仍能看到结算标题、没有菜单/详情/离开确认，整屏及菜单区域都与按 A 前一致。
+            # 任一不满足（例如菜单其实开了但 OCR 漏读，或别处弹出新窗口）都不重按，避免第二下 A 误选。
+            still_list = (
+                self._settle_list_here() and not self._settle_menu_open()
+                and not self._leave_ask_here() and not self._ocr_here("summary_panel", ("名字", "初训家", "ID"))
+            )
+            if not (visually_same and still_list):
+                self.log("warn", "按 A 后没有识别到菜单，但画面不能确认仍是原结算列表 → 为安全不重按 A")
+                self._dump_frame("menu_fail")
+                return False
+            self.log("warn", "第一次按 A 后画面仍是原结算列表（可能入场动画期间按键被吞）→ 等稳定后只重按同一个 A 一次")
+        if not menu_seen:
             self.log("warn", "按 A 没打开宝可梦菜单（存一张画面到 logs 便于排查）")
             self._dump_frame("menu_fail")
             return False
@@ -4524,6 +4752,9 @@ class Engine:
                     break
                 cur = i
             name = self._detail_name()
+            # 调试复盘：只对神兽这一次判定截图（普通宝可梦不存）；在按任何键/判闪之前保存当前整页。
+            if boss_idx and i == boss_idx:
+                self._save_boss_judge_shot(i, name)
             key, score = self._hit(("闪光",))
             shiny = bool(key)
             # 神兽闪优先判断：**在按任何键之前**（截图键也不能按）
@@ -4728,8 +4959,37 @@ class Engine:
         end_wait = time.time() + 40
         seen_title = False
         nudges = 0
+        # 丢球后的捕获动画可能赶上采集卡断流，看门狗会重连。此时“没有新帧”不是结算页识别失败：
+        # 暂停识别计时，等采集恢复后再用完整预算重认；只有看到新鲜画面才允许下结论。
+        self._allow_capture_wait = False
+        capture_wait_started = 0.0
         while time.time() < end_wait:
             self._check()
+            if self._frame() is None:
+                now = time.time()
+                if not self._allow_capture_wait:
+                    self._allow_capture_wait = True
+                    capture_wait_started = now
+                    self.state = "最终段·等待采集恢复"
+                    self.log("warn", "结算识别暂停：当前没有新画面，等待采集卡重连后再继续（不把无画面当成神兽未闪，也不盲按）")
+                waited = now - capture_wait_started
+                if waited >= 90.0:
+                    self._allow_capture_wait = False
+                    self._safety_stop = True
+                    self._notify("incomplete", "", 0.0, True, "采集画面未恢复（一个键都没按）")
+                    self.last_error = f"采集画面 {waited:.0f} 秒没有恢复，没能确认结算页和神兽是否闪光，已安全停下（一个键都没按）"
+                    self.log("error", self.last_error)
+                    raise StopRequested
+                sleep_t0 = time.time()
+                self._sleep(250)
+                # 仅把“没帧等待”的实际时长补回识别预算，不能直接把墙上时钟耗到超时。
+                end_wait += max(0.0, time.time() - sleep_t0)
+                continue
+            if self._allow_capture_wait:
+                waited = time.time() - capture_wait_started
+                self._allow_capture_wait = False
+                self.state = "最终段·结算"
+                self.log("info", f"采集画面已恢复（无新帧约 {waited:.0f} 秒）→ 重新识别结算页")
             # 模板先判（~5ms）：结算列表帧实测 94 分，其它帧 ≤28 分。
             # 命中就不必再等 0.6~1 秒的 OCR —— 结算页能早好几秒被发现。
             if self._hit(("捉到",))[0] or \
@@ -4766,7 +5026,9 @@ class Engine:
         if seen_title:
             self.state = "最终段·结算·等提示"
             self.phase = "结算"
-            self._sleep(600)   # 等列表动画停稳再开菜单
+            self.log("info", "结算列表已识别：固定等满 1 秒，并确认画面稳定后再按 A 打开详情（避免入场动画吞键）")
+            # 识别到列表 ≠ 游戏已经接受输入：固定等满 1 秒再进入开菜单流程（随后还会等画面稳定）。
+            self._sleep(1000)
         if not seen_title:
             # 结算页没认出来 = 列表里可能有神兽闪光，绝不能自动关游戏恢复
             self._safety_stop = True
