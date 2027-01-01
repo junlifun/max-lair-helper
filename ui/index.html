@@ -29,14 +29,21 @@
     </button>
   </div>
 
-  <div class="sbar" id="sbar">
-    <button class="schip state warn" id="chipState" type="button"><i></i><b>当前无法开始</b></button>
-    <button class="schip warn" id="chipCap" type="button"><i></i><b>采集</b></button>
-    <button class="schip neutral" id="chipPad" type="button"><i></i><b>控制</b></button>
-    <button class="schip ok" id="chipHost" type="button"><i></i><b>开房</b></button>
+  <div class="sbar" id="sbar" aria-label="开房方式与硬件状态">
+    <div class="modebox" id="hostModeQuick">
+      <span class="mh">开房方式</span>
+      <span class="seg" id="hostModeTop" role="group" aria-label="选择开房方式">
+        <b data-v="lan" title="本地局域网开房：Switch 开启本地功能，电脑与 Switch 在同一局域网">本地局域网开房</b>
+        <b data-v="radio" title="板子开房：需要插好开房板并放好 Switch 密钥">板子开房</b>
+      </span>
+      <em id="topHostModeNote">当前：—</em>
+    </div>
+    <div class="schip warn hw" id="chipCap" role="status"><i></i><b>采集</b><em>—</em><button class="schipact" type="button" data-hw="cap" title="重连采集卡">重连</button></div>
+    <div class="schip neutral hw" id="chipPad" role="status"><i></i><b>控制</b><em>—</em><button class="schipact" type="button" data-hw="pad" title="重启手柄设备：停服务 → 起服务 → 重新连接">重启</button></div>
+    <div class="schip neutral hw" id="chipHost" role="status"><i></i><b>开房</b><em>—</em><button class="schipact" type="button" data-hw="host" title="检查开房环境">检查</button></div>
   </div>
-  <button class="schip state statusfold" id="btnStatusFold" type="button">
-    <i></i><b>状态</b><span id="statusFoldText">—</span>
+  <button class="schip state statusfold" id="chipState" type="button" aria-expanded="false" title="点击选择开房方式、查看硬件状态">
+    <i></i><b>运行中</b><span id="statusFoldText">—</span>
   </button>
 
   <div class="dockwrap">
@@ -74,39 +81,41 @@
     <div class="homev2">
       <section class="homehero">
         <div class="homehero-main">
-          <div class="hh-k">总览</div>
+          <div class="hh-k">总览 · 全部宝可梦</div>
           <div class="hh-runs"><span>累计趟数</span><b id="homeRuns">0</b><i>所有宝可梦合计</i></div>
         </div>
         <div class="hh-stats">
-          <div><span>平均神兽闪</span><b id="homeAvg">—</b></div>
-          <div><span>普通闪光</span><b id="homeNormal">0</b></div>
-          <div><span>神兽闪光</span><b class="pink" id="homeBoss">0</b></div>
-          <div><span>收集进度</span><b id="homeProgress">0<small> / 47</small></b></div>
+          <div class="hh-cell" title="历史记录里没有逐趟用时，这里按每趟约 10 分钟估算；后续版本记录真实用时后会自动换成实际值。"><span>总用时</span><b id="homeTime">—</b><em id="homeTimeNote">估算</em></div>
+          <div class="hh-cell"><span>总闪光</span><b id="homeTotal">0</b><em id="homeTotalNote">普通 0 · 神兽 0</em></div>
+          <div class="hh-cell boss"><span>神兽闪光</span><b id="homeBoss">0</b><em id="homeAvg">—</em></div>
+          <div class="hh-cell good"><span>成功</span><b id="homeWins">0</b><em id="homeWinRate">—</em></div>
+          <div class="hh-cell lost"><span>失败</span><b id="homeFails">0</b><em id="homeRecover">重开 0</em></div>
         </div>
         <div class="hh-ringwrap">
           <div class="hh-ring" id="homeRing"><span><b id="homeMarked">0</b><i id="homeSpecies">/47</i></span></div>
-          <div><b>已闪宝可梦</b><span>手动标记</span></div>
+          <div><b>已闪宝可梦</b><span>手动打勾统计</span></div>
         </div>
+        <b hidden id="homeProgress">0</b>
       </section>
 
       <div class="homegrid">
         <div class="homeleft">
           <section class="card homerecent">
-            <div class="homeh"><div><b>最近闪光</b><span>有截图优先显示截图</span></div><button class="homelink" id="homeAllShots" type="button">查看全部 →</button></div>
+            <div class="homeh"><div><b>最近闪光</b><span>有截图的优先展示</span></div><button class="homelink" id="homeAllShots" type="button">查看全部</button></div>
             <div class="homerecent-grid" id="homeRecent"></div>
           </section>
         </div>
 
         <aside class="homeright">
           <section class="card homequickcard">
-            <div class="homeh"><div><b>快速选择</b><span>全部宝可梦 · 未闪优先 · 滚轮查看更多</span></div><button class="homelink" id="homeGoPlan" type="button">全部宝可梦 →</button></div>
+            <div class="homeh"><div><b>快速选择</b><span>点一下切换目标 · 没闪过的排在前面</span></div><button class="homelink" id="homeGoPlan" type="button">查看全部</button></div>
             <div class="homequick" id="homeQuick"></div>
           </section>
 
           <section class="card homestart">
             <div class="hs-top">
               <span class="hs-av" id="homeMonAv">?</span>
-              <div><b id="homeMonName">未选宝可梦</b><span id="homeMonMeta">先去宝可梦页挑一只</span></div>
+              <div><b id="homeMonName">未选宝可梦</b><span id="homeMonMeta">去「宝可梦」页挑一只，或点右边快速选择</span></div>
             </div>
             <button class="cta hs-btn" id="homeStart" type="button">开始刷</button>
             <div class="hs-note" id="homeStartNote">开始后会切到运行页</div>
@@ -118,77 +127,79 @@
 
   <!-- ================= 运行 ================= -->
   <section class="view page" id="page-run">
+    <!-- 0.4.15-v2：黑色区从上到下 = 当前进度 / 六项统计 / 重开 / 阶段进度条；宝可梦名字挪到右侧立绘旁 -->
     <section class="runhero">
       <div class="rh-info">
         <div class="rh-headline">
-          <button class="rh-target" id="curMonCard" type="button" title="打开这只宝可梦的方案"><b id="curMonName">未选宝可梦</b></button>
-          <span class="rh-meta" id="curMonMeta">点这里去挑一只</span>
+          <span class="lab">状态</span>
+          <div class="pstate" id="hudState">未开始</div>
+          <div class="pjudge" id="hudJudge">未选择目标</div>
           <span class="rh-live" id="rhLive" hidden><i></i><b id="rhLiveText">运行中</b><em id="rhLiveSub"></em></span>
         </div>
         <div class="rh-stats">
-          <div><span>本趟用时</span><b id="hudTime">00:00</b></div>
-          <div><span>累计趟数</span><b id="statRuns">0</b></div>
-          <button class="rh-statbtn" id="statShinyBox" type="button" title="查看闪光截图"><span>普通闪光</span><b id="statShiny">0</b></button>
-          <div><span>神兽闪光</span><b id="statBoss">0</b></div>
+          <div class="rh-cell"><span>本趟用时</span><b id="hudTime">00:00</b></div>
+          <div class="rh-cell"><span>累计趟数</span><b id="statRuns">0</b></div>
+          <button class="rh-cell rh-statbtn" id="statShinyBox" type="button" title="查看闪光截图"><span>普通闪光</span><b id="statShiny">0</b></button>
+          <div class="rh-cell boss"><span>神兽闪光</span><b id="statBoss">0</b></div>
+          <div class="rh-cell good"><span>成功</span><b id="outWins">0</b></div>
+          <div class="rh-cell lost"><span>失败</span><b id="outFails">0</b></div>
         </div>
         <div class="rh-outcomes">
-          <span class="rh-outcome"><i>成功</i><b id="outWins">0</b></span>
-          <span class="rh-outcome"><i>失败</i><b id="outFails">0</b></span>
           <span class="rh-outcome"><i>重开</i><b id="outRecoveries">0</b></span>
         </div>
+        <div class="rh-stage">
+          <div class="psteps" id="prog" aria-label="阶段进度：进洞准备 → 阶段一 → 阶段二 → 阶段三 → 阶段四">
+            <i data-step="0">进洞准备</i><i data-step="1" title="阶段一">阶段一</i><i data-step="2" title="阶段二">阶段二</i>
+            <i data-step="3" title="阶段三">阶段三</i><i data-step="4" title="阶段四：最终段（神兽战 → 结算）">阶段四</i>
+          </div>
+          <div class="rh-stagetime"><span class="lab">阶段用时</span><b id="stageTime">00:00</b></div>
+          <div class="rh-runpct"><b id="runPct">—</b><span id="runPctNote">未开始</span></div>
+        </div>
+        <div class="runbar"><i id="runBar"></i></div>
       </div>
-      <div class="rh-art"><img id="curMonArt" alt="" onerror="this.style.display='none'"></div>
-      <button class="rh-link" id="btnRunCfg" type="button">查看当前配置 →</button>
+      <div class="rh-side">
+        <button class="rh-target" id="curMonCard" type="button" title="打开这只宝可梦的方案">
+          <b id="curMonName">未选宝可梦</b><span class="rh-meta" id="curMonMeta">点这里去挑一只</span>
+        </button>
+        <div class="rh-art"><img id="curMonArt" alt="" onerror="this.style.display='none'"></div>
+        <button class="rh-link" id="btnRunCfg" type="button">查看当前配置 →</button>
+      </div>
       <b hidden id="statAvg">—</b>
     </section>
 
     <div class="runv2">
       <div class="runmain">
 
-        <!-- 进度主面板：替代原来的大视频区 -->
+        <!-- 进度主面板：0.4.15-v3 起只留“现在在做什么 / 下一步”，技术细节（对话框识别、本段动作时间线）收起不再占版面 -->
         <div class="progcard">
-          <div class="pch">
-            <div class="pch-l">
-              <span class="lab">当前进度</span>
-              <div class="pstate" id="hudState">空闲</div>
-              <div class="pjudge" id="hudJudge">—</div>
-            </div>
-            <div class="pch-r">
-              <span class="lab">阶段用时</span>
-              <b class="ptime" id="stageTime">00:00</b>
-            </div>
-          </div>
-
-          <div class="psteps" id="prog">
-            <i data-step="0">前置准备</i><i data-step="1">阶段1</i><i data-step="2">阶段2</i>
-            <i data-step="3">阶段3</i><i data-step="4">最终段</i>
-          </div>
-          <div class="runbar"><i id="runBar"></i></div>
-          <div class="runpct">
-            <b id="runPct">—</b>
-                <span id="runPctNote">未开始</span>
-          </div>
 
           <div class="pnow">
-            <div class="pnow-h"><span class="lab pink">正在做</span><span class="pulse" id="nowPulse"></span></div>
+            <div class="pnow-h"><span class="lab pink">当前状态</span><span class="pulse" id="nowPulse"></span></div>
             <div class="pnow-v" id="nowText">空闲</div>
-            <p class="pnow-w" id="nowWhy">还没开始</p>
+            <p class="pnow-w" id="nowWhy">未开始</p>
             <p class="pnow-x" id="nowExtra">—</p>
           </div>
 
           <div class="pnext">
             <span class="lab">下一步</span>
-            <div class="pnext-v" id="nextText">先在「宝可梦」里选一只</div>
-            <p id="nextWhy">采集 / 手柄就绪后，点下面的按钮开始</p>
+            <div class="pnext-v" id="nextText">在「宝可梦」页选择目标</div>
+            <p id="nextWhy">采集与手柄就绪后可开始</p>
           </div>
 
-          <div class="ocrpeek">
+          <div class="ocrpeek empty" hidden>
             <span class="lab">对话框识别</span>
             <b id="ocrPeek">—</b>
           </div>
 
-          <div class="run-timeline" id="runTimeline"></div>
+          <div class="run-timeline" id="runTimeline" hidden></div>
 
+        </div>
+
+        <!-- 实时日志：从右侧搬到主区域，字号更大、占满剩余高度 -->
+        <div class="plog sideplog logmain">
+          <div class="row"><span class="lab">实时日志</span><span class="lab" id="feedCount">最近 0 条</span></div>
+          <ul id="feed"></ul>
+          <button class="more" id="btnAllLogs" type="button">打开全部日志 →</button>
         </div>
 
         <!-- 视频预览：默认隐藏。设置 → 界面 里打开"画面预览"才显示。
@@ -210,39 +221,46 @@
 
       <aside class="siderun">
         <div class="card runoptions">
-          <div class="ro-sec resumecard">
-            <div class="row"><span class="lab">从半路接上</span><i class="small muted">中途停了才用</i></div>
-            <div class="resumerow">
-              <select class="inp" id="resumeWave">
-                <option value="">从头开始（进洞）</option>
-                <option value="1">阶段 1</option>
-                <option value="2">阶段 2</option>
-                <option value="3">阶段 3</option>
-                <option value="final">最终段</option>
-              </select>
-              <button class="sub" id="btnResume" type="button">继续刷</button>
+          <details class="resume-fold">
+            <summary>从指定阶段开始（中途停止后使用）</summary>
+            <div class="ro-sec resumecard">
+              <div class="row"><span class="lab">从哪一段继续</span><i class="small muted">选完点「接着刷」</i></div>
+              <div class="resumerow">
+                <select class="inp" id="resumeWave">
+                  <option value="">从头开始（进洞）</option>
+                  <option value="1">阶段一</option>
+                  <option value="2">阶段二</option>
+                  <option value="3">阶段三</option>
+                  <option value="final">阶段四（结算前）</option>
+                </select>
+                <button class="sub" id="btnResume" type="button">接着刷</button>
+              </div>
             </div>
-          </div>
+          </details>
           <div class="ro-sec swcard">
-            <label class="sw runsw"><input type="checkbox" id="runAutoRecover"><i></i> 出错自动重开游戏</label>
-            <label class="sw runsw"><input type="checkbox" id="runBossExit"><i></i> 神兽闪退出程序</label>
+            <label class="sw runsw" title="出现错误时自动重启游戏，再接着刷"><input type="checkbox" id="runAutoRecover"><i></i> 出错时自动重开游戏</label>
+            <label class="sw runsw" title="刷到闪光神兽后，直接退出本程序，方便你回来查看"><input type="checkbox" id="runBossExit"><i></i> 刷到神兽闪后自动退出</label>
           </div>
         </div>
 
-        <div class="plog sideplog">
-          <div class="row"><span class="lab">实时日志</span><span class="lab" id="feedCount">最近 0 条</span></div>
-          <ul id="feed"></ul>
-          <button class="more" id="btnAllLogs" type="button">打开全部日志 →</button>
+        <div class="card runtips" aria-label="小提示">
+          <b>小提示</b>
+          <ul>
+            <li>开始前让游戏停在能进入洞穴的画面</li>
+            <li>运行中可切到其他窗口</li>
+            <li>闪光时会自动截图，可在主页查看</li>
+            <li>需要停止时，点下方主按钮</li>
+          </ul>
         </div>
 
         <div class="card runactions">
-          <div class="runactions-h"><b>开始 / 控制</b><span id="runActionsHint">就绪后开始刷</span>
+          <div class="runactions-h"><b>运行控制</b><span id="runActionsHint">未就绪</span>
             <span class="run-lamp" id="runLamp" hidden><i></i>运行中</span></div>
           <div class="pacts">
             <button class="cta" id="btnPrimary" type="button" disabled><span>开始刷</span>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>
             </button>
-            <button class="sub" id="btnSecondary" type="button">观察</button>
+            <button class="sub" id="btnSecondary" type="button" title="只识别画面，不自动按键">仅观察</button>
           </div>
         </div>
       </aside>
@@ -343,7 +361,7 @@
           <div class="sband" id="settingsBands">
         <div class="sb ok"><i></i><b>采集</b><span id="bCap">—</span></div>
         <div class="sb ok"><i></i><b>手柄</b><span id="bPad">—</span></div>
-        <div class="sb warn"><i></i><b>开房板</b><span id="bHost">—</span></div>
+        <div class="sb warn"><i></i><b>开房方式</b><span id="bHost">—</span></div>
         <div class="sb ok"><i></i><b>密钥</b><span id="bKeys">—</span></div>
       </div>
 
@@ -432,16 +450,53 @@
 
             <!-- 开房 -->
             <div class="sc2" id="cardHost">
-              <div class="shd"><b>开房</b><i>把极巨大冒险的房间拉起来</i><span class="st" id="hostState"><i></i>—</span></div>
+              <div class="shd"><b>开房</b><i>选择本地局域网开房或板子开房</i><span class="st" id="hostState"><i></i>—</span></div>
               <div class="kvs">
-                <div class="kv"><span>开房板</span><b id="hostBoard">—</b></div>
+                <div class="kv"><span>当前方式</span><b id="hostModeNow">—</b></div>
+                <div class="kv"><span>板子串口</span><b id="hostBoard">—</b></div>
                 <div class="kv"><span>Switch 密钥</span><b id="hostKeys">—</b></div>
               </div>
-              <label class="fl">开房方式
-                <span class="seg" id="hostMode"><b data-v="radio">板子（ESP32）</b><b data-v="lan">局域网 LAN</b></span>
+              <label class="fl modefl">开房方式
+                <span class="seg bigseg" id="hostMode" role="group" aria-label="选择开房方式">
+                  <b data-v="lan" title="本地局域网开房：Switch 开启本地功能，电脑与 Switch 在同一局域网">本地局域网开房</b>
+                  <b data-v="radio" title="板子开房：需要插好开房板并放好 Switch 密钥">板子开房</b>
+                </span>
               </label>
+              <div class="modehint" id="hostModeNote" role="status" aria-live="polite">
+                <div class="mh-main">
+                  <b id="hostModeSwitch">当前方式：—</b>
+                  <p id="hostModeTip">—</p>
+                  <div id="hostLanHint" hidden>
+                    <p>请在 Switch《宝可梦 剑／盾》的游戏「设置」界面，按下面步骤开启本地功能：</p>
+                    <ol class="mh-steps">
+                      <li>Switch 打开《宝可梦 剑／盾》，进入游戏内「设置」界面。</li>
+                      <li>同时按 <kbd>L</kbd> + <kbd>R</kbd>，再把左摇杆向下按（按下左摇杆），开启本地功能。</li>
+                      <li>回到「极巨大冒险」联机界面，让 Switch 开始搜索并等待连接。</li>
+                      <li>电脑和 Switch 连接同一局域网；关闭 VPN、访客网络和 AP 隔离。</li>
+                    </ol>
+                    <p>本地局域网开房不需要开房板和 Switch 密钥。</p>
+                    <button class="sub modecombo" id="btnLanCombo" type="button">发送 L + R + 按下左摇杆</button>
+                    <p class="mh-combo-note">先在 Switch 游戏内「设置」界面，再点这个按钮；如果当前停在「正在等待连接」，请先退出等待再进设置。</p>
+                  </div>
+                </div>
+                <aside class="mh-side" id="lanStatusPanel" aria-label="局域网开房状态" hidden>
+                  <div class="mh-status">
+                    <span>管理员权限</span>
+                    <b id="lanPermText" class="mh-value">—</b>
+                    <button class="sub tiny" id="btnLanPerm" type="button">检查权限</button>
+                  </div>
+                  <p id="hostModeAuth" class="mh-msg" hidden></p>
+                  <div class="mh-status">
+                    <span>Switch 连接</span>
+                    <b id="lanLinkText" class="mh-value">—</b>
+                  </div>
+                  <p id="lanLinkNote" class="mh-msg">—</p>
+                  <p id="lanDiagNote" class="mh-msg" hidden></p>
+                  <button class="sub tiny" id="btnLanDiag" type="button">检查连接</button>
+                </aside>
+              </div>
               <div class="acts">
-                <button class="cta sm" id="btnHostStart" type="button">按当前方案开房</button>
+                <button class="cta sm" id="btnHostStart" type="button">按当前方式开房</button>
                 <button class="sub" id="btnHostStop" type="button">关闭房间</button>
                 <button class="sub" id="btnHostCheck" type="button">检查环境</button>
                 <button class="sub" id="btnKeysDir" type="button">打开密钥目录</button>
@@ -453,7 +508,7 @@
                   <label class="fl">玩家名<input class="inp" id="setHostName" value="POKELDN"></label>
                   <label class="fl">开完离场（秒）<input class="inp" id="setHostLeave" type="number" step="0.5" value="5"></label>
                   <label class="fl">游戏内昵称 <input class="inp" id="setMyName" placeholder="选租借时识别「XXX选择中」"></label>
-          <label class="fl">开房板串口<input class="inp" id="setHostRadio" placeholder="留空 = 自动"></label>
+          <label class="fl">板子串口（板子开房用）<input class="inp" id="setHostRadio" placeholder="留空 = 自动"></label>
                   <label class="fl">密钥路径<input class="inp" id="setHostKeys" placeholder="留空 = data\keys\prod.keys"></label>
                   <label class="fl">附加参数<input class="inp" id="setHostExtra" placeholder="一般留空"></label>
                 </div>
@@ -612,13 +667,15 @@
 
             <div class="sc2" id="cardDebug">
               <div class="shd"><b>调试</b><i>排查识别与按键</i></div>
-<label class="sw"><input type="checkbox" id="swDialogCap"><i></i> 对话采集（截图 + 日志）</label>
+<label class="sw"><input type="checkbox" id="swDialogShot"><i></i> 对话采集：保存截图</label>
+<label class="sw"><input type="checkbox" id="swDialogLog"><i></i> 对话采集：写入日志</label>
 <label class="sw"><input type="checkbox" id="swPreview"><i></i> 运行页显示画面预览（用 OBS 看时关掉）</label>
 <label class="sw"><input type="checkbox" id="swBossJudgeShot"><i></i> 神兽判定页面截图（每次到神兽判定存一张整页图，复盘用）</label>
 <div class="acts">
                 <button class="sub" id="btnVision" type="button">识别调试</button>
                 <button class="sub" id="btnKeys" type="button">手动按键</button>
                 <button class="sub" id="btnDebugRecover" type="button">调试：退出游戏并重开</button>
+                <button class="sub" id="btnDebugLan" type="button">调试：重开并开启局域网</button>
                 <button class="sub" id="btnAllLogs2" type="button">全部日志</button>
 <button class="sub" id="btnLogDir" type="button">打开日志目录</button>
 <button class="sub" id="btnDialogDir" type="button">对话记录</button>
@@ -657,8 +714,9 @@
             </div>
             <div class="sc2" id="cardStorage">
               <div class="shd"><b>日志与空间</b><i>查看占用，必要时一键清理</i></div>
-<div class="vhint" id="storageHint">可按分类勾选清理：运行日志与排查图、对话采集、神兽判定截图、更新包缓存。真实闪光截图、宝可梦图片、方案备份等会保留。</div>
+<div class="vhint" id="storageHint">还可按保留策略一键清理旧数据：对话采集与排查图留最近 3 天、逐趟记录与神兽判定截图留最近 7 天、更新包只留最近 2 个（程序空闲时也会自动按此执行一次；自动化运行中不会清理）。真实闪光截图、宝可梦图片、方案备份不会被清理。</div>
 <div class="acts">
+<button class="sub" id="btnStoragePurge" type="button">按保留策略清理旧数据</button>
 <button class="sub" id="btnLogsManage" type="button">查看日志与占用</button>
 <button class="sub" id="btnDiagnosticsClean" type="button">选择要清理的日志/缓存…</button>
               </div>
@@ -736,12 +794,15 @@
   <div class="shotgrid" id="shotGrid"></div>
   <div class="shotempty" id="shotEmpty" hidden>
     <b>还没有闪光记录</b>
-    <span>出闪时会记录名字和日期；有截图优先显示截图，图片丢失也会保留记录。</span>
+    <span>出闪时会记录名字和日期；有截图的优先展示，图片丢失也会保留记录。</span>
     <button class="sub" id="btnShotDir" type="button">打开截图文件夹</button>
   </div>
 </div>
-<div class="lightbox" id="lightbox" hidden>
-  <img id="lightImg" alt="">
+<div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="查看截图">
+  <figure class="lbfig">
+    <img id="lightImg" alt="">
+    <figcaption class="lbcap" id="lightCap"></figcaption>
+  </figure>
   <button class="lbx" id="lightClose" type="button" aria-label="关闭">×</button>
 </div>
 
@@ -901,8 +962,8 @@
   </div>
 
   <div class="mp-steps" id="mpProg">
-      <i data-step="0">前置</i><i data-step="1">阶段1</i><i data-step="2">阶段2</i>
-      <i data-step="3">阶段3</i><i data-step="4">最终段</i>
+      <i data-step="0">前置</i><i data-step="1" title="阶段一">阶段一</i><i data-step="2" title="阶段二">阶段二</i>
+      <i data-step="3" title="阶段三">阶段三</i><i data-step="4" title="阶段四：最终段">阶段四</i>
   </div>
 
   <div class="mp2-card now">

@@ -18,7 +18,7 @@ class ReleaseContractTests(unittest.TestCase):
         compile(text, "app.py", "exec")   # 安装版入口必须先能编译；v2 曾因缩进错误启动即退出
         m = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"', text, flags=re.M)
         self.assertIsNotNone(m)
-        self.assertEqual(m.group(1), "0.4.14")
+        self.assertEqual(m.group(1), "0.4.15")
         self.assertTrue((ROOT / "build" / "build_release.ps1").read_bytes().startswith(
             b"\xef\xbb\xbf"), "build_release.ps1 必须保持 UTF-8 BOM")
 
@@ -37,7 +37,7 @@ class ReleaseContractTests(unittest.TestCase):
 
     def test_release_notes_and_public_terms_start_with_this_test_build(self):
         notes = (ROOT / "docs" / "RELEASE_NOTES.md").read_text(encoding="utf-8")
-        self.assertTrue(notes.startswith("# 极巨大冒险助手 v0.4.14（正式版）"))
+        self.assertTrue(notes.startswith("# 极巨大冒险助手 v0.4.15"))
         self.assertIn("神兽闪光", notes)
         self.assertNotIn("关底", (ROOT / "README.md").read_text(encoding="utf-8"))
         self.assertNotIn("关底", (ROOT / "AGENTS.md").read_text(encoding="utf-8"))
@@ -152,7 +152,7 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertIn("transition:opacity .38s var(--float-ease) .1s,visibility 0s linear .72s", float_layer)
         self.assertIn("--float-out-delay:60ms", float_layer)
         self.assertIn("transform .56s var(--float-spring) var(--float-out-delay,0ms)", float_layer)
-        self.assertIn("--float-spring:cubic-bezier(.3,1.25,.55,1)", css)
+        self.assertIn("--float-spring:ease-out", css)
         self.assertIn("padding:13px 12px 9px 22px", css)
         self.assertIn("transition:background-color .6s var(--float-ease),color .42s var(--float-ease)", css)
         # 统一深色中性：去掉置顶绿色、停止红色等装饰性彩色，图标全部是中性线稿。
@@ -269,7 +269,7 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertIn("self._cursor_restart_allowed(n, boss_idx)", engine_text)
         self.assertIn("self._shiny_check_clear = True", engine_text)
         # v0.4.13-v4：进匹配最后一下 A 的残影不抢按；选择挑战后等待/转场只观察。
-        for token in ("menu_since: float | None = None", "if time.time() - menu_since < 1.6:",
+        for token in ("menu_since: float | None = None", "if self._now() - menu_since < 1.6:",
                       "看到「大家一起挑战」菜单 → 先等画面稳定，不抢按 A",
                       "对话框「正在等待连接」→ 匹配等待中，只观察、绝不按 A",
                       "已选「大家一起挑战」→ 等待匹配/房间中，只观察，不按任何键"):
@@ -297,16 +297,25 @@ class ReleaseContractTests(unittest.TestCase):
         # 最终神兽捕获过程保持“最终段·捕获中”；识别到结算后才切换到结算。
         self.assertIn('if seen_title:\n            self.state = "最终段·结算·等提示"', engine_text)
         self.assertNotIn('\n        self.state = "最终段·结算·等提示"\n        self.phase = "结算"\n        self.step = 4', engine_text)
-        # v0.4.14 是 v1-v12 累计正式版：发布说明按主题汇总，不再逐轮堆叠原始测试记录。
+        # 0.4.15 正式版：按主题累计本轮全部测试版，不保留内部测试版号和本机数据。
         notes = (ROOT / "docs" / "RELEASE_NOTES.md").read_text(encoding="utf-8")
-        self.assertLess(len(notes), 7000)
-        self.assertIn("## 一、结算与验闪可靠性", notes)
-        self.assertIn("## 二、手柄服务与开房可靠性", notes)
-        self.assertIn("## 三、方案隔离与显示正确性", notes)
-        self.assertIn("## 四、复盘、通知与清理", notes)
-        self.assertIn("## 五、预设统计与近期功能亮点", notes)
-        self.assertNotIn("（本地测试版）", notes)
-        self.assertNotIn("v0.4.11-v14（本地测试版）", notes)
+        self.assertLess(len(notes), 10000)
+        for heading in (
+            "## 21 系列：自动开启 Switch 本地局域网与可取消调试",
+            "## 本地局域网开房可靠性",
+            "## 开房与自动恢复",
+            "## 战斗、极巨化与选球",
+            "## 采集、自动清理与界面体验",
+            "## 升级提示",
+        ):
+            self.assertIn(heading, notes)
+        self.assertIn("神兽闪光立即停手不再按键", notes)
+        self.assertIn("对话采集双开关", notes)
+        self.assertIn("0.4.15-v18", notes)
+        self.assertNotIn("本地测试版", notes)
+        self.assertNotIn("192.168.", notes)
+        self.assertNotIn("C:\\Users", notes)
+        self.assertNotIn("v0.4.11-v14", notes)
         self.assertNotIn("DWM", notes)
         # 战斗结束后的捕获提示、选路确认 3 秒后的后续预告，全部带阶段前缀。
         for token in [
@@ -315,7 +324,7 @@ class ReleaseContractTests(unittest.TestCase):
             'return f"{self._stage_name(index, final)}·等待选择技能"',
             "def _planned_npc_state", "def _route_followup_state",
             "self._route_followup_at = confirmed_at + 3.0",
-            "if time.time() >= self._route_followup_at:",
+            "if self._now() >= self._route_followup_at:",
             "_stage_event(previous, 25, final_next=True)",
             "followup_at=getattr(self, \"_route_followup_at\", None)",
             'if "等待选择技能" in s:',

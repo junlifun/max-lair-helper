@@ -80,7 +80,7 @@
 - 捕获对话推进时，如果对话里出现「替换 / 交换 / 继续前进 / 维持现状」字样，**立即停止按 A**，交给替换处理（默认高亮是「替换同行」，一发 A 就会换人）；
 - 出现「替换哪只 / 换上哪只 / 选择宝可梦」队伍页时，**立刻停止**，绝不按 A 选人。
 
-## 近期关键不变量（v0.4.14 正式版，接手必读）
+## 近期关键不变量（v0.4.15 正式版，接手必读）
 
 这些是线上踩过坑后补上的约束，修改相关模块时不要退回旧逻辑。详细原因写在对应代码注释和
 `docs/DEVELOPMENT.md`；用户可见累计变更见 `docs/RELEASE_NOTES.md`。
@@ -89,23 +89,121 @@
    预设只能更新 `profiles.json`，不能改该快照或当前趟统计；前端 `currentId/gd_active` 只是
    「下次开始」的选择。任务运行中页面/悬浮窗必须用后端 `state.run_profile` 显示真实身份；
    禁止运行中切换当前上阵或删除当前上阵预设。见 `app.py::state`、`ui/app.js::shownProfile / pasteCurrentConfig / pickProfile`。
-2. **结算动画与失联**：结算阶段无新帧时暂停超时等待采集恢复，绝不把「没画面」当「神兽没闪」；
-   持续 90 秒不恢复仍安全停手。识别到列表后固定等 1 秒并等稳定再按 A；只有最新整页画面
+2. **采集断帧与结算动画**：所有阶段没有新鲜画面时都保持引擎运行、原地等待，不识别、不按键、
+   **不因无画面自动停止**（旧版普通 40 秒 / 结算 90 秒自动停机已取消）；普通循环超过约 3 秒
+   无新帧进入等待，按键前再按 1.2 秒新鲜度确认一次，绝不盲按。等待期间逻辑时钟和界面计时冻结，
+   采集恢复后自动接着走；`_capture_waiting` 为真时 Guard 跳过 8 分钟卡死判断。采集看门狗只按
+   5/10/20/30/60/120/240/300 秒退避重连，绝不调用 `engine.stop`，只在进入无帧和恢复时各记一条
+   日志，重试过程不刷屏。只有用户手动停止（以及负载保护等独立安全规则）能结束。绝不把「没画面」
+   当「神兽没闪」。识别到列表后固定等 1 秒并等稳定再按 A；只有最新整页画面
    与菜单 ROI 均未变化且无菜单/详情/离开确认，才允许重按同一个 A 一次。不能用 OCR 漏读当
-   画面没变，不能重发响应超时的按键。见 `core/engine.py::_stage_settle / _open_detail`。
+   画面没变，不能重发响应超时的按键。见 `core/engine.py::_check / _wait_for_capture_recovery /
+   _stage_settle / _open_detail`、`app.py::_cap_watch / _cap_watch_tick`、
+   `core/guard.py::_tick`。回归：`test_settle_capture_recovery.py`、`test_cap_watchdog.py`、
+   `test_guard_capture_wait.py`。
 3. **手柄只在明确断链时恢复**：`PadClient.call` 仅对 `disconnected/not connected/no POKELDN-PAD found`
    做一次重连重试；写入超时、宏错误、未知请求立即报错，绝不盲目补按。日志出现
    `手柄蓝牙瞬断一次` 是已恢复；`自动重连失败` 才需排查供电/干扰/板子。见 `core/pad.py::call`。
-4. **开房进程早期失效必须暴露**：`HostLauncher.start` 会等最初存活并解析秒退堆栈；
-   COM 口 `PermissionError(13)` 是排他占用，不应当成板子未插或驱动损坏。不要提前返回成功，
-   也不要吞掉 `last_error`。见 `core/launcher.py::start / startup_error_from_log`。
-5. **诊断与真实证据分离**：调试截图 `boss_judge/` 仅复盘，默认关闭，不能参与判闪；真实闪光证据
-   只在 `captures/`，不可由清理功能删除。分类清理白名单仅 `logs/dialog/boss_judge/updates`，
-   运行中禁止清理，未勾选分类/保留项/选中的本地更新包不能删。见 `app.py::logs_info / _diag_scope_tuple`。
+4. **开房每趟必须有本趟的新进程，失败最多自动重开一次**：`HostLauncher.start` 会等最初存活
+   并解析秒退堆栈；COM 口 `PermissionError(13)` 是排他占用，不应当成板子未插或驱动损坏；
+   不要提前返回成功或吞掉 `last_error`。上游 `swsh_host.py --seconds` 默认等 300 秒后正常退出
+   （码 0），而引擎开房等待是 180 秒，所以上一趟超时/失败后旧进程可能还在跑。`Api._ensure_host`
+   必须用 `_host_run_floor` 与 `engine.trip_started / session_trips` 判断进程是否属于当前趟，
+   旧房间先停再开，只有本次首趟可复用刚预开的房间。等待中开房进程退出时 `_stage_open_room`
+   应返回 False 交给自动重试，不能在 15 秒判断处直接 `StopRequested`，也不能把正常退出误报成
+   “开房板异常”。`OPEN_ROOM_MAX_ATTEMPTS = 2`：首次失败自动恢复并重新开房一次，第二次仍失败
+   就安全停止、写明真实原因，不无限空转。见 `app.py::_ensure_host / _host_current_for_trip`、
+   `core/engine.py::_stage_open_room / _run`、`core/launcher.py::status`。回归：`test_open_room_retry.py`。
+5. **诊断与真实证据分离 / 自动清理例外**：调试截图 `boss_judge/` 仅复盘，默认关闭，不能参与判闪；
+   真实闪光证据只在 `captures/`，不可由清理功能删除。手动分类清理白名单仅
+   `logs/dialog/boss_judge/updates`，运行中禁止，未勾选分类/保留项/选中的本地更新包不能删。
+   **用户明确要求保留启动自动清理**：这是手动勾选规则之外已确认的保留策略例外，只清理
+   `dialog/logs 根目录排查图/steps/boss_judge/updates` 中超过保留期的旧文件；运行中延后到空闲，
+   绝不为了清理停止引擎；`captures/profiles/统计/sprites/备份` 永不碰。不要把它当旧规则回退。
+   见 `app.py::_auto_storage_purge / storage_purge / _storage_purge_worker / logs_info`。
 6. **通知分层**：`on_incomplete` 只表示验闪流程未能完成；`on_stopped_unrecovered` 是异常停机且
    未自动重开游戏继续的兜底。手动停止、正常结束、演练不发；自动恢复成功不发。若本轮专属
    通知类别已开启并发出，通用兜底不重复；专属关闭时兜底仍需接住。见 `core/engine.py::_run` 的
    finally、`app.py::_on_notify`。通知只能读状态/发信，绝不能操作游戏。
+7. **选球保底以“确实识别到球名”为唯一底线**：球种不重要，找到指定球就投指定球；没找到指定球
+   但读到了别的球名，就投已识别到的球并记录“计划 A、实际 B”；配置球名未知时也沿用实际识别球。
+   移动后必须等球名稳定并从画面重新 OCR，不能沿用“上一颗/第一颗”的旧缓存；但**某一个位置
+   读不出球名不能停**，要继续把球列表扫完，只有整圈都读不到任何球名才安全停止、写明原因、
+   一个球都不投。没找到指定球不是停止条件；整圈读到过其他球名就必须继续投已确认的当前球，
+   不能拿很久以前的位置名字冒充当前球。`BALL_NAMES` 和界面 `ui/app.js::BALLS` 必须同步包含
+   竞赛球、贵重球、公园球等全部剑盾球名，别再把 OCR 已读出的球名当成空串，也别只补引擎表
+   却漏掉界面选球器。路线普通节点与最终捕获的 ball_name 分开配置，
+   别把普通节点的精灵球误判成最终捕获也用精灵球。
+   见 `core/engine.py::_read_ball_name / _read_ball_name_settled / _pick_ball / _choose_ball_for_throw`。
+   回归：`test_ball_selection_fallback.py`。
+8. **极巨化后的极巨招式菜单要慢等光标稳定**：极巨化确认后，极巨招式行与普通招式行的 Y
+   位置不同，换行动画也更久。方向键后不能只等 2.4 秒就判失败并按 B；必须先原地延长等待
+   （当前 4.5 秒）再重读一次，期间不补按方向键、不按 A。实机失败截图里光标已经到目标行，
+   但旧窗口误判，结果卡到约 56 秒后命令栏重开；不能再极巨化的回合正常。到达目标后的最终
+   稳定复查同样要留足时间。见 `core/engine.py::_stable_move_cursor / _step_move / _move_to_slot`；
+   回归：`test_float_progress_runtime.py`（极巨菜单 5 秒后才稳定的用例）。
+9. **开房方式要明确，局域网管理员授权必须按需**：界面统一叫「本地局域网开房 / 板子开房」，
+   右上角状态下拉和设置页都能选；切换不弹二次确认，但下方必须立刻显示「已切换至本地局域网 /
+   已切换至板子」。默认不申请管理员权限：启动、轮询、切板子都不得调用 `lan_firewall_ensure`；
+    页面加载时只允许对本地局域网做一次只读 `lan_firewall_probe` 预检。只有用户主动切换/点击
+    本地局域网且权限尚未确认，或明确点「申请授权」时，前端才调用
+    `api("lan_firewall_ensure", [], 180000)`；权限已放行时再点同一种方式必须直接返回，不重复探测、
+    不重复弹 UAC。开始刷/按当前方式开房前只读已确认的权限状态，不得重新检查或弹授权。
+   后端 `core/lan_firewall.py::ensure` 先只读探测；已有有效 UDP 放行且无阻止规则时直接返回；
+   否则请求一次 UAC（本进程已是管理员则直接执行）。修复只能针对 `settings.python_exe` 的精确
+   程序路径：只停用会挡住局域网的 UDP/全部协议入站阻止规则（不删除），允许规则只开放 UDP 30000/40000/49152-49155、
+   RemoteAddresses=LocalSubnet，不得删除其它规则或修改整机防火墙配置。局域网模式不要求
+   开房板/密钥；设置区必须提示 Switch 游戏「设置」界面同时按 L + R + 按下左摇杆开启本地功能。
+   回归：`test_lan_firewall_and_ui.py`。
+10. **进度与顶部状态文案**：进度条统一写「阶段一～阶段四」，不要再出现「区域一～区域四」；
+    顶部状态只用绿/黄/蓝：「可以开始/运行中/已完成」应为绿色，「无法开始」为蓝色，「有异常」
+    为黄色，不能使用红色。运行页“已完成”与进度 `done` 必须保持绿色。改 UI 时回归
+    `test_lan_firewall_and_ui.py`（文案契约）。
+11. **局域网不能把“权限已放行”写成“连接已就绪”**：开房进程必须上报 `process_use_lan` 和
+    真实局域网阶段 `lan_stage / lan_broadcast_seen / lan_connected`（来自 swsh_host 日志：
+    waiting_browse → browse_seen → keyed → joined/started；no_browse 是超时退出）。界面顶部
+    计数与状态必须以真实阶段为准：等待 Switch 广播、只收到广播、上次没收到广播、旧方式房间
+    仍在运行都不能显示成“可以开始/3/3 就绪”；只有权限已确认且（未启动开房，或运行中
+    Switch 已接入）才显示绿色就绪。切换方式后若旧方式进程还在跑，界面显示“方式不一致·需重开”，
+    后端 `_host_current_for_trip` / `_host_prestart` 必须拒绝复用并关闭旧房间，按新方式重开。
+    `lan_diagnostics` 只读检查权限、UDP 30000、实际进程方式、本机 IPv4、只读 ARP 里的
+    Nintendo 设备和 Switch 广播阶段，不得申请管理员权限或启停进程。回归：
+    `test_lan_firewall_and_ui.py`（HostModeSyncTests 与
+    界面状态契约）。
+12. **21 系列：游戏重启/调试时可自动完成 Switch 本地局域网开启（v16 起）**：仅当
+    `_recover_game` 确认真实重启游戏后（LAN 开房配置生效）或用户点了“调试：重开并开启
+    局域网”按钮，才从 **21-1 无对话框基准**自动执行：X→按 21-2/21-3 红底十图标菜单
+    的选中格亮度定位光标、每一步重新识图移到右下「设置」→A→确认 OPTION 标题→
+    `press_combo` 先按住 L+R 再叠加左摇杆（两帧报告掩码 0x0030→0x0430，`finally`
+    必须发中性报告）→识别 21-5“正在开启局域网模式”并等 21-6 白色大框/“已切换为局域网
+    模式”→A→按实际画面回红底主菜单→B→再次确认 21-1 无对话框/无白框。不得按固定次数
+    移动光标，不得按 A 进入其它菜单项，不得移动 Options 其它设置。开启失败/未知白框
+    必须安全停下，不能重复盲按组合键。设置页/横幅的手动组合键仍在，只由用户点击。
+    回归：`test_lan_menu21.py`、`test_lan_game_flow.py`、`test_lan_firewall_and_ui.py`。
+13. **调试重开并开启局域网必须可再次点击立即停止**：`app.py::debug_lan_start` 启动
+    独立线程，`debug_lan_cancel` 置取消事件并清 `engine._alive`；与线程起跑共用
+    `_debug_lan_lock`，避免取消后又被放行。线程必须强制关闭演练/单步，结束恢复原值、
+    清回 `_alive`、恢复空闲，不启动开房进程、不操作 `_stage_open_room`，到达匹配页即停，
+    绝不点「大家一起挑战」。神兽安全停手时禁止启动。回归：`test_lan_game_flow.py`。
+    调试的退出重开段用 `_force_restart_game_to_initial`：不识别当前页面，不拿
+    `home_hint/home_close_tip` OCR 当放行条件，按阶段执行 HOME（退出到桌面）→X（关闭
+    菜单）→A（选择关闭游戏）→等 8 秒完全退出→A（重新打开）→进入游戏直到21-1→按X。
+    不要退回 v16 的 `_recover_game` 调用，不要再加第二次 HOME；阶段用 `say()` 写清
+    “关闭并等待”“重新打开”“已进入最初画面，下一步按 X”。回归：
+    `test_lan_game_flow.py` 强制重开无 OCR 门禁与阶段日志用例。
+14. **游戏重启后 LAN 仍等不到广播的兜底早停**：`_recover_game` 成功后才把
+    `_game_restarted` 置真；`_stage_open_room` 在“正在等待连接”、本地 LAN 进程在跑且
+    `lan_broadcast_seen` 为假时，等 25 秒（`LAN_REENABLE_STOP_S`）就设明原因并
+    `StopRequested`。v16 正常路径已在重启后自动开启；早停只是自动开启意外未生效时的
+    最后保护，提示仍让用户到 Switch 游戏内「设置」界面重按 L+R+左摇杆。进入过房间后
+    清除标记；没重启过、板子开房、已收到广播时不触发。回归：`test_open_room_retry.py`。
+15. **对话采集的两个独立开关与运行中按钮**：`dialog.screenshot` 只写 jpg、
+    `dialog.log` 只写 `dialog.jsonl`（img 留空），两项都关时 `_dlg_enabled=False`，不 OCR
+    不写文件；旧 `dialog.enabled` 在 `settings.load()` 里迁移为两者同值。前端必须有
+    `swDialogShot`/`swDialogLog` 两个开关，通过 `dialog_capture([shot, log])` 同时保存；
+    后端保留单参数旧调用兼容。调试按钮运行时必须有 `data-running="1"`、醒目深红底白字、
+    `::before` 旋转进度环（复用 `@keyframes spin`），且按钮保持可点击以再次取消。
+    回归：`test_dialog_capture_split.py`。
 
 调试顺序：先只读看 `%LOCALAPPDATA%\\MaxLairHelper\\logs\\engine.log`（安装版）和
 `logs/app.log` / `capworker.log`，再对照代码；不要为了定位而停止用户任务或调用 `/api/quit`。
@@ -121,6 +219,9 @@
 - [ ] 改完是否在启动日志里还能看到三条铁律（`start()` 和 `_stage_settle()` 会打印）？
 - [ ] 改方案保存/显示是否仍用 `engine.profile` 快照与 `state.run_profile`，没有把编辑目标冒充运行对象？
 - [ ] 改结算/重试是否仍等到新鲜整页画面，是否可能重发已经生效过的按键？
-- [ ] 改清理是否只碰勾选的白名单分类，真实闪光截图是否仍受保护？
+- [ ] 改采集/按键是否仍保证没有新鲜画面时不识别、不按键、不自动停引擎，等待期间计时冻结且日志不刷屏？
+- [ ] 改选球是否仍保留“识别到球名才能投、读不到任何球名就停”的底线，没有重新引入“第一颗”兜底？
+- [ ] 改开房/匹配是否仍保证旧进程不会留给下一趟，失败后最多自动重开一次，第二次失败会停？
+- [ ] 改清理是否只碰白名单/用户确认的保留策略，自动清理是否延后到空闲，真实闪光截图是否仍受保护？
 
 如果某条铁律确实需要调整，**先改这个文件和代码里的注释，再改逻辑**，并让用户在真机上确认。

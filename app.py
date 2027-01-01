@@ -28,6 +28,7 @@ from flask import Flask, jsonify, request, send_file, send_from_directory
 
 from core import notify as notify_mod
 from core import paths
+from core import lan_firewall as lan_firewall_mod
 from core import settings as settings_mod
 from core.capture import Capture
 from core.engine import Engine, StopRequested
@@ -51,7 +52,7 @@ _cv2.setNumThreads(1)
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-APP_VERSION = "0.4.14"   # 启动日志和界面右上角都会显示
+APP_VERSION = "0.4.15"   # 启动日志和界面右上角都会显示；正式版
 _SOURCE_DIR = not (ROOT / "runtime").is_dir()
 _TEST_UI = os.environ.get("MAXLAIR_TEST_UI") == "1" and _SOURCE_DIR
 if _TEST_UI and not os.environ.get("MAXLAIR_DATA_DIR", "").strip():
@@ -72,6 +73,73 @@ def _source_test_mode() -> bool:
 def _mock_hardware_mode() -> bool:
     """源码测试模式：不碰采集卡、手柄、开房板，按钮由前端模拟。"""
     return _source_test_mode() and os.environ.get("MAXLAIR_MOCK_HARDWARE") == "1"
+
+
+# 每趟平均用时（秒）：历史记录没有逐趟用时，优先用数据目录 run_ledger.json 的实测速率，
+# 没有该文件时退回旧的中位数估值 601 秒。
+_TRIP_EST_FALLBACK = 601.0
+_TRIP_EST_CACHE: dict[str, Any] = {"key": "", "value": 0.0}
+
+
+# 数据目录保留策略：自动清理只动诊断类大文件，不动统计/方案/闪光截图/宝可梦图片
+STORAGE_KEEP: dict[str, Any] = {
+    "dialog_days": 3,        # 对话采集截图/JSONL：只留最近 3 天
+    "log_jpg_days": 3,       # 运行日志根目录的排查截图：只留最近 3 天
+    "steps_days": 7,         # 逐趟步骤记录：只留最近 7 天
+    "boss_judge_days": 7,    # 神兽判定截图：只留最近 7 天
+    "updates_keep_zips": 2,  # 更新包缓存：只留最近 2 个 zip
+}
+
+# 采集无新帧时只重连、不停止引擎；重试间隔退避到每 5 分钟一次，避免反复开关采集卡。
+CAP_WATCH_BACKOFF: tuple[float, ...] = (5.0, 10.0, 20.0, 30.0, 60.0, 120.0, 240.0, 300.0)
+STORAGE_IDLE_POLL = 30.0
+
+
+def _auto_storage_purge(api: "Api", delay: float = 20.0) -> None:
+    """启动后延迟执行一次保留策略清理（测试模式不生效）。
+
+    引擎正在运行时只等待、不清理；空闲后再执行，不为了清理去停止引擎。
+    """
+    if _TEST_UI or _mock_hardware_mode():
+        return
+    time.sleep(delay)
+    while True:
+        try:
+            if getattr(api, "_shutting_down", False):
+                return
+            if getattr(api.engine, "running", False):
+                time.sleep(STORAGE_IDLE_POLL)
+                continue
+            r = api.storage_purge(auto=True)
+        except Exception as exc:  # noqa: BLE001
+            try:
+                api.log("warn", f"自动存储清理失败：{exc}")
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        err = str((r or {}).get("error") or "")
+        if (r or {}).get("ok") or not ("运行中" in err or "进行中" in err):
+            return
+        time.sleep(STORAGE_IDLE_POLL)
+
+
+def trip_seconds_est() -> float:
+    try:
+        fp = paths.data_dir() / "run_ledger.json"
+        st = fp.stat()
+        key = f"{fp}|{st.st_mtime_ns}"
+        if _TRIP_EST_CACHE["key"] != key:
+            val = 0.0
+            try:
+                data = json.loads(fp.read_text(encoding="utf-8"))
+                val = float(data.get("estimate_rate_s") or 0.0)
+            except Exception:  # noqa: BLE001
+                val = 0.0
+            _TRIP_EST_CACHE.update(key=key, value=val)
+        v = float(_TRIP_EST_CACHE["value"] or 0.0)
+        return v if 60.0 <= v <= 7200.0 else _TRIP_EST_FALLBACK
+    except Exception:  # noqa: BLE001
+        return _TRIP_EST_FALLBACK
 
 
 class Api:
@@ -109,6 +177,13 @@ class Api:
         self.pad_service = PadService(log_cb=lambda line: self.log("pad", line))
         self.host = HostLauncher(log_cb=lambda line: self.log("host", line))
         self._host_lock = threading.Lock()   # 防止两个线程同时拉起开房进程（COM5 冲突）
+        # 局域网开房只在用户点「本地局域网开房」时按需申请管理员授权；同一时刻只允许
+        # 一个授权流程，避免连点弹出两个 UAC 或两个脚本同时改规则。
+        self._lan_fw_lock = threading.Lock()
+        # 本次「开始」的起点。新开始的首趟允许复用 engine_start 预开的房间；之后凡是
+        # 在本趟开始前就已经在跑的开房进程，都可能是上一趟失败后残留的旧房间，不能复用
+        # （旧进程会按自己的 300 秒上限退出，匹配界面却还在等，表现为“突然开房失败”）。
+        self._host_run_floor = 0.0
         self.store = ProfileStore()
         self.logs: list[dict[str, Any]] = []
         self.log_seq = 0
@@ -119,6 +194,14 @@ class Api:
             "running": False, "label": "", "done_bytes": 0, "total_bytes": 0,
             "done_files": 0, "total_files": 0, "error": "", "result": None,
         }
+        # 调试「重开游戏→自动开启局域网→进入匹配页」独立线程；再次点击同一按钮
+        # 通过 debug_lan_cancel 清 _alive，所有等待/按键前的 _check 会立即停下。
+        self._debug_lan_lock = threading.Lock()
+        self._debug_lan_running = False
+        self._debug_lan_phase = ""
+        self._debug_lan_message = ""
+        self._debug_lan_started_at = 0.0
+        self._debug_lan_cancel = threading.Event()
         self.engine = Engine(self.capture, self.templates, self.pad, on_log=self.log,
                             on_stat=self._on_stat, on_host=self._ensure_host,
                             on_timing=self._on_timing)
@@ -130,7 +213,12 @@ class Api:
         flow_cfg = self.settings.get("flow") or {}
         # 用户上次保存的开关必须在冷启动时就应用到引擎，不能等再次保存设置。
         self.engine.apply_flow_settings(flow_cfg)
-        self.engine.set_dialog_capture(bool((self.settings.get("dialog") or {}).get("enabled", False)))
+        dlg_cfg = self.settings.get("dialog") or {}
+        _dlg_old = bool(dlg_cfg.get("enabled", False))
+        self.engine.set_dialog_capture(
+            bool(dlg_cfg.get("screenshot", _dlg_old)),
+            bool(dlg_cfg.get("log", _dlg_old)),
+        )
         self.engine.set_boss_judge_shot(bool((self.settings.get("debug") or {}).get("boss_judge_shot", False)))
         # 观察模式：复用同一个 OCR 实例，只读判页、不发按键
         self.observer = Observer(self.engine.ocr, self.templates)
@@ -688,17 +776,61 @@ class Api:
         os._exit(0)
 
     def _cap_watch(self) -> None:
-        """画面卡死看门狗：子进程 read 阻塞时帧会停住，自动重连采集卡。"""
+        """画面卡死看门狗：子进程 read 阻塞时帧会停住，自动重连采集卡。
+
+        只负责退避重连，永不停止引擎。进入无帧时提示一次、恢复时提示一次，
+        中间每次重连都安静执行，不逐次刷日志；看门狗线程本身不放弃。
+        """
         time.sleep(8)
+        state: dict[str, Any] = {}
         while True:
             try:
-                if (self.capture.running and not getattr(self, "_cap_starting", False)
-                        and self.capture.stale() > 10):
-                    self.log("warn", f"画面已经 {self.capture.stale():.0f} 秒没有新帧，自动重连采集卡")
-                    self.capture_restart()
+                self._cap_watch_tick(state, time.time())
             except Exception:  # noqa: BLE001 - 看门狗不能死
                 pass
             time.sleep(5)
+
+    def _cap_watch_tick(self, state: dict[str, Any], now: float) -> None:
+        """执行一次采集看门狗判定（不停止引擎；拆出来供回归测试）。
+
+        state 跨轮保留，只记录本次无帧事故的起点、已重连次数和下次允许重连时间。
+        """
+        if getattr(self, "_cap_starting", False):
+            return
+        cap = getattr(self, "capture", None)
+        if cap is None or not cap.running:
+            return
+        try:
+            stale = max(0.0, float(cap.stale()))
+        except (AttributeError, TypeError, ValueError):
+            return
+        if stale <= 10.0:
+            if state.get("outage"):
+                waited = float(state.get("stale_at_start") or 0.0) + max(
+                    0.0, now - float(state.get("since") or now)
+                )
+                attempts = int(state.get("attempts") or 0)
+                self.log(
+                    "info",
+                    f"采集画面已恢复新帧（无新帧约 {waited:.0f} 秒，期间重连 {attempts} 次）",
+                )
+            state.update(outage=False, since=0.0, stale_at_start=0.0,
+                         attempts=0, next_at=0.0)
+            return
+        if not state.get("outage"):
+            state.update(outage=True, since=now, stale_at_start=stale,
+                         attempts=0, next_at=0.0)
+            self.log(
+                "warn",
+                f"采集画面已 {stale:.0f} 秒没有新帧：继续重连采集卡，不自动停止引擎",
+            )
+        if now >= float(state.get("next_at") or 0.0):
+            idx = min(int(state.get("attempts") or 0), len(CAP_WATCH_BACKOFF) - 1)
+            delay = CAP_WATCH_BACKOFF[idx]
+            state["attempts"] = int(state.get("attempts") or 0) + 1
+            state["next_at"] = now + delay
+            # quiet：重连过程不逐次写日志，只在上面进入/恢复时各提示一次。
+            self.capture_restart(quiet=True)
 
     def _pad_boot(self) -> None:
         """开机自动拉起手柄服务并连板子。服务已经有人开了就直接复用。"""
@@ -840,6 +972,135 @@ class Api:
             pass
         return total, count
 
+    @staticmethod
+    def _purge_dir_by_age(root: Path, days: float, exts: tuple[str, ...] | None = None,
+                          preserve: set[Path] | None = None) -> tuple[int, int]:
+        """删除 root 下 mtime 早于 days 天的旧文件（顺带删空目录），返回 (删除数, 释放字节)。"""
+        removed = 0
+        freed = 0
+        if not root.is_dir():
+            return removed, freed
+        cutoff = time.time() - float(days) * 86400.0
+        preserve = preserve or set()
+        try:
+            for base, dirs, names in os.walk(root, topdown=False, followlinks=False):
+                for name in names:
+                    p = Path(base) / name
+                    try:
+                        if p.resolve() in preserve:
+                            continue
+                        if exts is not None and p.suffix.lower() not in exts:
+                            continue
+                        st = p.stat()
+                        if st.st_mtime >= cutoff or not p.is_file():
+                            continue
+                        p.unlink()
+                        removed += 1
+                        freed += int(st.st_size)
+                    except OSError:
+                        continue
+                for d in dirs:
+                    try:
+                        dp = Path(base) / d
+                        if dp.is_dir() and not any(dp.iterdir()):
+                            dp.rmdir()
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+        return removed, freed
+
+    def _purge_updates_keep(self, root: Path, keep: int) -> tuple[int, int]:
+        """更新包缓存只保留最近 keep 个 zip；正在选用的本地更新包永远保留。"""
+        removed = 0
+        freed = 0
+        if not root.is_dir():
+            return removed, freed
+        preserve: set[Path] = set()
+        manual = getattr(self.local_update, "_manual", None)
+        if isinstance(manual, dict):
+            try:
+                mp = Path(str(manual.get("path") or "")).resolve()
+                if mp.is_file():
+                    preserve.add(mp)
+            except OSError:
+                pass
+        zips: list[Path] = []
+        try:
+            for p in root.glob("*.zip"):
+                try:
+                    if p.is_file():
+                        zips.append(p)
+                except OSError:
+                    continue
+            zips.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        except OSError:
+            zips = []
+        for p in zips[max(0, int(keep)):]:
+            try:
+                if p.resolve() in preserve:
+                    continue
+                sz = p.stat().st_size
+                p.unlink()
+                removed += 1
+                freed += int(sz)
+            except OSError:
+                continue
+        n, b = self._purge_dir_by_age(root, 7, exts=(".tmp", ".part"))
+        return removed + n, freed + b
+
+    def storage_purge(self, auto: bool = False) -> dict[str, Any]:
+        """按保留策略清理诊断类旧文件（后台执行，只删超过保留天数的旧数据）。"""
+        if _TEST_UI or _mock_hardware_mode():
+            return {"ok": False, "error": "测试模式不执行清理", "removed": 0, "bytes": 0,
+                    "details": {}, "policy": dict(STORAGE_KEEP)}
+        if self.engine.running:
+            return {"ok": False, "error": "自动化运行中，先停止再清理", "removed": 0, "bytes": 0,
+                    "details": {}, "policy": dict(STORAGE_KEEP)}
+        if getattr(self, "_purge_running", False):
+            return {"ok": False, "error": "上一次清理还在进行中，稍等再试", "removed": 0, "bytes": 0,
+                    "details": {}, "policy": dict(STORAGE_KEEP)}
+        self._purge_running = True
+        if not auto:
+            self.log("info", "开始按保留策略清理旧数据（超过保留期的诊断文件会删除，最近的保留）…")
+        threading.Thread(target=self._storage_purge_worker, args=(bool(auto),),
+                         daemon=True, name="storage-purge").start()
+        return {"ok": True, "started": True, "policy": dict(STORAGE_KEEP)}
+
+    def _storage_purge_worker(self, auto: bool = False) -> None:
+        try:
+            # 自动清理可能刚排上队引擎就启动了；运行中一律不删，避免动到正在写入的日志。
+            if self.engine.running:
+                self.log("info", "自动化运行中，本次清理已跳过（空闲后再执行）")
+                return
+            logs = paths.logs_dir()
+            details: dict[str, dict[str, int]] = {}
+            n, b = self._purge_dir_by_age(paths.dialog_dir(), STORAGE_KEEP["dialog_days"])
+            details["dialog"] = {"removed": n, "bytes": b}
+            n, b = self._purge_dir_by_age(paths.boss_judge_dir(), STORAGE_KEEP["boss_judge_days"])
+            details["boss_judge"] = {"removed": n, "bytes": b}
+            n, b = self._purge_dir_by_age(logs / "steps", STORAGE_KEEP["steps_days"])
+            details["steps"] = {"removed": n, "bytes": b}
+            n, b = self._purge_dir_by_age(logs, STORAGE_KEEP["log_jpg_days"],
+                                          exts=(".jpg", ".jpeg", ".png"))
+            details["log_images"] = {"removed": n, "bytes": b}
+            n, b = self._purge_updates_keep(paths.cache_dir() / "updates",
+                                            STORAGE_KEEP["updates_keep_zips"])
+            details["updates"] = {"removed": n, "bytes": b}
+            removed = sum(v["removed"] for v in details.values())
+            freed = sum(v["bytes"] for v in details.values())
+            if removed:
+                self.log("info", f"存储清理（{'自动' if auto else '手动'}）：删除 {removed} 个旧文件，"
+                                  f"释放约 {freed / 1048576:.1f} MB（保留最近 {STORAGE_KEEP['dialog_days']} 天对话、"
+                                  f"{STORAGE_KEEP['boss_judge_days']} 天判定图、{STORAGE_KEEP['steps_days']} 天逐趟记录、"
+                                  f"最近 {STORAGE_KEEP['updates_keep_zips']} 个更新包）")
+            elif not auto:
+                self.log("info", "存储清理完成：没有超过保留期的旧文件")
+        except Exception as exc:  # noqa: BLE001
+            self.log("warn", f"存储清理失败：{exc}")
+        finally:
+            self._purge_running = False
+
     def logs_info(self) -> dict[str, Any]:
         """列出日志/诊断占用的空间和可查看的日志文件。只读。"""
         categories = [
@@ -898,7 +1159,8 @@ class Api:
         except Exception:  # noqa: BLE001
             pass
         return {"items": items, "files": files, "running": running,
-                "update_status": update_status, "data_dir": str(paths.data_dir())}
+                "update_status": update_status, "data_dir": str(paths.data_dir()),
+                "policy": dict(STORAGE_KEEP)}
 
     def log_tail(self, rel: str = "engine.log", max_bytes: int = 65536) -> dict[str, Any]:
         """读取 logs/ 下某个文本日志的最后一段。路径必须严格在 logs 内。"""
@@ -1245,12 +1507,26 @@ class Api:
         run_profile = ({"id": str(rp.get("id") or ""), "name": str(rp.get("name") or ""),
                         "species": int(rp.get("species") or 0), "seed": str(rp.get("seed") or ""),
                         "preset_name": str(rp.get("preset_name") or "")} if eng.get("running") and rp else None)
+        host = self.host.status()
+        host["use_lan"] = bool((self.settings.get("host") or {}).get("use_lan"))
+        host["running_use_lan"] = (bool(host.get("process_use_lan"))
+                                   if host.get("running") else None)
+        host["mode_mismatch"] = bool(
+            host.get("running") and host.get("running_use_lan") != host["use_lan"])
+        with self._debug_lan_lock:
+            debug_lan = {
+                "running": bool(self._debug_lan_running),
+                "phase": str(self._debug_lan_phase or ""),
+                "message": str(self._debug_lan_message or ""),
+                "elapsed": (round(time.time() - self._debug_lan_started_at, 1)
+                            if self._debug_lan_running and self._debug_lan_started_at else 0),
+            }
         return {
             "version": APP_VERSION,
             "capture": self._capture_status(),
             "pad": pad,
             "pad_service": self.pad_service.status(),
-            "host": self.host.status(),
+            "host": host,
             "board": dict(self.board_state or {}),
             "engine": eng,
             "run_profile": run_profile,
@@ -1259,10 +1535,12 @@ class Api:
                     "error": getattr(self.engine.ocr, "error", "") or ""},
             "labels": len(self.templates.names()),
             "stats": self._stat_payload(),
+            "trip_seconds_est": trip_seconds_est(),
             "flash": dict(self._flash),
             "test_mode": _source_test_mode(),
             "mock_hardware": _mock_hardware_mode(),
             "just_updated": dict(self.just_updated),
+            "debug_lan": debug_lan,
         }
 
     def preview(self, width: int = 1100) -> dict[str, Any]:
@@ -1348,8 +1626,11 @@ class Api:
         self.log("info", "采集卡已停止")
         return self._capture_status()
 
-    def capture_restart(self) -> dict[str, Any]:
-        """重连采集卡：后台重开设备（MSMF 要 20 秒左右），接口立刻返回。"""
+    def capture_restart(self, quiet: bool = False) -> dict[str, Any]:
+        """重连采集卡：后台重开设备（MSMF 要 20 秒左右），接口立刻返回。
+
+        quiet=True 供采集看门狗使用：重试过程不逐次写日志，进入无帧和恢复时各提示一次。
+        """
         if getattr(self, "_cap_starting", False):
             return self._capture_status()
         self._cap_starting = True
@@ -1360,13 +1641,15 @@ class Api:
                 self.capture.stop()
                 time.sleep(0.6)
                 ok = self.capture.start()
-                self.log("info" if ok else "error",
-                         "采集卡已重连" if ok else f"重连失败：{self.capture.error}")
+                if not quiet:
+                    self.log("info" if ok else "error",
+                             "采集卡已重连" if ok else f"重连失败：{self.capture.error}")
             finally:
                 self._cap_starting = False
 
         threading.Thread(target=run, daemon=True, name="capture-restart").start()
-        self.log("info", "正在重连采集卡（DSHOW 约 2 秒，MSMF 约 20 秒）…")
+        if not quiet:
+            self.log("info", "正在重连采集卡（DSHOW 约 2 秒，MSMF 约 20 秒）…")
         return self._capture_status()
 
     def capture_save(self) -> dict[str, Any]:
@@ -1537,6 +1820,8 @@ class Api:
         """调试：立即执行一遍「退出游戏 → 重开 → 按 A 直到存档提示」。"""
         if self.engine.running:
             return {"ok": False, "error": "任务在跑，先停止再试"}
+        if getattr(self, "_debug_lan_running", False):
+            return {"ok": False, "error": "“退出重开并开启局域网”调试正在执行；先再次点击它停止"}
         if getattr(self.engine, "_safety_stop", False) or getattr(self.engine, "_boss_shiny_hit", False):
             message = "已经触发神兽安全停手，禁止执行调试恢复；请先人工处理游戏画面"
             self.log("warn", f"【铁律】拒绝调试恢复：{message}")
@@ -1554,7 +1839,8 @@ class Api:
                 self.engine._dry_run = False
                 self.engine._single_step = False
                 self.engine._alive.set()
-                ok = self.engine._recover_game(force=True)
+                # 旧调试只做退出重开、保留原“回到洞口提示”的行为，不擅自改 LAN 模式。
+                ok = self.engine._recover_game(force=True, enable_lan=False)
                 self.log("info" if ok else "warn",
                          "调试恢复：" + ("完成，已回到洞里" if ok else "没走完（看上面的日志）"))
             except Exception as exc:  # noqa: BLE001
@@ -1567,6 +1853,110 @@ class Api:
                 self._debug_recovering = False
         threading.Thread(target=run, daemon=True, name="debug-recover").start()
         return {"ok": True, "note": "开始执行：HOME → 关闭游戏 → 重开 → 每 3 秒 A 直到存档提示"}
+
+    def _set_debug_lan_phase(self, phase: str, message: str = "") -> None:
+        with self._debug_lan_lock:
+            self._debug_lan_phase = str(phase or "")
+            self._debug_lan_message = str(message or "")
+
+    def debug_lan_start(self) -> dict[str, Any]:
+        """调试：退出重开→21-1→自动开启局域网→回21-1→进匹配页，不选挑战方式。"""
+        if self.engine.running:
+            return {"ok": False, "error": "任务在跑，请先停止再开始调试"}
+        if getattr(self.engine, "_safety_stop", False) or getattr(self.engine, "_boss_shiny_hit", False):
+            message = "已经触发神兽安全停手，禁止执行调试重开/局域网流程；请先人工处理游戏画面"
+            self.log("warn", f"【铁律】拒绝调试：{message}")
+            return {"ok": False, "error": message}
+        if getattr(self, "_debug_recovering", False):
+            return {"ok": False, "error": "旧的调试恢复仍在执行，先等它结束"}
+        with self._debug_lan_lock:
+            if self._debug_lan_running:
+                return {"ok": False, "error": "调试流程已经在执行；再次点击按钮可停止"}
+            self._debug_lan_running = True
+            self._debug_lan_phase = "starting"
+            self._debug_lan_message = "准备退出重开并开启局域网…"
+            self._debug_lan_started_at = time.time()
+        self._debug_lan_cancel.clear()
+        self.log("info", "【调试】已收到启动：不依赖当前页面，直接强制退出重开并自动开启本地局域网（再按一次按钮立即停止）")
+
+        def run() -> None:
+            was_alive = self.engine._alive.is_set()
+            dry, step = self.engine._dry_run, self.engine._single_step
+            ok = False
+            cancelled = False
+            try:
+                self._set_debug_lan_phase("running", "正在强制退出重开并等待21-1，随后开启局域网…")
+                if dry or step:
+                    self.log("warn", "【调试】已临时关闭演练/单步，执行真实按键")
+                self.engine._dry_run = False
+                self.engine._single_step = False
+                self.engine._finish_requested = False
+                self.engine._paused.clear()
+                self.engine._gate.set()
+                self.engine._user_stop_requested = False
+                # 与 debug_lan_cancel 共用同一把锁：要么先放行运行、随后取消会清 _alive；
+                # 要么取消先发生，这里看清事件后直接退出，绝不把已取消的流程又放起来。
+                with self._debug_lan_lock:
+                    if self._debug_lan_cancel.is_set():
+                        cancelled = True
+                        return
+                    self.engine._alive.set()
+                ok = self.engine.debug_restart_enable_lan_and_enter_match()
+                if self._debug_lan_cancel.is_set():
+                    cancelled = True
+                    ok = False
+                elif ok:
+                    self._set_debug_lan_phase("done", "已完成：已开启局域网并进入匹配页（未选择挑战方式）")
+                    self.log("info", "【调试】流程完成：本地局域网已开启，已进入匹配页，按约定未点击「大家一起挑战」")
+                else:
+                    self._set_debug_lan_phase("failed", str(self.engine.last_error or "调试流程失败"))
+                    self.log("error", f"【调试】流程失败：{self.engine.last_error or '看上面的日志'}")
+            except StopRequested:
+                cancelled = bool(self._debug_lan_cancel.is_set())
+                if cancelled:
+                    self._set_debug_lan_phase("cancelled", "已按用户操作停止整个调试流程")
+                    self.log("info", "【调试】收到再次点击：已立即停止整个自动化步骤（当前按键已松开）")
+                else:
+                    self._set_debug_lan_phase("failed", "调试流程被停止条件中止")
+                    self.log("warn", "【调试】被停止条件中止")
+            except Exception as exc:  # noqa: BLE001
+                self.engine.last_error = str(exc)
+                self._set_debug_lan_phase("failed", str(exc))
+                self.log("error", f"【调试】异常中断：{exc}")
+            finally:
+                self.engine._dry_run, self.engine._single_step = dry, step
+                if not was_alive:
+                    self.engine._alive.clear()
+                self.engine._gate.set()
+                self.engine.state = "空闲"
+                with self._debug_lan_lock:
+                    self._debug_lan_running = False
+                    self._debug_lan_started_at = 0.0
+                    if cancelled:
+                        self._debug_lan_phase = "cancelled"
+
+        threading.Thread(target=run, daemon=True, name="debug-lan").start()
+        return {
+            "ok": True,
+            "note": "开始：不识别当前页面，直接 HOME→X→A 关闭并重开→等待21-1→开启局域网→回21-1→进匹配页（不点大家一起挑战）；再次点击按钮可停止",
+        }
+
+    def debug_lan_cancel(self) -> dict[str, Any]:
+        """再次点击调试按钮：立即停止整个退出重开/开启局域网流程。"""
+        with self._debug_lan_lock:
+            if not self._debug_lan_running:
+                return {"ok": False, "error": "当前没有正在执行的调试流程"}
+            first = not self._debug_lan_cancel.is_set()
+            self._debug_lan_cancel.set()
+            self._debug_lan_phase = "cancelling"
+            self._debug_lan_message = "正在安全松开当前按键并立即停止…"
+            self._debug_lan_started_at = 0.0
+            # engine._check 在每次等待/下一次按键前检查 _alive；清掉后会抛 StopRequested。
+            self.engine._alive.clear()
+        self.engine._gate.set()
+        if first:
+            self.log("warn", "【调试】再次点击：立即停止整个自动化步骤，正在松开当前按键")
+        return {"ok": True, "note": "已请求立即停止；当前按键会先安全松开，然后不再执行后续步骤"}
 
     def pad_diagnose(self) -> dict[str, Any]:
         """手柄自检：告诉用户"可能发生了什么、该点哪里"。"""
@@ -1836,6 +2226,166 @@ class Api:
         self.log("info", "蓝牙服务已重启（未改动适配器）")
         return {"ok": True, "service": "bthserv", "note": "只重启服务，不会禁用蓝牙适配器"}
 
+    def lan_firewall_probe(self) -> dict[str, Any]:
+        """只读检查局域网开房防火墙；不会申请管理员权限、不会改规则。"""
+        program = settings_mod.python_exe(self.settings)
+        return lan_firewall_mod.probe(program)
+
+    def lan_firewall_ensure(self) -> dict[str, Any]:
+        """只在用户主动选择「本地局域网开房」后调用：需要时才弹一次 UAC 放行。
+
+        已经放行（或当前进程本来就是管理员）时不会弹 UAC。阻止规则只停用不删除，允许规则
+        只针对本次开房实际使用的 Python、只开放局域网 UDP 端口，详见 core/lan_firewall.py。
+        """
+        program = settings_mod.python_exe(self.settings)
+        with self._lan_fw_lock:
+            result = lan_firewall_mod.ensure(program, paths.logs_dir())
+            if result.get("already"):
+                self.log("info", "局域网开房权限检查：已放行，无需管理员权限")
+            elif result.get("ok"):
+                disabled = int(result.get("disabled_rules") or 0)
+                self.log("info", f"局域网开房权限已放行；停用了 {disabled} 条入站阻止规则")
+            else:
+                self.log("warn", f"局域网开房权限未设置成功：{result.get('error') or '授权未完成'}")
+            return result
+
+    @staticmethod
+    def _lan_ipv4_rows() -> list[dict[str, Any]]:
+        """本机正在使用的 IPv4 地址（含 VPN/虚拟网卡），只读，用于解释“收不到广播”。"""
+        try:
+            import psutil
+            rows: list[dict[str, Any]] = []
+            stats = psutil.net_if_stats()
+            for name, addrs in psutil.net_if_addrs().items():
+                st = stats.get(name)
+                if st is not None and not st.isup:
+                    continue
+                for a in addrs:
+                    try:
+                        is_v4 = int(getattr(a, "family", -1)) == int(socket.AF_INET)
+                    except (TypeError, ValueError):
+                        is_v4 = False
+                    if not is_v4:
+                        continue
+                    addr = str(getattr(a, "address", "") or "")
+                    if not addr or addr.startswith(("127.", "169.254.")):
+                        continue
+                    rows.append({"interface": name, "address": addr,
+                                 "netmask": str(getattr(a, "netmask", "") or "")})
+            return rows
+        except Exception:  # noqa: BLE001 - 诊断失败不能影响主流程
+            return []
+
+    @staticmethod
+    def _lan_udp_listening(pid: int, port: int = 30000) -> bool:
+        """开房进程是否真的在监听 UDP 30000。只读本进程信息，不做任何改动。"""
+        try:
+            import psutil
+            proc = psutil.Process(int(pid))
+            for conn in proc.net_connections(kind="udp"):
+                laddr = getattr(conn, "laddr", None)
+                if laddr is not None and int(getattr(laddr, "port", 0) or 0) == int(port):
+                    return True
+        except Exception:  # noqa: BLE001
+            return False
+        return False
+
+    @staticmethod
+    def _lan_nintendo_peers() -> list[dict[str, str]]:
+        """只读 ARP 邻居，看看同一局域网里有没有 Nintendo 设备（通常是 Switch）。
+
+        这不能证明 Switch 已进入本地模式，但能区分“Switch 不在同一局域网”和“在同一
+        局域网却没有开始广播/搜索”这两种完全不同的连接失败。
+        """
+        try:
+            out = subprocess.run(
+                ["arp", "-a"], capture_output=True, text=True, timeout=6,
+                encoding="utf-8", errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            text = out.stdout or ""
+        except Exception:  # noqa: BLE001
+            return []
+        ouis = {
+            "00:1B:EA", "00:22:AA", "00:23:CC", "00:24:44", "00:26:59", "00:27:09",
+            "00:2D:9B", "00:9A:CD", "34:AF:2C", "40:F4:07", "58:2F:40", "5C:52:1E",
+            "78:A2:A0", "7C:BB:8A", "8C:56:C5", "98:B6:E9", "A4:5C:27", "B8:AE:6E",
+            "CC:9E:00", "D0:55:09",
+        }
+        peers: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for line in text.splitlines():
+            m = re.search(r"(\d{1,3}(?:\.\d{1,3}){3})\s+"
+                          r"([0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5})", line)
+            if not m:
+                continue
+            ip = m.group(1)
+            mac = m.group(2).upper().replace("-", ":")
+            if mac[:8] not in ouis or ip in seen:
+                continue
+            seen.add(ip)
+            peers.append({"ip": ip, "mac": mac})
+        return peers
+
+    def lan_diagnostics(self) -> dict[str, Any]:
+        """只读检查本地局域网开房：权限、实际进程方式、UDP 监听和 Switch 广播阶段。
+
+        不申请管理员权限，不启动/停止任何进程。界面只在用户点「检查连接」时调用。
+        """
+        program = settings_mod.python_exe(self.settings)
+        fw = lan_firewall_mod.probe(program)
+        host = self.host.status()
+        host["use_lan"] = bool((self.settings.get("host") or {}).get("use_lan"))
+        host["running_use_lan"] = (bool(host.get("process_use_lan"))
+                                   if host.get("running") else None)
+        host["mode_mismatch"] = bool(
+            host.get("running") and host.get("running_use_lan") != host["use_lan"])
+        proc_lan = host.get("running_use_lan")
+        stage = str(host.get("lan_stage") or "")
+        listening = False
+        if host.get("running") and host.get("pid"):
+            listening = self._lan_udp_listening(int(host["pid"]), 30000)
+        ips = self._lan_ipv4_rows()
+        nintendo = self._lan_nintendo_peers()
+        warnings: list[str] = []
+        steps = [
+            "Switch 打开《宝可梦 剑／盾》，进入游戏内「设置」界面",
+            "同时按 L + R + 按下左摇杆（左摇杆向下按），开启本地功能",
+            "回到「极巨大冒险」联机界面，让 Switch 开始搜索并等待连接",
+            "电脑和 Switch 连接同一局域网；关闭 VPN、访客网络和 AP 隔离",
+        ]
+        if host["use_lan"]:
+            if not fw.get("ready"):
+                warnings.append("Windows 防火墙还没有放行本地局域网开房；请点右侧「申请授权」。")
+            if not host.get("running"):
+                if stage == "no_browse":
+                    warnings.append("开房进程等不到 Switch 的局域网广播，已经退出；请确认 Switch 已开启本地功能并进入「极巨大冒险」联机界面，电脑与 Switch 在同一局域网。")
+                elif str(host.get("error") or "").strip():
+                    warnings.append("上次开房进程错误：" + str(host.get("error")).strip())
+                else:
+                    warnings.append("开房进程还没启动；点「开始刷」或「按当前方式开房」后会自动启动。")
+            else:
+                if proc_lan is False:
+                    warnings.append("当前运行的是板子方式的旧房间，不是本地局域网开房；请关闭房间后重新开房。")
+                elif not host.get("lan_broadcast_seen"):
+                    if nintendo:
+                        names = "、".join(p["ip"] for p in nintendo)
+                        warnings.append(f"同一局域网已发现 Nintendo 设备（{names}），但还没收到 Switch 的局域网广播；请确认 Switch 已进入《宝可梦 剑／盾》的本地模式并进入「极巨大冒险」联机界面开始搜索（只连上 Wi-Fi 还不够）。")
+                    else:
+                        warnings.append("还没收到 Switch 的局域网广播；请确认 Switch 已开启本地功能（游戏「设置」界面同时按 L + R + 按下左摇杆）并进入「极巨大冒险」联机界面开始搜索。")
+                elif not host.get("lan_connected"):
+                    warnings.append("已经收到 Switch 的局域网广播，但还没接入房间；请稍等，若一直停住请检查 Switch 画面和网络。")
+                if not listening:
+                    warnings.append("开房进程没有监听 UDP 30000；请关闭房间后重新开房。")
+            if len(ips) > 1:
+                warnings.append("检测到多个 IPv4 地址（可能启用了 VPN/虚拟网卡）；如果仍收不到 Switch 广播，请暂时关闭 VPN 或确认设备在同一局域网。")
+        return {"ok": True, "firewall": fw, "host": host,
+                "engine": {"running": bool(getattr(getattr(self, "engine", None), "running", False))},
+                "configured_use_lan": bool(host["use_lan"]), "host_process_use_lan": proc_lan,
+                "listening": listening, "udp_port": 30000, "ips": ips,
+                "nintendo_peers": nintendo,
+                "warnings": warnings, "switch_steps": steps}
+
     def pad_service_logs(self, count: int = 60) -> list[str]:
         return self.pad_service.logs(int(count))
 
@@ -1923,7 +2473,7 @@ class Api:
         pad_port = self._pad_serial()
         ok = self.host.start(int(profile["species"]), str(profile.get("seed") or ""),
                              self.settings, pad_port=pad_port, pad_connected=self._pad_online())
-        mode_txt = "局域网 LAN" if (self.settings.get("host") or {}).get("use_lan") else "板子（ESP32）"
+        mode_txt = "本地局域网开房" if (self.settings.get("host") or {}).get("use_lan") else "板子开房"
         self.log("info" if ok else "error",
                  f"开房：{profile['name']} 编号 {profile['species']} 方式={mode_txt}"
                  + (f" 已启动（开房板 {self.host.radio_port(self.settings.get('host'))}）" if ok else " 失败"),
@@ -1931,20 +2481,35 @@ class Api:
         return {"ok": ok, **self.host.status(), "error": self.host.last_error}
 
     def _ensure_host(self) -> None:
-        """每趟都要一个房间：开房进程退出后自动重新拉起（异步，不挡引擎）。"""
+        """确认开房进程属于当前趟；旧房间退出/残留后重新拉起（异步，不挡引擎）。
+
+        必须区分“本趟刚开的房间”和“上一趟失败后还活着的旧进程”。上游开房脚本默认
+        等控制台 300 秒后正常退出（返回码 0）；引擎的开房等待只有 180 秒。若引擎提前
+        判失败、做恢复后直接复用旧进程，下一趟就会在等待连接中撞上旧进程退出，误报成
+        开房板异常。这里由 _host_current_for_trip() 判断归属，旧进程先停，再开新房间。
+        """
         try:
             profile = self.engine.profile or {}
             if not profile:
                 return
+            auto_start = bool((self.settings.get("host") or {}).get("auto_start", True))
             if self.host.running:
+                cfg_lan = bool((self.settings.get("host") or {}).get("use_lan"))
+                proc_lan = bool(getattr(self.host, "started_lan", cfg_lan))
+                mode_changed = bool(proc_lan != cfg_lan)
+                if not auto_start or self._host_current_for_trip():
+                    return
+                self.log("warn", ("开房方式已切换 → 先结束旧方式的房间，再按当前方式重新开房"
+                                  if mode_changed else
+                                  "上一趟的开房进程还在运行（旧房间）→ 先结束，再重新开房"))
+            if not auto_start:
                 return
-            if not (self.settings.get("host") or {}).get("auto_start", True):
-                return
-            self.log("info", "开房程序没在跑 → 重新拉起（每趟都要一个新房间）")
+            if not self.host.running:
+                self.log("info", "开房程序没在跑 → 重新拉起（每趟都要一个新房间）")
 
             def run() -> None:
                 with self._host_lock:
-                    if self.host.running:
+                    if self.host.running and (not auto_start or self._host_current_for_trip()):
                         return
                     # 上一趟的进程可能还没完全退出，串口（COM5）会被占着 → 先收尸再起
                     try:
@@ -1962,13 +2527,47 @@ class Api:
         except Exception as exc:  # noqa: BLE001
             self.log("warn", f"重新开房失败：{exc}")
 
+    def _host_current_for_trip(self) -> bool:
+        """正在跑的开房进程是否属于当前这趟，而不是上一趟留下的旧房间。
+
+        正常每趟都要一个新房间。唯一允许“进程早于本趟开始”的情况，是本次「开始」的
+        第一趟复用 engine_start 刚预开的房间；从第二趟起，任何早于 trip_started 启动
+        的进程都按旧房间处理。这样既不牺牲第一趟的预开房，也不会在失败恢复后误复用。
+        """
+        if not self.host.running:
+            return False
+        # 正在跑的房间是旧方式启动的，不算本趟的当前房间；尤其不能把切换方式前
+        # 启动的板子房间当成刚切好的本地局域网房间直接复用。
+        cfg_lan = bool((self.settings.get("host") or {}).get("use_lan"))
+        proc_lan = bool(getattr(self.host, "started_lan", cfg_lan))
+        if proc_lan != cfg_lan:
+            return False
+        started = float(getattr(self.host, "started_at", 0.0) or 0.0)
+        if started <= 0:
+            return True
+        floor = float(getattr(self, "_host_run_floor", 0.0) or 0.0)
+        if floor and started < floor:
+            return False
+        trip_no = int(getattr(self.engine, "session_trips", 0) or 0)
+        trip_started = float(getattr(self.engine, "trip_started", 0.0) or 0.0)
+        if trip_no > 0 and trip_started and started < trip_started:
+            return False
+        return True
+
     def _host_prestart(self, profile_id: str) -> None:
         """开跑时就开房，等游戏到匹配界面直接连。"""
         try:
             with self._host_lock:
                 if self.host.running:
-                    self.log("info", "开房进程已经在跑，复用")
-                    return
+                    cfg_lan = bool((self.settings.get("host") or {}).get("use_lan"))
+                    proc_lan = bool(getattr(self.host, "started_lan", cfg_lan))
+                    if proc_lan != cfg_lan:
+                        self.log("info", "开房方式已切换 → 先关闭旧方式的房间，按当前方式重新开房")
+                        self.host.stop()
+                        time.sleep(0.6)
+                    else:
+                        self.log("info", "开房进程已经在跑，复用")
+                        return
                 self.log("info", "提前开房：等游戏走到匹配界面就能直接连")
                 r = self.host_start(profile_id)
             if not r.get("ok"):
@@ -2272,6 +2871,9 @@ class Api:
     # ---------- 状态机 ----------
     def engine_start(self, profile_id: str, dry_run: bool = True, single_step: bool = False,
                      resume: str = "") -> dict[str, Any]:
+        if (getattr(self, "_debug_lan_running", False)
+                or getattr(self, "_debug_recovering", False)):
+            return {"ok": False, "error": "调试流程正在执行；请先停止调试，再开始刷"}
         profile = self._profile(profile_id)
         if profile is None:
             return {"ok": False, "error": "找不到方案"}
@@ -2283,13 +2885,22 @@ class Api:
         host_cfg = self.settings.get("host") or {}
         want_species = int(profile.get("species") or 0)
         want_seed = str(profile.get("seed") or "").strip()
+        if not self.engine.running:
+            # 新开始会开新房间；这个时间点之后的预开进程才属于本次运行。重复点击开始
+            # （引擎仍在跑）不能改它，否则会把当前正在用的合法房间误判为旧进程。
+            self._host_run_floor = time.time()
         # 「继续刷」是接中途的房间：绝不能在这里重开/关掉开房进程，否则会打断已有房间
         if not str(resume or "").strip():
             if self.host.running:
                 same = (int(self.host.species or 0) == want_species
                         and str(self.host.seed or "") == want_seed)
                 if same:
-                    self.log("info", f"同一个房间已经在开（编号 {want_species} / seed {want_seed or '随机'}），直接复用")
+                    if self.engine.running:
+                        self.log("info", "任务已经在运行，保持当前房间不动")
+                    elif host_cfg.get("auto_start", True) and not dry_run:
+                        self.log("info", "发现上一次残留的开房进程；首趟开始前会结束它并重新开房")
+                    else:
+                        self.log("info", f"同一个房间已经在开（编号 {want_species} / seed {want_seed or '随机'}），直接复用")
                 else:
                     self.log("warn", f"已有一个房间在开（编号 {self.host.species} / seed "
                                      f"{self.host.seed or '随机'}），和当前方案不一致 → 关掉重开")
@@ -2342,18 +2953,36 @@ class Api:
         return self.engine.status()
 
     # ---------- 设置 ----------
-    def dialog_capture(self, on: bool = True) -> dict[str, Any]:
-        """开关：底部对话采集（截图 + dialog.jsonl）。"""
+    def dialog_capture(self, screenshot: bool = True, log: bool | None = None) -> dict[str, Any]:
+        """分别开关对话截图 / dialog.jsonl。旧调用只传一个参数时两个一起开/关。"""
+        if log is None:
+            log = screenshot
+        shot = bool(screenshot)
+        log_on = bool(log)
         try:
-            self.settings = settings_mod.save({"dialog": {"enabled": bool(on)}})
+            self.settings = settings_mod.save({
+                "dialog": {
+                    "enabled": bool(shot or log_on),
+                    "screenshot": shot,
+                    "log": log_on,
+                },
+            })
         except OSError as exc:
             return {"ok": False, "error": f"保存设置失败：{exc}"}
         try:
-            self.engine.set_dialog_capture(bool(on))
+            self.engine.set_dialog_capture(shot, log_on)
         except Exception:  # noqa: BLE001
             pass
-        self.log("info", "对话采集：" + ("已开启" if on else "已关闭（不再写截图和日志）"))
-        return {"ok": True, "enabled": bool(on)}
+        self.log(
+            "info",
+            f"对话采集：截图{'已开启' if shot else '已关闭'}，"
+            f"日志{'已开启' if log_on else '已关闭'}"
+            + ("（两项都关：不再 OCR、不写文件）" if not (shot or log_on) else ""),
+        )
+        return {
+            "ok": True, "enabled": bool(shot or log_on),
+            "screenshot": shot, "log": log_on,
+        }
 
     def get_settings(self) -> dict[str, Any]:
         return self.settings
@@ -3142,6 +3771,8 @@ def main() -> None:
                 state["server"] = server
                 api.log("warn", f"版本 {APP_VERSION} · 铁律：神兽闪=退出/停止等你处理；神兽未闪=绝不带走；过载先保护暂歇")
                 api.start_guard()
+                threading.Thread(target=_auto_storage_purge, args=(api,), daemon=True,
+                                 name="storage-purge").start()
                 threading.Thread(target=api.restart_watch, daemon=True, name="restart-watch").start()
                 time.sleep(0.25)                          # 让启动画面先画一帧，不等事件
                 window.load_url(url)

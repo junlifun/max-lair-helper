@@ -24,6 +24,9 @@ captures/
 logs/
 *.jpg
 *.png.part
+# 21 系列测试夹具需要随源码提交（仅限 tests/fixtures/lan21）
+!tests/fixtures/lan21/
+!tests/fixtures/lan21/*.jpg
 
 # 敏感数据
 resources/keys/

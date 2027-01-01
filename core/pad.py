@@ -199,15 +199,36 @@ class PadClient:
         try:
             time.sleep(held / 1000.0)
         finally:
+            self._release_neutral()
+
+    def _release_neutral(self) -> None:
+        """尽最大努力松开所有键；连接断了先重连再补发一次中性报告。"""
+        try:
+            self.send(NEUTRAL_REPORT.hex())
+        except (ConnectionError, RuntimeError, OSError):
+            # 连接已经断了，重连后再补一次松开，避免板子停在按下状态
+            self.close()
             try:
                 self.send(NEUTRAL_REPORT.hex())
-            except (ConnectionError, RuntimeError, OSError):
-                # 连接已经断了，重连后再补一次松开，避免板子停在按下状态
-                self.close()
-                try:
-                    self.send(NEUTRAL_REPORT.hex())
-                except Exception:  # noqa: BLE001 - 已经尽力，不能因此打断状态机
-                    pass
+            except Exception:  # noqa: BLE001 - 已经尽力，不能因此打断状态机
+                pass
+
+    def hold_combo(self, holds, press, lead_ms: int = 180, hold_ms: int = 450) -> None:
+        """先只按住 holds，保持 lead_ms 后叠加 press，再保持 hold_ms 后全部松开。
+
+        21 系列的 Switch 本地模式要求先按住 L+R，再按下左摇杆（LSTICK）。
+        分两帧发报告可以严格复现“按住 L+R 的同时按下左摇杆”；无论中途哪次
+        send 抛错，finally 都会发送中性报告松开，绝不让键卡住。
+        """
+        held = [holds] if isinstance(holds, str) else list(holds)
+        pressed = [press] if isinstance(press, str) else list(press)
+        self.send(build_report(held))
+        try:
+            time.sleep(max(0, int(lead_ms)) / 1000.0)
+            self.send(build_report(held + pressed))
+            time.sleep(max(30, int(hold_ms)) / 1000.0)
+        finally:
+            self._release_neutral()
 
     def hold(self, buttons, ms: int = 400) -> None:
         self.tap(buttons, ms)

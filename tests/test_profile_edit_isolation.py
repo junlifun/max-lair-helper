@@ -50,7 +50,7 @@ class ProfileEditIsolationTests(unittest.TestCase):
         # 运行中不能通过选卡/配置设为当前/删除当前上阵来换任务身份。
         pick = js[js.index("function pickProfile(id)"):js.index("/* 手动标记「已刷到闪」")]
         self.assertIn("任务正在运行，不能切换当前上阵", pick)
-        self.assertIn("return;", pick)
+        self.assertIn("return false;", pick)
         delete_part = js[js.index('$("#btnPresetDel").addEventListener'):js.index("/* 导入：支持单个 profile")]
         self.assertIn("任务正在运行，不能删除当前上阵的预设", delete_part)
         # 粘贴只切编辑页，不再改当前上阵和localStorage。
@@ -58,6 +58,13 @@ class ProfileEditIsolationTests(unittest.TestCase):
         self.assertNotIn("S.currentId =", paste)
         self.assertNotIn('setItem("gd_active"', paste)
         self.assertIn("S.editingId = saved.id;", paste)
+
+    def test_route_set_target_never_claims_success_while_running(self) -> None:
+        js = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('if (useCurrent && ((S.state || {}).engine || {}).running)', js)
+        self.assertIn('data-route-do="use"${running ? " disabled" : ""}', js)
+        self.assertIn("const picked = pickProfile(fresh[0].id);", js)
+        self.assertIn("if (picked === false)", js)
 
 
 if __name__ == "__main__":

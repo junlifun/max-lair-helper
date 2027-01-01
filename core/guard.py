@@ -122,7 +122,14 @@ class LoadGuard:
 
         # 卡死：8 分钟没有任何新动作（按键、阶段变化、识图活动都算“有动作”）
         now = time.time()
-        if step != self._last_step or state != self._last_state or last_act > self._last_step_at:
+        capture_waiting = bool(getattr(self.engine, "_capture_waiting", False))
+        if capture_waiting:
+            # 采集断帧时引擎按用户要求在等待恢复，不是状态机卡死；
+            # 每次采样都把基准推进到当前，采集恢复后重新开始计 8 分钟。
+            self._last_step = step
+            self._last_state = state
+            self._last_step_at = now
+        elif step != self._last_step or state != self._last_state or last_act > self._last_step_at:
             self._last_step = step
             self._last_state = state
             self._last_step_at = max(now, last_act)

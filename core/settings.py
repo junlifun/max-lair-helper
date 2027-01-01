@@ -23,7 +23,11 @@ DEFAULTS: dict[str, Any] = {
         "autostart": True,          # 启动时由工具自己拉起 pokeldn.pad.service
     },
     "dialog": {
-        "enabled": False,         # 底部对话采集（默认关闭；设置里可开）
+        # 旧版只有 enabled（截图+日志一起开）。新版拆为两个独立开关；enabled 保留为
+        # 兼容字段（= screenshot or log）。读取旧文件时会在 load() 里自动迁移。
+        "enabled": False,
+        "screenshot": False,     # 保存底部对话截图（jpg）
+        "log": False,            # 写 dialog.jsonl 对话记录
     },
     "debug": {
         # 每次到达神兽判定详情页存一张整页截图，供人工复盘；默认关闭，不影响闪光判定。
@@ -34,7 +38,7 @@ DEFAULTS: dict[str, Any] = {
         "python": "",
     },
     "host": {
-        "use_lan": False,        # 默认板子（ESP32）模式：板子自己当宿主，不依赖家里 Wi-Fi
+        "use_lan": False,        # 默认板子开房：板子自己当宿主，不依赖家里 Wi-Fi
         # radio 为空时用 esp32:auto（扫全部串口）。填 COM5 这种就固定那块板子：
         # auto 每次都要逐个试串口，板子被别的程序占着时会连错或连不上。
         "radio": "",
@@ -121,7 +125,16 @@ def load() -> dict[str, Any]:
         data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return copy.deepcopy(DEFAULTS)
-    return _merge(DEFAULTS, data if isinstance(data, dict) else {})
+    raw = data if isinstance(data, dict) else {}
+    # 旧设置只有 dialog.enabled（true = 截图+日志一起开）。新增两个开关后，第一次读取
+    # 要在内存中把旧布尔值迁移成两个独立值，避免升级后用户原有对话采集突然全关。
+    dlg = raw.get("dialog")
+    if (isinstance(dlg, dict) and "screenshot" not in dlg and "log" not in dlg
+            and "enabled" in dlg):
+        raw = copy.deepcopy(raw)
+        legacy = bool(dlg.get("enabled"))
+        raw["dialog"] = {**dlg, "screenshot": legacy, "log": legacy}
+    return _merge(DEFAULTS, raw)
 
 
 def save(patch: dict[str, Any]) -> dict[str, Any]:
@@ -140,6 +153,29 @@ def repo_path(settings: dict[str, Any] | None = None) -> Path:
     return path if path.is_absolute() else (paths.app_dir() / path)
 
 
+_BLEAK_CACHE: dict[str, bool] = {}
+
+
+def has_bleak(exe: str) -> bool:
+    """解释器能否 import bleak（手柄服务依赖）。带缓存，单次探测超时 8 秒。"""
+    import subprocess
+
+    if exe in _BLEAK_CACHE:
+        return _BLEAK_CACHE[exe]
+    ok = False
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        r = subprocess.run(
+            [exe, "-c", "import importlib.util as u,sys; sys.exit(0 if u.find_spec('bleak') else 1)"],
+            capture_output=True, timeout=8, creationflags=flags,
+        )
+        ok = r.returncode == 0
+    except Exception:  # noqa: BLE001 - 探测失败按“没有”处理
+        ok = False
+    _BLEAK_CACHE[exe] = ok
+    return ok
+
+
 def python_exe(settings: dict[str, Any] | None = None) -> str:
     import sys
 
@@ -153,7 +189,12 @@ def python_exe(settings: dict[str, Any] | None = None) -> str:
         Path(sys.executable),
         paths.app_dir() / ".venv" / "Scripts" / "python.exe",
     ]
+    first_ok = ""
     for cand in cands:
         if cand.is_file():
-            return str(cand)
-    return sys.executable
+            if not first_ok:
+                first_ok = str(cand)
+            # 手柄服务需要 bleak：优先选带 bleak 的解释器，避免拉起后 "No module named 'bleak'"
+            if has_bleak(str(cand)):
+                return str(cand)
+    return first_ok or sys.executable

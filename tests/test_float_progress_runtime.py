@@ -435,6 +435,33 @@ class FloatProgressRuntimeTests(unittest.TestCase):
                         "识别修好后恢复已验证的默认按键时长，不再沿用未证实的超短按")
         self.assertTrue(all(x in ("UP", "DOWN") for x in state["keys"]))
 
+    def test_dynamax_move_step_retries_stable_read_without_extra_direction(self):
+        """极巨招式换行动画可超过旧2.4秒窗口；光标已到位时只能原地重读，不能补按或盲A。"""
+        e = _bare_engine()
+        clock = [1000.0]
+        state = {"pos": 1, "keys": [], "down_at": None}
+        e._sleep = lambda ms: clock.__setitem__(0, clock[0] + ms / 1000.0)
+
+        def fake_press(key, note="", wait_ms=0, **kw):
+            state["keys"].append(key)
+            if key == "DOWN":
+                state["down_at"] = clock[0]
+                state["pos"] = 2
+
+        def cursor():
+            if state["down_at"] is None:
+                return 1
+            return 2 if clock[0] >= state["down_at"] + 5.0 else 0
+
+        e.press = fake_press
+        e._move_cursor_slot = cursor
+        with patch.object(engine_mod.time, "time", side_effect=lambda: clock[0]):
+            got = e._step_move(target=2, cur=1)
+        self.assertEqual(got, 2)
+        self.assertEqual(state["keys"], ["DOWN"], "等待动画时绝不能追加方向键")
+        self.assertNotIn("A", state["keys"])
+        self.assertGreaterEqual(clock[0] - 1000.0, 5.0)
+
     def test_move_arrow_detector_rejects_white_unselected_row_with_dark_text(self):
         """复刻10:38病根：真实箭头在第2行，未选中的白底黑字第4行不能拿最高分。"""
         import cv2

@@ -33,7 +33,9 @@ class PerformanceContracts(unittest.TestCase):
 
     def test_only_simple_hot_single_line_rois_use_rec_only(self):
         eng = (ROOT / "core" / "engine.py").read_text(encoding="utf-8")
-        self.assertIn('_OCR_REC_ONLY_ROIS = frozenset(("reward_title", "reward_next", "ball_name", "battle_escape"))', eng)
+        self.assertIn('_OCR_REC_ONLY_ROIS = frozenset((\n'
+                      '        "reward_title", "reward_next", "ball_name", "battle_escape", "lan_option_title",\n'
+                      '    ))', eng)
         self.assertIn("rec_only=roi in self._OCR_REC_ONLY_ROIS", eng)
         # 多行、宽幅、竖排、复杂菜单继续走完整检测流水线。
         assign = next(line for line in eng.splitlines() if line.strip().startswith("_OCR_REC_ONLY_ROIS ="))

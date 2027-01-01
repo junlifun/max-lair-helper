@@ -27,10 +27,19 @@ class HostLauncher:
         self._lines: list[str] = []
         self._lock = threading.RLock()
         self.last_error = ""
+        # 只用于把“等待控制台超时后的正常退出（0）”和真正的启动/串口错误区分开；
+        # _read() 收尸时写入，下一次 start() 前清空。
+        self.last_exit_code: int | None = None
         self.log_cb = log_cb
         self.species = 0
         self.seed = ""
         self.started_at = 0.0
+        # 这一趟实际是以哪种方式启动的（设置可能在中途被切换），以及局域网主机的
+        # 真实连接阶段。界面据此显示“等待 Switch 广播 / Switch 已接入”，不再把
+        # “进程在跑”误写成“已经连上”。
+        self.started_lan = False
+        self.lan_stage = ""
+        self.lan_detail = ""
 
     # ---------- 状态 ----------
     @property
@@ -39,11 +48,31 @@ class HostLauncher:
 
     def _log(self, line: str) -> None:
         with self._lock:
+            self._note_lan_line(line)
             self._lines.append(line)
             if len(self._lines) > 800:
                 del self._lines[:-400]
         if self.log_cb:
             self.log_cb(line)
+
+    def _note_lan_line(self, line: str) -> None:
+        """从 swsh_host.py 的日志里只读提取局域网连接阶段，不改变主机行为。"""
+        low = str(line or "").lower()
+        if "no console browsed" in low:
+            self.lan_stage, self.lan_detail = "no_browse", "没有收到 Switch 的局域网广播"
+        elif "[lan]" in low:
+            if "waiting for the console's first browse" in low:
+                self.lan_stage, self.lan_detail = "waiting_browse", "等待 Switch 的局域网广播"
+            elif "a browse from" in low or "browse from" in low or "browse #" in low:
+                self.lan_stage, self.lan_detail = "browse_seen", "已收到 Switch 局域网广播"
+            elif "keyed by the first browse" in low:
+                self.lan_stage, self.lan_detail = "keyed", "正在建立局域网会话"
+            elif "left the session" in low:
+                self.lan_stage, self.lan_detail = "left", "Switch 已离开房间"
+        if "joined the mesh as station" in low or "seated at" in low:
+            self.lan_stage, self.lan_detail = "joined", "Switch 已接入房间"
+        if "the adventure has started" in low:
+            self.lan_stage, self.lan_detail = "started", "冒险已开始"
 
     def logs(self, count: int = 80) -> list[str]:
         with self._lock:
@@ -71,7 +100,14 @@ class HostLauncher:
             "species": self.species,
             "seed": self.seed,
             "error": self.last_error,
+            "exit_code": self.last_exit_code,
             "elapsed": round(time.time() - self.started_at, 1) if self.running else 0,
+            "process_use_lan": bool(self.started_lan),
+            "lan_stage": self.lan_stage,
+            "lan_detail": self.lan_detail,
+            "lan_broadcast_seen": bool(
+                self.running and self.lan_stage in ("browse_seen", "keyed", "joined", "started")),
+            "lan_connected": bool(self.running and self.lan_stage in ("joined", "started")),
         }
 
     # ---------- 环境检查 ----------
@@ -266,6 +302,9 @@ class HostLauncher:
 
         host_cfg = settings.get("host", {})
         use_lan = bool(host_cfg.get("use_lan", True))
+        self.started_lan = bool(use_lan)
+        self.lan_stage = "starting" if use_lan else ""
+        self.lan_detail = ""
         # 两块板：开房板和手柄板必须分开。撞了就先拦住，别等子进程去抢串口。
         guard = self.check_boards(settings, pad_port, pad_connected)
         if not guard["ok"]:
@@ -330,6 +369,7 @@ class HostLauncher:
         self.seed = str(seed or "").strip()
         self.started_at = time.time()
         self.last_error = ""
+        self.last_exit_code = None
         self._log(f"[cmd] {' '.join(cmd)}")
         self._reader = threading.Thread(target=self._read, daemon=True, name="host-log")
         self._reader.start()
@@ -389,6 +429,7 @@ class HostLauncher:
             code = proc.wait(timeout=1.0)
         except subprocess.TimeoutExpired:
             code = proc.poll()
+        self.last_exit_code = code
         self._log(f"[host] 进程结束，返回码 {code}")
         if code not in (0, None):
             with self._lock:

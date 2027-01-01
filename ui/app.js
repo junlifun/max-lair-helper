@@ -29,6 +29,20 @@ const S = {
   settingsLoaded: false,
   autoTimer: 0,
   bannerKey: "",
+  bannerClosedKey: "",
+  statusManualOpen: false,
+  hostModeFeedback: "",   // 切换后的“已切换至…”反馈，直到下一次切换
+  hostModeSaving: null,   // 开房方式保存 Promise，避免 fillSettings 读到旧值
+  hostModeVersion: 0,     // 用户在读取设置期间又切了方式时，保留用户刚选的模式
+  hostAuth: { state: "", message: "" },  // 局域网权限：checking / ok / error
+  lanAuthBusy: false,
+  lanAuthChecked: false,  // 本次页面生命周期已经做过一次只读预检
+  lanDiag: null,          // 用户点「检查连接」后的只读诊断结果
+  lanDiagBusy: false,
+  debugLanStarting: false,
+  debugLanCancelling: false,
+  debugLanLocalRunning: false,
+  debugLanStartAt: 0,
   spriteVersion: 0,
   spriteStyle: "official",
   errorNoticeKey: "",
@@ -60,9 +74,11 @@ const batchLine = (n) => `${RIGHT_LABEL[n.route - 1]} · 第 ${n.move} 招 · ${
 const TEST_FAKE_APIS = new Set([
   "capture_start", "capture_stop", "capture_restart", "capture_probe",
   "pad_service_start", "pad_service_stop", "pad_connect", "pad_disconnect",
-  "pad_restart_bluetooth", "pad_press", "pad_flash", "board_soft_reset", "board_flash",
+  "pad_restart_bluetooth", "pad_press", "pad_tap", "pad_flash", "board_soft_reset", "board_flash",
   "host_start", "host_stop", "host_restart", "engine_start", "engine_stop",
-  "debug_recover", "observe",
+  "debug_recover", "debug_lan_start", "debug_lan_cancel",
+  "observe", "lan_firewall_ensure", "lan_firewall_probe",
+  "lan_diagnostics",
 ]);
 
 /* 界面缩放：只影响显示，不影响任何刷闪逻辑 */
@@ -420,6 +436,7 @@ function go(page) {
   if (location.hash !== "#" + hash) history.replaceState(null, "", "#" + hash);
   moveDockGlow();
   renderRunBubble(S.state || {});
+  syncRunActionsDock();
   if (page === "plan") {
     // 宝可梦页：先刷新图鉴墙；配置抽屉只在用户点卡片时打开
     renderMons();
@@ -615,9 +632,73 @@ async function pollProbe() {
 /* ---------------- 顶栏 / 状态框 ---------------- */
 function chipEl(el, state, hint) {
   if (!el) return;
-  el.classList.remove("ok", "on", "warn", "neutral");
+  el.classList.remove("ok", "on", "warn", "neutral", "bad", "info", "done");
   el.classList.add(state || "neutral");
   if (hint) el.title = hint;
+}
+
+function lanAuthLabel(state) {
+  if (state === "ok") return "已放行";
+  if (state === "checking") return "正在检查…";
+  if (state === "need_admin") return "需要管理员授权";
+  if (state === "error") return "检查失败";
+  return "待检查";
+}
+
+function lanAuthTone(state) {
+  if (state === "ok") return "ok";
+  if (state === "checking") return "info";
+  if (state === "need_admin" || state === "error") return "warn";
+  return "muted";
+}
+
+/* 房间是按哪种方式真正启动的。设置可以先切，正在跑的旧方式房间必须明确提示，
+   不能让界面把“已切换设置”误当成“当前房间已经切换”。 */
+function hostModeMismatch(host) {
+  if (!host || !host.running || typeof host.running_use_lan !== "boolean") return false;
+  return !!host.running_use_lan !== currentHostLan();
+}
+
+function lanLinkInfo(host, lan = currentHostLan()) {
+  if (!lan) return { text: "—", tone: "muted", note: "" };
+  if (!host || !host.running) {
+    if (host && host.lan_stage === "no_browse") {
+      return { text: "上次没收到 Switch 广播", tone: "warn",
+               note: "开房进程等不到 Switch 的局域网广播，已退出；请确认 Switch 已开启本地功能并进入极巨大冒险联机界面，电脑与 Switch 在同一局域网。" };
+    }
+    if (host && String(host.error || "").trim()) {
+      return { text: "上次开房失败", tone: "warn", note: String(host.error) };
+    }
+    return { text: "未启动开房", tone: "muted",
+             note: "开始刷或按当前方式开房后，这里会显示 Switch 是否已连上。" };
+  }
+  if (host.running_use_lan === false) {
+    return { text: "旧房间是板子方式", tone: "warn",
+             note: "当前房间不是用本地局域网方式启动的；关闭房间或开始新一趟后会自动按当前方式重开。" };
+  }
+  if (host.lan_connected) {
+    return { text: "Switch 已接入", tone: "ok",
+             note: "Switch 已连进房间；进入极巨大冒险后会自动继续。" };
+  }
+  if (host.lan_broadcast_seen) {
+    return { text: "已收到 Switch 广播", tone: "info",
+             note: "已收到 Switch 的局域网发现包，正在建立连接…" };
+  }
+  if (host.lan_stage === "left") {
+    return { text: "Switch 已断开", tone: "warn",
+             note: "Switch 已离开房间；请重新进入本地联机。" };
+  }
+  return { text: "等待 Switch 广播", tone: "warn",
+           note: "还没收到 Switch 的局域网广播。请确认 Switch 已开启本地功能（游戏「设置」界面同时按 L + R + 按下左摇杆），并进入「极巨大冒险」联机界面开始搜索；电脑与 Switch 要在同一局域网。" };
+}
+
+/* 权限未确认时不能启动：进程能起来，但 Switch 广播很可能被防火墙挡住。
+   已经看到 Switch 接入则说明链路真的通了，直接视为可用。 */
+function lanAuthReady(s = S.state || {}) {
+  if (!currentHostLan()) return true;
+  const host = (s && s.host) || {};
+  if (host.running && host.running_use_lan && host.lan_connected) return true;
+  return !!(S.hostAuth && S.hostAuth.state === "ok");
 }
 
 function readiness(s) {
@@ -626,7 +707,357 @@ function readiness(s) {
     cap: !!(cap.running && cap.signal),
     pad: !!pad.connected,
     plan: !!activeProfile(),
+    lanAuth: lanAuthReady(s),
   };
+}
+
+/* 当前开房方式：设置页/右上角共用同一份状态；默认板子，不从启动流程申请任何管理员权限。 */
+function currentHostLan() {
+  if (S.settings && S.settings.host && typeof S.settings.host.use_lan === "boolean") {
+    return !!S.settings.host.use_lan;
+  }
+  const st = S.state || {};
+  if (st.host && typeof st.host.use_lan === "boolean") return !!st.host.use_lan;
+  if (st.board && typeof st.board.use_lan === "boolean") return !!st.board.use_lan;
+  return false;
+}
+
+function hostModeLabel(lan = currentHostLan()) {
+  return lan ? "本地局域网开房" : "板子开房";
+}
+
+function paintHostMode() {
+  const lan = currentHostLan();
+  const value = lan ? "lan" : "radio";
+  segValue($("#hostMode"), value);
+  segValue($("#hostModeTop"), value);
+  const feedback = String(S.hostModeFeedback || "");
+  const auth = S.hostAuth || {};
+  const authLabel = lan ? lanAuthLabel(auth.state || "") : "";
+  const topNote = $("#topHostModeNote");
+  if (topNote) {
+    topNote.textContent = feedback
+      ? [feedback, authLabel].filter(Boolean).join(" · ")
+      : (lan ? "当前：本地局域网开房" + (authLabel ? " · " + authLabel : "") : "当前：板子开房");
+  }
+  const switchNote = $("#hostModeSwitch");
+  if (switchNote) {
+    switchNote.textContent = feedback || (lan ? "当前方式：本地局域网开房" : "当前方式：板子开房");
+  }
+  const tip = $("#hostModeTip");
+  if (tip) {
+    tip.textContent = lan
+      ? "本地局域网开房：电脑与 Switch 连接同一局域网；Switch 需开启本地功能并进入联机界面。"
+      : "板子开房：需要插好开房板，并放好 Switch 密钥（prod.keys / title.keys）。";
+  }
+  const hint = $("#hostLanHint");
+  if (hint) hint.hidden = !lan;
+  const panel = $("#lanStatusPanel");
+  if (panel) panel.hidden = !lan;
+  const perm = $("#lanPermText");
+  if (perm) {
+    perm.textContent = lan ? authLabel : "—";
+    perm.className = "mh-value " + (lan ? lanAuthTone(auth.state || "") : "muted");
+  }
+  const permBtn = $("#btnLanPerm");
+  if (permBtn) {
+    permBtn.disabled = !!S.lanAuthBusy || !lan;
+    permBtn.textContent = S.lanAuthBusy ? "检查中…" : (auth.state === "ok" ? "重新检查" : "申请授权");
+  }
+  const authEl = $("#hostModeAuth");
+  if (authEl) {
+    const authMsg = (lan && auth.message) ? String(auth.message) : "";
+    authEl.hidden = !authMsg;
+    authEl.textContent = authMsg;
+    authEl.className = "modeauth " + String(auth.state || "");
+  }
+  const host = S.state && S.state.host ? S.state.host : {};
+  const link = lanLinkInfo(host, lan);
+  const linkEl = $("#lanLinkText");
+  if (linkEl) {
+    linkEl.textContent = lan ? link.text : "—";
+    linkEl.className = "mh-value " + (lan ? link.tone : "muted");
+  }
+  const linkNote = $("#lanLinkNote");
+  if (linkNote) linkNote.textContent = lan ? link.note : "—";
+  const diagNote = $("#lanDiagNote");
+  if (diagNote) {
+    const diag = (lan && S.lanDiag) ? S.lanDiag : null;
+    const warnings = (diag && Array.isArray(diag.warnings))
+      ? diag.warnings.filter(Boolean) : [];
+    const extras = [];
+    if (diag && Array.isArray(diag.ips) && diag.ips.length) {
+      extras.push("本机 IPv4：" + diag.ips.map((x) => x && x.address).filter(Boolean).join("、"));
+    }
+    if (diag && Array.isArray(diag.nintendo_peers) && diag.nintendo_peers.length) {
+      extras.push("发现 Nintendo 设备：" + diag.nintendo_peers
+        .map((x) => x && x.ip).filter(Boolean).join("、"));
+    }
+    if (diag && typeof diag.listening === "boolean") {
+      extras.push(diag.listening ? "开房进程已监听 UDP 30000" : "开房进程未监听 UDP 30000");
+    }
+    if (diag && diag.firewall && diag.firewall.ready === true) extras.push("Windows 防火墙已放行");
+    const pieces = [extras.join("；"), warnings.join("；")].filter(Boolean);
+    diagNote.hidden = pieces.length === 0;
+    diagNote.textContent = pieces.join("。");
+  }
+  const diagBtn = $("#btnLanDiag");
+  if (diagBtn) {
+    diagBtn.disabled = !!S.lanDiagBusy || !lan;
+    diagBtn.textContent = S.lanDiagBusy ? "检查中…" : "检查连接";
+  }
+  const comboBtn = $("#btnLanCombo");
+  if (comboBtn) {
+    const st = S.state || {};
+    const padOk = !!(st.pad && st.pad.connected);
+    const busy = !!((st.engine || {}).running || S.observing);
+    comboBtn.disabled = !lan || !padOk || busy;
+    comboBtn.title = !padOk ? "手柄未连接"
+      : (busy ? "请先停止任务/观察，再发送组合键" : "只能用于 Switch 游戏内「设置」界面");
+  }
+  const now = $("#hostModeNow");
+  if (now) now.textContent = hostModeLabel(lan);
+}
+
+function refreshHostPanels() {
+  // 权限/模式切换不能被某一个面板的渲染异常卡住；各面板独立刷新。
+  try { paintHostMode(); } catch (e) { console.error("paintHostMode", e); }
+  if (!S.state) return;
+  try { renderChrome(S.state); } catch (e) { console.error("renderChrome", e); }
+  try { renderRun(S.state); } catch (e) { console.error("renderRun", e); }
+  try { renderHome(); } catch (e) { console.error("renderHome", e); }
+  try { renderSettingsStatus(S.state); } catch (e) { console.error("renderSettingsStatus", e); }
+}
+
+/* 只读预检：启动时（局域网已选中）或用户点「重新检查」才会调用，不申请管理员权限。 */
+async function probeLanAuthorization(force = false) {
+  if (S.lanAuthBusy || !currentHostLan()) return;
+  if (!force && S.hostAuth && S.hostAuth.state === "ok") return;
+  S.lanAuthBusy = true;
+  S.hostAuth = { state: "checking", message: "正在只读检查本地局域网开房权限（不会申请管理员权限）…" };
+  refreshHostPanels();
+  try {
+    const r = await api("lan_firewall_probe", [], 30000);
+    if (r && r.test_mode) {
+      S.hostAuth = { state: "ok", message: "测试模式：不修改防火墙，也不会申请管理员权限。" };
+    } else if (r && r.ok && r.ready) {
+      S.hostAuth = {
+        state: "ok",
+        message: "Windows 防火墙已放行本地局域网开房；开房时不会再重复检查，也不会弹管理员授权。",
+      };
+    } else if (r && r.ok) {
+      const n = Array.isArray(r.blocks) ? r.blocks.length : 0;
+      S.hostAuth = {
+        state: "need_admin",
+        message: n
+          ? `需要管理员授权：Windows 防火墙仍有 ${n} 条阻止规则。点右侧「申请授权」放行一次即可。`
+          : "需要管理员授权：Windows 防火墙还没有放行本地局域网开房。点右侧「申请授权」放行一次即可。",
+      };
+    } else {
+      S.hostAuth = {
+        state: "error",
+        message: "权限检查失败：" + ((r && r.error) || "未知原因") + "。请点右侧「申请授权」重试。",
+      };
+    }
+  } catch (err) {
+    S.hostAuth = {
+      state: "error",
+      message: "权限检查失败：" + err.message + "。请点右侧「申请授权」重试。",
+    };
+  } finally {
+    S.lanAuthBusy = false;
+    S.lanAuthChecked = true;
+    refreshHostPanels();
+  }
+}
+
+/* 用户明确点击局域网方式/「申请授权」时才调用：后端先只读探测，确实需要才弹一次 UAC。 */
+async function ensureLanAuthorization(force = false) {
+  if (S.lanAuthBusy || !currentHostLan()) return;
+  if (!force && S.hostAuth && S.hostAuth.state === "ok") return;
+  S.lanAuthBusy = true;
+  S.lanAuthChecked = true;
+  S.hostAuth = {
+    state: "checking",
+    message: "正在请求管理员授权：Windows 会弹出一次 UAC 确认，用来放行本地局域网开房；放行后不会再重复检查或弹窗。",
+  };
+  refreshHostPanels();
+  try {
+    // 只有管理员授权流程需要长时间等待：默认请求超时 15 秒会把 UAC 弹窗误判成超时。
+    const r = await api("lan_firewall_ensure", [], 180000);
+    if (r && r.test_mode) {
+      S.hostAuth = { state: "ok", message: "测试模式：不修改防火墙，也不会申请管理员权限。" };
+    } else if (r && r.ok) {
+      S.hostAuth = {
+        state: "ok",
+        message: r.already
+          ? "Windows 防火墙已放行本地局域网开房，无需管理员权限。"
+          : "管理员授权完成：Windows 防火墙已放行本地局域网开房，之后不会再弹授权。",
+      };
+      if (!r.already && currentHostLan()) toast("管理员授权完成，本地局域网开房已放行");
+    } else {
+      const err = String((r && r.error) || "管理员授权未完成");
+      S.hostAuth = {
+        state: "need_admin",
+        message: err.includes("重试") ? err : err + " 请点右侧「申请授权」重试。",
+      };
+      if (currentHostLan()) toast("本地局域网开房还需要管理员授权", true);
+    }
+  } catch (err) {
+    S.hostAuth = {
+      state: "error",
+      message: "管理员授权失败：" + err.message + "。请点右侧「申请授权」重试。",
+    };
+    if (currentHostLan()) toast("本地局域网开房还需要管理员授权", true);
+  } finally {
+    S.lanAuthBusy = false;
+    refreshHostPanels();
+  }
+}
+
+async function lanPermAction() {
+  if (!currentHostLan() || S.lanAuthBusy) return;
+  const state = (S.hostAuth && S.hostAuth.state) || "";
+  if (state === "ok") await probeLanAuthorization(true);
+  else await ensureLanAuthorization(true);
+}
+
+/* 只应作用于 Switch 游戏内「设置」界面：一次性把 L、R、左摇杆按下同时发给手柄。
+   不会自动导航菜单，也不会在任务运行中抢发按键。 */
+async function lanComboAction() {
+  if (!currentHostLan()) return;
+  const st = S.state || {};
+  const pad = st.pad || {};
+  const e = st.engine || {};
+  if (e.running || S.observing) {
+    toast("请先停止任务/观察，再发送本地模式组合键", true);
+    return;
+  }
+  if (!pad.connected) {
+    toast("手柄没连接，无法发送本地模式组合键", true);
+    return;
+  }
+  try {
+    await apiOk("pad_tap", [["L", "R", "LSTICK"], 280]);
+    toast("已发送 L + R + 按下左摇杆；请确认 Switch 停在游戏内「设置」界面，然后回到极巨大冒险联机界面");
+  } catch (err) {
+    toast("发送本地模式组合键失败：" + err.message, true);
+  }
+}
+
+/* 用户点「检查连接」时的只读诊断，不申请权限、不启动/停止进程。 */
+async function runLanDiagnostics() {
+  if (S.lanDiagBusy || !currentHostLan()) return;
+  S.lanDiagBusy = true;
+  S.lanDiag = null;
+  paintHostMode();
+  try {
+    const r = await api("lan_diagnostics", [], 45000);
+    if (r && r.test_mode) {
+      S.lanDiag = { warnings: ["测试模式：未连接真实硬件，不执行真实连接检查。"], switch_steps: [] };
+      toast("测试模式：没有执行真实连接检查");
+    } else {
+      S.lanDiag = r || {};
+      const ws = (r && r.warnings) || [];
+      if (ws.length) toast(ws[0], true);
+      else toast("本地局域网开房检查正常");
+      const fw = r && r.firewall;
+      if (fw && fw.ok === false) {
+        S.hostAuth = {
+          state: "error",
+          message: "权限检查失败：" + (fw.error || "未知原因") + "。",
+        };
+      } else if (fw && fw.ready === false) {
+        S.hostAuth = {
+          state: "need_admin",
+          message: "需要管理员授权：Windows 防火墙还没有放行本地局域网开房。点右侧「申请授权」放行一次即可。",
+        };
+      } else if (fw && fw.ready === true && (!S.hostAuth || S.hostAuth.state !== "ok")) {
+        S.hostAuth = {
+          state: "ok",
+          message: "Windows 防火墙已放行本地局域网开房；开房时不会再重复检查。",
+        };
+      }
+      S.lanAuthChecked = true;
+    }
+  } catch (err) {
+    S.lanDiag = { warnings: ["连接检查失败：" + err.message], switch_steps: [] };
+    toast("局域网连接检查失败：" + err.message, true);
+  } finally {
+    S.lanDiagBusy = false;
+    refreshHostPanels();
+  }
+}
+
+async function switchHostMode(useLan) {
+  useLan = !!useLan;
+  const wasLan = currentHostLan();
+  const stateHost = (S.state && S.state.host) || {};
+  const stateEngine = (S.state && S.state.engine) || {};
+
+  // 已经是同一种方式：只给反馈。权限已放行时绝不重复探测，更不会重复弹 UAC。
+  if (wasLan === useLan) {
+    if (!useLan) {
+      S.hostModeFeedback = "当前已是板子开房";
+      paintHostMode();
+      toast(S.hostModeFeedback);
+      return;
+    }
+    S.hostModeFeedback = "当前已是本地局域网开房";
+    paintHostMode();
+    toast(S.hostModeFeedback);
+    if (!(S.hostAuth && S.hostAuth.state === "ok")) {
+      S.lanAuthChecked = true;
+      await ensureLanAuthorization(true);
+    }
+    return;
+  }
+
+  S.hostModeVersion = (S.hostModeVersion || 0) + 1;
+  S.hostModeFeedback = useLan ? "已切换至本地局域网" : "已切换至板子";
+  S.lanDiag = null;
+  S.settings = S.settings || {};
+  S.settings.host = { ...(S.settings.host || {}), use_lan: useLan };
+  if (useLan && (!S.hostAuth || S.hostAuth.state !== "ok")) {
+    S.hostAuth = { state: "", message: "" };
+  }
+  if (useLan) S.lanAuthChecked = true;
+  paintHostMode();
+  refreshHostPanels();
+  toast(S.hostModeFeedback);
+
+  // 正在跑的旧方式房间不能被界面“切换”掉，必须明确告诉用户重开才会生效。
+  if (stateHost.running && typeof stateHost.running_use_lan === "boolean"
+      && stateHost.running_use_lan !== useLan) {
+    toast(stateEngine.running
+      ? "方式已保存；当前任务仍用旧方式，下一趟会自动按新方式重开"
+      : "方式已保存；当前房间仍是旧方式，开始刷或重新开房时会按新方式重开", true);
+  }
+
+  const saving = (async () => {
+    try {
+      const saved = await api("save_settings", [{ host: { use_lan: useLan } }]);
+      if (saved && typeof saved === "object") S.settings = saved;
+      return true;
+    } catch (err) {
+      toast("保存开房方式失败：" + err.message, true);
+      S.hostModeFeedback = "开房方式保存失败，请重试";
+      paintHostMode();
+      return false;
+    }
+  })();
+  S.hostModeSaving = saving;
+  let savedOk = false;
+  try {
+    savedOk = await saving;
+  } finally {
+    if (S.hostModeSaving === saving) S.hostModeSaving = null;
+  }
+  // 只有首次切到本地局域网、且权限尚未确认时才请求管理员授权。
+  // 已放行（例如上次已经授权过）时跳过，开房前不会再次检查。
+  if (savedOk && useLan && !(S.hostAuth && S.hostAuth.state === "ok")) {
+    await ensureLanAuthorization(true);
+  }
 }
 
 function renderChrome(s) {
@@ -635,39 +1066,165 @@ function renderChrome(s) {
   const ver = document.getElementById("appVer");
   if (ver && s.version) ver.textContent = "v" + String(s.version);
   const ready = readiness(s);
-  const blocked = !ready.cap || !ready.pad || !ready.plan;
-  if ($("#statusFoldText")) {
-    const n = [ready.cap, ready.pad, ready.host, ready.plan].filter(Boolean).length;
-    $("#statusFoldText").textContent = `${n}/4`;
-  }
+  const blocked = !ready.cap || !ready.pad || !ready.plan || !ready.lanAuth;
 
   // 灯的三态：灰=没连上 / 蓝=连上待命 / 绿=真的在产出
   const capStale = Number(cap.stale || 0);
-  chipEl($("#chipCap"), !cap.running ? "" : ((cap.nosignal || capStale > 3) ? "warn" : (cap.signal ? "ok" : "on")),
-    !cap.running ? (cap.error || "采集卡没启动")
-      : (cap.nosignal ? "OBS 无信号（OBS 里的采集源没画面）"
-        : (capStale > 3 ? `画面停了 ${capStale.toFixed(0)} 秒（采集卡卡住，工具菜单可重连）`
-          : (cap.signal ? `有画面 · ${(cap.size || []).join("×")} · ${cap.frames || 0} 帧` : "设备开着，收不到画面（黑帧）"))));
-  chipEl($("#chipPad"), !pad.connected ? "" : (e.running ? "ok" : "on"),
-    pad.connected ? (pad.link === "bluetooth" ? "蓝牙（板子插 NS）" : String(pad.link || "已连接"))
-      : (pad.error || "手柄服务没连"));
-  chipEl($("#chipHost"), host.running ? "ok" : (board.online ? "on" : ""),
-    host.running ? `开房进程运行中 · #${host.species || "—"}`
-      : (board.online ? `${board.device} 已找到，还没开房` : (board.error || "没检测到开房板")));
-
-  const st = $("#chipState");
-  if (S.observing) {
-    st.className = "schip state ok"; st.querySelector("b").textContent = "观察中";
-    st.title = "只读画面，不按键";
-  } else if (e.running) {
-    st.className = "schip state ok"; st.querySelector("b").textContent = e.finish_requested ? "结束停止中" : (e.paused ? "保护暂歇" : "运行中");
-    st.title = e.state || "";
-  } else if (blocked) {
-    st.className = "schip state warn"; st.querySelector("b").textContent = "无法开始";
-    st.title = [!ready.cap && "采集卡没画面", !ready.pad && "手柄没连", !ready.plan && "没选方案"].filter(Boolean).join("；");
+  const capHint = !cap.running ? (cap.error || "采集卡没启动")
+    : (cap.nosignal ? "OBS 无信号"
+      : (capStale > 3 ? `画面停了 ${capStale.toFixed(0)} 秒`
+        : (cap.signal ? "有画面" : "收不到画面（黑帧）")));
+  const padHint = pad.connected ? (pad.link === "bluetooth" ? "蓝牙已连" : String(pad.link || "已连接"))
+    : (pad.error || "手柄没连");
+  const lan = currentHostLan();
+  let auth = S.hostAuth || {};
+  const hostConnected = !!(host.running && host.running_use_lan && host.lan_connected);
+  if (hostConnected && auth.state !== "ok") {
+    // 已经真的看到 Switch 接入，说明当前链路是通的；旧的“待授权”不能继续误导。
+    S.hostAuth = { state: "ok", message: "Switch 已接入，本地局域网开房正常。" };
+    S.lanAuthChecked = true;
+    auth = S.hostAuth;
+  }
+  const authOk = auth.state === "ok" || hostConnected;
+  if (lan && !hostConnected && !S.lanAuthChecked && !S.lanAuthBusy) {
+    // 只做一次只读预检，不会申请管理员权限；用户点「申请授权」才会弹 UAC。
+    S.lanAuthChecked = true;
+    setTimeout(() => { try { probeLanAuthorization(); } catch (e) { /* 忽略 */ } }, 0);
+  }
+  const mismatch = hostModeMismatch(host);
+  const link = lanLinkInfo(host, lan);
+  const lastNoBrowse = !!(lan && !host.running && host.lan_stage === "no_browse");
+  const hostErrorText = String(host.error || "").trim();
+  const lastHostError = !!(lan && !host.running && hostErrorText && !lastNoBrowse);
+  let hostHint;
+  if (lan) {
+    if (host.running) {
+      hostHint = mismatch
+        ? "本地局域网开房 · 当前房间仍是板子方式，需重开"
+        : `本地局域网开房 · ${link.text}`;
+    } else if (lastNoBrowse) {
+      hostHint = "本地局域网开房 · 上次没收到 Switch 广播";
+    } else if (lastHostError) {
+      hostHint = "本地局域网开房 · " + hostErrorText;
+    } else if (auth.state === "ok") {
+      hostHint = "本地局域网开房 · 权限已放行，开始后等 Switch 广播";
+    } else if (auth.state === "need_admin") {
+      hostHint = "本地局域网开房 · 需要管理员授权";
+    } else if (auth.state === "error") {
+      hostHint = "本地局域网开房 · 权限检查失败";
+    } else {
+      hostHint = "本地局域网开房 · 正在检查权限";
+    }
   } else {
-    st.className = "schip state ok"; st.querySelector("b").textContent = "可以开始";
-    st.title = "准备就绪";
+    hostHint = host.running
+      ? (host.running_use_lan === true
+        ? "板子开房 · 当前房间仍是本地局域网方式，需重开"
+        : "板子开房 · 运行中")
+      : (board.online ? `板子开房 · ${board.device} 已就绪`
+        : `板子开房 · ${board.error || "未检测到开房板"}`);
+  }
+  let hostReady;
+  if (host.running) {
+    if (mismatch) hostReady = false;
+    else if (lan) hostReady = !!host.lan_connected;
+    else hostReady = host.running_use_lan !== true;
+  } else if (lan) {
+    hostReady = !!authOk && !lastNoBrowse && !lastHostError;
+  } else {
+    hostReady = !!board.online;
+  }
+  const hwOk = {
+    cap: !!(cap.running && cap.signal && !cap.nosignal && capStale <= 3),
+    pad: !!pad.connected,
+    // 本地局域网：权限确认后“可启动”，真正收到 Switch 广播并接入后才绿色就绪；
+    // 板子模式仍以开房板在线为准。
+    host: hostReady,
+  };
+  const setHw = (id, state, hint) => {
+    const el = $("#" + id);
+    chipEl(el, state, hint);
+    if (!el) return;
+    const em = el.querySelector("em");
+    if (em) em.textContent = hint;
+    const key = id === "chipCap" ? "cap" : (id === "chipPad" ? "pad" : "host");
+    el.classList.toggle("ok-hw", hwOk[key]);
+    el.classList.toggle("bad-hw", !hwOk[key]);
+    const act = el.querySelector(".schipact");
+    if (act) act.disabled = !!e.running && key === "host";
+  };
+  setHw("chipCap", !cap.running ? "" : ((cap.nosignal || capStale > 3) ? "warn" : (cap.signal ? "ok" : "on")),
+    capHint);
+  setHw("chipPad", !pad.connected ? "" : (e.running ? "ok" : "on"), padHint);
+  let hostChipState = "";
+  if (host.running) {
+    if (mismatch) hostChipState = "warn";
+    else if (lan) hostChipState = host.lan_connected ? "ok" : (host.lan_broadcast_seen ? "on" : "warn");
+    else hostChipState = "ok";
+  } else if (lan) {
+    if (lastNoBrowse || lastHostError) hostChipState = "warn";
+    else if (auth.state === "need_admin" || auth.state === "error") hostChipState = "warn";
+    else hostChipState = "on";
+  } else {
+    hostChipState = board.online ? "on" : "";
+  }
+  setHw("chipHost", hostChipState, hostHint);
+  const hostAct = $("#chipHost .schipact");
+  if (hostAct) hostAct.title = lan ? "检查局域网权限、UDP 监听和 Switch 连接" : "检查板子开房环境";
+
+  // 0.4.15-v2：硬件状态默认收起（不再占页面一行），点状态按钮在按钮下方挂一个下拉层；
+  // 有异常时靠按钮本身的“无法开始 1/3”提示，不再自动展开。点下拉层里的某一项看详情。
+  const hwBad = !(hwOk.cap && hwOk.pad && hwOk.host);
+  const manualOpen = !!S.statusManualOpen;
+  const bar = $("#sbar");
+  const st = $("#chipState");
+  const open = manualOpen;
+  if (bar) {
+    bar.classList.toggle("open", open);
+    bar.classList.remove("only-bad");
+    if (open) positionSbar();
+  }
+  if (st) {
+    st.setAttribute("aria-expanded", open ? "true" : "false");
+    st.title = "点击选择开房方式、查看权限与连接状态"
+      + (hwBad ? "（有设备或权限未就绪）" : "");
+  }
+  if ($("#statusFoldText")) {
+    const n = [hwOk.cap, hwOk.pad, hwOk.host].filter(Boolean).length;
+    $("#statusFoldText").textContent = `${n}/3`;
+  }
+
+  const authChecking = !!(lan && !authOk && (auth.state === "" || auth.state === "checking"));
+  const lanWaiting = !!(lan && host.running && host.running_use_lan === true
+    && !host.lan_connected && !e.running);
+  const lanBroadcastSeen = !!(lan && host.running && host.running_use_lan === true
+    && host.lan_broadcast_seen && !host.lan_connected);
+  if (st) {
+  if (S.observing) {
+    st.className = "schip state ok statusfold"; st.querySelector("b").textContent = "观察中";
+  } else if (e.running) {
+    const calm = e.finish_requested || e.paused;
+    st.className = "schip state " + (calm ? "info" : "ok") + " statusfold";
+    st.querySelector("b").textContent = e.finish_requested ? "结束停止中" : (e.paused ? "保护暂歇" : "运行中");
+  } else if (authChecking) {
+    st.className = "schip state info statusfold"; st.querySelector("b").textContent = "正在检查权限";
+  } else if (blocked) {
+    // “无法开始”用蓝色信息态，不再用可能被看成报错的橙红色。
+    st.className = "schip state info statusfold"; st.querySelector("b").textContent = "无法开始";
+  } else if (mismatch) {
+    st.className = "schip state warn statusfold"; st.querySelector("b").textContent = "方式不一致·需重开";
+  } else if (lanBroadcastSeen) {
+    st.className = "schip state info statusfold"; st.querySelector("b").textContent = "正在连接 Switch";
+  } else if (lanWaiting) {
+    st.className = "schip state warn statusfold"; st.querySelector("b").textContent = "等待 Switch 联机";
+  } else if (lastNoBrowse) {
+    st.className = "schip state warn statusfold"; st.querySelector("b").textContent = "上次没收到 Switch 广播";
+  } else if (lastHostError) {
+    st.className = "schip state warn statusfold"; st.querySelector("b").textContent = "上次开房失败";
+  } else if (hwBad) {
+    st.className = "schip state warn statusfold"; st.querySelector("b").textContent = "有异常·可开始";
+  } else {
+    st.className = "schip state ok statusfold"; st.querySelector("b").textContent = "可以开始";
+  }
   }
 
   // 设置页顶部四路状态带
@@ -680,8 +1237,31 @@ function renderChrome(s) {
   };
   sb("bCap", !!cap.signal, `${cap.fps || 0} fps · ${cap.signal ? "有画面" : (cap.nosignal ? "无信号" : "黑帧")}`);
   sb("bPad", !!pad.connected, pad.connected ? (pad.link === "bluetooth" ? "蓝牙已连接" : "已连接") : "未连接");
-  sb("bHost", !!board.online, board.online ? `${board.device} 已找到` : "未检测到");
-  sb("bKeys", !!board.keys_ok, board.keys_ok ? "已找到" : "缺失");
+  const hostBandOk = lan
+    ? (host.running ? (mismatch ? false : !!host.lan_connected)
+      : (!!authOk && !lastNoBrowse && !lastHostError))
+    : (host.running ? (host.running_use_lan === true ? false : true) : !!board.online);
+  let hostBandText;
+  if (lan) {
+    if (host.running) {
+      hostBandText = mismatch ? "旧房间是板子方式" : link.text;
+    } else if (lastNoBrowse) {
+      hostBandText = "上次没收到 Switch 广播";
+    } else if (lastHostError) {
+      hostBandText = "上次开房失败";
+    } else {
+      hostBandText = auth.state === "ok" ? "权限已放行，待启动"
+        : (auth.state === "need_admin" ? "需要管理员授权"
+          : (auth.state === "error" ? "权限检查失败" : "正在检查权限"));
+    }
+  } else {
+    hostBandText = host.running
+      ? (host.running_use_lan === true ? "旧房间是本地局域网" : "板子开房运行中")
+      : (board.online ? `板子开房 · ${board.device}` : "板子开房未就绪");
+  }
+  sb("bHost", hostBandOk, hostBandText);
+  sb("bKeys", lan ? true : !!board.keys_ok, lan ? "本地局域网不需要" : (board.keys_ok ? "已找到" : "缺失"));
+  paintHostMode();
 
   const mon = shownProfile(s);
   if ($("#monAv")) $("#monAv").textContent = mon ? mon.name[0] : "?";
@@ -701,16 +1281,59 @@ function renderChrome(s) {
 function renderBanner(s, blocked) {
   const e = s.engine || {};
   const bar = $("#banner");
-  let key = "", text = "";
-  if (e.error) { key = "engine:" + e.error; text = e.error; }
-  else if (!blocked && !e.running && !(s.capture || {}).signal) { key = ""; }
-  if (!key || key === S.bannerKey) { bar.hidden = true; return; }
-  S.bannerKey = key;
-  bar.hidden = false;
+  const fix = $("#bannerFix");
+  const host = s.host || {};
+  const lan = currentHostLan();
+  const lanWaiting = !!(lan && host.running && host.running_use_lan === true
+    && !host.lan_broadcast_seen && !host.lan_connected);
+  const lanNoBrowse = !!(lan && !host.running && host.lan_stage === "no_browse");
+  const lanResetErr = !!(lan && e.error && String(e.error).includes("本地模式会被重置"));
+  let key = "", text = "", showFix = false;
+  if (e.error) {
+    key = "engine:" + e.error;
+    text = e.error;
+    showFix = lanResetErr;
+  } else if (lanWaiting) {
+    key = "lan-wait:" + String(host.pid || "");
+    text = "还没收到 Switch 局域网广播：请在 Switch 游戏内「设置」界面按 L + R + 按下左摇杆，再回到「极巨大冒险」联机界面重新搜索。";
+    showFix = true;
+  } else if (lanNoBrowse) {
+    key = "lan-no-browse";
+    text = "上次开房没收到 Switch 局域网广播（已退出）：请到 Switch 游戏内「设置」界面按 L + R + 按下左摇杆，再重新开始刷。";
+    showFix = true;
+  } else if (!blocked && !e.running && !(s.capture || {}).signal) {
+    key = "";
+  }
+  if (!key) {
+    S.bannerKey = "";
+    S.bannerClosedKey = "";
+    bar.hidden = true;
+    bar.classList.remove("lanhint");
+    if (fix) fix.hidden = true;
+    return;
+  }
+  if (key !== S.bannerKey) {
+    S.bannerKey = key;
+    S.bannerClosedKey = "";
+  }
+  bar.hidden = S.bannerClosedKey === key;
+  bar.classList.toggle("lanhint", showFix);
   $("#bannerText").textContent = text;
-  $("#bannerFix").hidden = true;
+  if (fix) {
+    fix.hidden = !showFix;
+    fix.textContent = "发送 L+R+左摇杆";
+    fix.disabled = showFix && (!!e.running || !(s.pad && s.pad.connected));
+    fix.title = !showFix ? "" : (e.running ? "请先停止任务/观察"
+      : ((s.pad && s.pad.connected) ? "仅用于 Switch 游戏内「设置」界面" : "手柄未连接"));
+  }
 }
-$("#bannerClose").addEventListener("click", () => { $("#banner").hidden = true; });
+$("#bannerClose").addEventListener("click", () => {
+  S.bannerClosedKey = S.bannerKey;
+  $("#banner").hidden = true;
+});
+if ($("#bannerFix")) {
+  $("#bannerFix").addEventListener("click", () => { lanComboAction(); });
+}
 
 function showRunErrorNotice(e) {
   if (!e || e.running) return;
@@ -780,9 +1403,46 @@ function renderPop() {
   renderPopBody();
   if (POP.kind && POP.kind !== "tools" && $("#pop").classList.contains("show")) {
     const t = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+    // 手柄面板的按钮直接重启手柄设备；其它面板保留“刷新”
+    const pad = POP.kind === "pad";
     $("#pop").insertAdjacentHTML("beforeend",
       `<div class="popfoot"><span>更新于 ${t}</span><span style="display:flex;gap:6px">
-        <button class="btn tiny ghost" data-pop-refresh="1">刷新</button></span></div>`);
+        <button class="btn tiny ghost ${pad ? "padrestart" : ""}" ${pad ? 'data-pop-restart-pad="1"' : 'data-pop-refresh="1"'}>${pad ? "重启手柄设备" : "刷新"}</button></span></div>`);
+  }
+}
+
+/* 重启手柄设备：停服务 → 起服务 → 等服务就绪 → 发起连接。任务运行中不允许 */
+async function restartPadDevice(btn) {
+  if (btn && btn.dataset.busy === "1") return;
+  if (((S.state || {}).engine || {}).running) { toast("任务运行中，先停止再重启手柄设备", true); return; }
+  btn.dataset.busy = "1";
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = "重启中…";
+  showPopHint("正在停止手柄服务…");
+  try {
+    try { await api("pad_service_stop"); } catch (e) { /* 服务本来就没开 */ }
+    await new Promise((r) => setTimeout(r, 600));
+    showPopHint("正在启动手柄服务…");
+    await api("pad_service_start");
+    await new Promise((r) => setTimeout(r, 2200));
+    showPopHint("正在连接板子…");
+    try { await apiOk("pad_connect"); } catch (e) { /* 下面按 state 结果提示 */ }
+    const s = await api("state");
+    try {
+      const r = await api("pad_status");
+      s.pad = { ...(s.pad || {}), ...r };
+    } catch (err) { /* 服务没起来就按 state 显示 */ }
+    S.state = s;
+    renderChrome(s);
+    renderPop();
+    const ok = !!(s.pad && s.pad.connected);
+    showPopHint(ok ? "手柄设备已重启并连接" : "已重启，仍未连接：检查板子是否插好、是否通电");
+    toast(ok ? "手柄设备已重启并连接" : "已重启，手柄仍未连接", !ok);
+  } catch (err) {
+    showPopHint("重启失败：" + err.message);
+    toast("重启手柄设备失败：" + err.message, true);
+  } finally {
+    btn.disabled = false; btn.textContent = old; delete btn.dataset.busy;
   }
 }
 
@@ -996,30 +1656,45 @@ function renderPopBody() {
       ["错误", pad.error || "无"],
     ];
   } else if (POP.kind === "host") {
-    title = "开房";
+    title = "开房方式";
+    const lan = currentHostLan();
+    const auth = S.hostAuth || {};
+    const link = lanLinkInfo(host, lan);
     rows = [
-      ["开房方式", (S.settings && S.settings.host && S.settings.host.use_lan) ? "局域网 LAN" : "板子（ESP32）"],
-      ["开房板", board.online ? `${board.device}${board.native_s3 ? " · S3 原生" : ""}` : (board.error || "未检测到"), board.online ? "ok" : "bad"],
-      ["串口设置", board.radio || "自动（esp32:auto）"],
-      ["Switch 密钥", board.keys_ok ? "已找到" : "缺失", board.keys_ok ? "ok" : "bad"],
+      ["当前方式", lan ? "本地局域网开房" : "板子开房"],
+      [lan ? "管理员权限" : "板子串口", lan ? lanAuthLabel(auth.state || "")
+        : (board.online ? `${board.device}${board.native_s3 ? " · S3 原生" : ""}` : (board.error || "未检测到")),
+        lan ? lanAuthTone(auth.state || "") : (board.online ? "ok" : "bad")],
+      [lan ? "Switch 连接" : "串口设置", lan ? link.text : (board.radio || "自动（esp32:auto）"),
+        lan ? link.tone : ""],
+      ...(lan ? [["Switch 本地功能", "游戏「设置」界面同时按 L + R + 按下左摇杆", ""]] : []),
+      ["Switch 密钥", lan ? "本地局域网开房不需要" : (board.keys_ok ? "已找到" : "缺失"),
+        lan ? "" : (board.keys_ok ? "ok" : "bad")],
       ["进程", host.running ? `运行中 · pid ${host.pid || "—"}` : "未运行"],
       ["神兽编号", host.species || "—"],
     ];
   } else {
     title = "当前状态";
     const ready = readiness(s);
+    const lan = currentHostLan();
+    const auth = S.hostAuth || {};
+    const link = lanLinkInfo(host, lan);
     rows = [
       ["采集卡", ready.cap ? "就绪" : ((s.capture || {}).running ? "黑帧（设备开着，没信号）" : "没启动"),
         ready.cap ? "ok" : ((s.capture || {}).running ? "warn" : "bad")],
       ["手柄", ready.pad ? "就绪" : "没连上", ready.pad ? "ok" : "bad"],
       ["方案", activeProfile() ? activeProfile().name : "没选", activeProfile() ? "ok" : "bad"],
+      [lan ? "管理员权限" : "开房进程", lan ? lanAuthLabel(auth.state || "")
+        : (host.running ? "运行中" : "未运行"),
+        lan ? lanAuthTone(auth.state || "") : (host.running ? "ok" : "")],
+      ...(lan ? [["Switch 连接", link.text, link.tone]] : []),
   ["引擎", e.running ? (e.finish_requested ? "结束停止中" : (e.paused ? "保护暂歇" : "运行中")) : "空闲"],
     ];
   }
   $("#pop").innerHTML = `<h4>${esc(title)}</h4>` + rows.map(([k, v, cls]) =>
     `<div class="prow"><span>${esc(k)}</span><b class="${cls || ""}">${esc(v)}</b></div>`).join("")
     + (POP.kind === "pad" && !pad.connected
-      ? `<div class="why" style="margin-top:10px">检查板子是否插好、是否通电；如果仍未连接，推荐重启电脑蓝牙后再点「刷新」。</div>`
+      ? `<div class="why" style="margin-top:10px">检查板子是否插好、是否通电；如果仍未连接，推荐重启电脑蓝牙后再点「重启手柄设备」。</div>`
       : "");
 }
 
@@ -1054,7 +1729,7 @@ function closeSettings(immediate = false) {
 }
 
 const SETTINGS_INTRO = {
-  device: "采集卡 / OBS、手柄和开房板。先把上面四个状态变绿，再开始刷。",
+  device: "采集卡 / OBS、手柄和开房方式。先把上面四个状态变绿，再开始刷。",
   flow: "进洞节奏、闪光检查、失败与过载保护；改完下一趟生效。",
   notify: "出闪时发 QQ 邮箱通知，不用一直守着。",
   update: "在线更新与宝可梦图片下载；图片只在点按钮后联网。",
@@ -1077,23 +1752,66 @@ function showSettingsTab(name) {
   localStorage.setItem("dsh.settingsTab", name);
 }
 
-if ($("#btnStatusFold")) {
-  $("#btnStatusFold").addEventListener("click", (ev) => {
+if ($("#chipState")) {
+  $("#chipState").addEventListener("click", (ev) => {
     ev.stopPropagation();
-    const bar = document.getElementById("sbar");
-    if (bar) bar.classList.toggle("open");
+    S.statusManualOpen = !S.statusManualOpen;
+    if (S.state) renderChrome(S.state);
   });
 }
+/* 硬件状态下拉层：贴在状态按钮正下方、右边缘对齐；窗口变化时跟着重算 */
+function positionSbar() {
+  const bar = $("#sbar"), st = $("#chipState");
+  if (!bar || !st || !bar.classList.contains("open")) return;
+  const top = document.querySelector("header.top");
+  const hr = top ? top.getBoundingClientRect() : { left: 0, top: 0 };
+  const r = st.getBoundingClientRect();
+  // 用 CSS 变量传位置：旧样式里有一条 inset:auto!important 会压掉内联的 top/left
+  bar.style.setProperty("--sy", (r.bottom - hr.top + 8) + "px");
+  bar.style.setProperty("--sx", Math.max(8, r.right - hr.left - (bar.offsetWidth || 440)) + "px");
+}
 document.addEventListener("click", (ev) => {
-  const bar = document.getElementById("sbar");
-  if (!bar || !bar.classList.contains("open")) return;
-  if (!ev.target.closest("#sbar") && !ev.target.closest("#btnStatusFold")) bar.classList.remove("open");
+  if (!S.statusManualOpen) return;
+  if (ev.target.closest("#sbar") || ev.target.closest("#chipState")) return;
+  S.statusManualOpen = false;
+  if (S.state) renderChrome(S.state);
+});
+// 硬件状态展开后的操作：采集重连 / 手柄重连 / 开房板检测
+document.querySelectorAll(".schipact").forEach((btn) => {
+  btn.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    if (btn.dataset.busy === "1") return;
+    const hw = btn.dataset.hw;
+    const engineRunning = !!((S.state && S.state.engine) || {}).running;
+    // 0.4.15-v2 手柄：状态条上的按钮直接走「重启手柄设备」（停服务 → 起服务 → 连接），
+    // 它自己管理 busy / 文案 / 结果提示，这里不再重复处理。
+    if (hw === "pad") { await restartPadDevice(btn); refreshState(); return; }
+    btn.dataset.busy = "1";
+    const old = btn.textContent;
+    btn.textContent = "…";
+    try {
+      if (hw === "cap") { await apiOk("capture_restart"); toast("正在重连采集卡，可能要约 20 秒"); }
+      else if (hw === "host") {
+        if (engineRunning) { toast("运行中不能操作开房，结束后再试", true); }
+        else if (currentHostLan()) {
+          await runLanDiagnostics();
+        } else {
+          const r = await api("host_probe");
+          toast(r.hint || "板子开房诊断完成");
+        }
+      }
+    } catch (e) { toast(e.message || String(e), true); }
+    btn.dataset.busy = "";
+    btn.textContent = old;
+    refreshState();
+  });
 });
 if ($("#selUiScale")) {
   $("#selUiScale").addEventListener("change", (ev) => applyUiScale(ev.target.value));
 }
 
 $("#btnSettings").addEventListener("click", (ev) => {
+  if (ev.currentTarget.classList.contains("has-update")) { openSettings("update"); return; }
   ev.stopPropagation();
   openSettings();
 });
@@ -1136,6 +1854,8 @@ $("#pop").addEventListener("click", async (ev) => {
     delete dg.dataset.busy;
     return;
   }
+  const rp = ev.target.closest("[data-pop-restart-pad]");
+  if (rp) { restartPadDevice(rp); return; }
   const rf = ev.target.closest("[data-pop-refresh]");
   if (rf) {
     if (rf.dataset.busy === "1") return;
@@ -1171,13 +1891,21 @@ $("#pop").addEventListener("click", async (ev) => {
   } catch (err) { toast(err.message, true); }
 });
 
-["cap", "pad", "host", "state"].forEach((kind) => {
+// 0.4.15-v2.3：#chipState 只负责开关下拉层，不再同时弹“当前状态”面板（那是之前两个监听叠加的 bug）
+["cap", "pad", "host"].forEach((kind) => {
   const el = $("#chip" + kind[0].toUpperCase() + kind.slice(1));
   if (!el) return;
   el.addEventListener("click", (ev) => {
     ev.stopPropagation();
     if (POP.kind === kind && $("#pop").classList.contains("show")) { closePop(); return; }
-    openPop(kind, el);
+    // 0.4.15-v2.1：从下拉层里点某项看详情时，先把下拉层收起，只留详情面板；
+    // 面板改挂在顶栏状态按钮下方（下拉层收起后原胶囊不在布局里，没法当锚点）
+    const fromBar = !!ev.target.closest("#sbar");
+    if (fromBar && S.statusManualOpen) {
+      S.statusManualOpen = false;
+      if (S.state) renderChrome(S.state);
+    }
+    openPop(kind, fromBar ? ($("#chipState") || el) : el);
   });
 });
 document.addEventListener("click", (ev) => {
@@ -1197,35 +1925,36 @@ function renderTimingProgress(e) {
     let text = "未开始";
     if (ts === "preparing") {
       label = "等待开始";
-      text = "等待选中「现在就出发」";
+      text = "等待游戏内选择「现在就出发」";
       const total = Number(e.timing_total || 0);
-      if (total > 0) text += ` · 历史预计 ${fmtDur(total)}`;
+      if (total > 0) text += ` · 预计用时 ${fmtDur(total)}`;
     } else if (e && e.timing_done) {
       pct = 100;
       label = "100%";
-      text = "本趟已结束";
+      text = "已完成";
     } else if (e && e.running) {
       pct = Math.max(0, Math.min(99, Number(e.progress || 0)));
       label = (Math.round(pct * 10) / 10) + "%";
-      if (e.finish_requested) text = "结束停止中";
-      else if (e.paused) text = "保护暂歇中";
+      if (e.finish_requested) text = "收尾中…";
+      else if (e.paused) text = "已暂停";
       else if (ts === "learned") {
         const total = Number(e.timing_total || 0);
         const samples = Number(e.timing_samples || 0);
-        text = `基于 ${samples} 趟历史` + (total > 0 ? ` · 预计 ${fmtDur(total)}` : "");
+        text = `参考 ${samples} 趟历史` + (total > 0 ? ` · 预计 ${fmtDur(total)}` : "");
         if (total > 0) {
           const remain = Math.max(0, Math.round(total * (1 - pct / 100)));
-          if (remain > 5) text += ` · 还剩约 ${fmtDur(remain)}`;
+          if (remain > 5) text += ` · 剩余约 ${fmtDur(remain)}`;
         }
       }
-      else if (ts === "mismatch") text = "路线/事件不同 · 粗略进度";
-      else text = "尚未学习当前路线 · 粗略进度";
+      else if (ts === "mismatch") text = "路线不同 · 进度为估算";
+      else text = "无该路线历史 · 进度为估算";
     } else if (e && e.error) {
       text = "已停止";
     }
     if (pctEl) pctEl.textContent = label;
     if (bar) bar.style.width = pct + "%";
     if (note) note.textContent = text;
+    if (note) note.classList.toggle("done", !!(e && e.timing_done));
   } catch (_) {
     // 进度只是展示，异常不能影响运行页其它内容。
   }
@@ -1241,29 +1970,44 @@ function renderRun(s) {
   if (S.observing) {
     const o = S.obsData || {};
     $("#hudState").textContent = o.label || "观察中";
-    $("#hudJudge").textContent = o.why ? "判据：" + o.why : "只读画面，不发按键";
+    $("#hudJudge").textContent = o.why ? "依据：" + o.why : "仅识别画面，不会自动按键";
     $("#nowText").textContent = o.label || "观察中";
-    $("#nowWhy").textContent = o.why ? "判据：" + o.why : "只读画面，不发按键";
+    $("#nowWhy").textContent = o.why ? "依据：" + o.why : "仅识别画面，不会自动按键";
     $("#nextText").textContent = o.next || "等你操作";
-    $("#nextWhy").textContent = o.cached ? "画面没变 · 复用上次判断" : (o.ms ? `判页耗时 ${o.ms}ms` : "");
+    $("#nextWhy").textContent = o.cached ? "画面没变 · 沿用上次判断" : (o.ms ? `识别耗时 ${o.ms}ms` : "");
   } else {
+    // 0.4.15-v3：面向普通用户——状态用大白话说，技术判据只放在悬停提示里
     $("#hudState").textContent = e.running
-      ? (e.finish_requested ? "结束停止中" : (e.paused ? "保护暂歇中" : (e.state || "运行中"))) : "未开始";
+      ? (e.finish_requested ? "收尾中…" : (e.paused ? "已暂停" : (e.state && e.state !== "空闲" ? e.state : "运行中")))
+      : (e.error ? "已停止" : "未开始");
     const top = Object.entries(e.scores || {})[0];
-    $("#hudJudge").textContent = top ? `判据：${top[0]} ${Math.round(top[1])} 分` : (e.last_action ? `上一步：${e.last_action}` : "");
+    const judge = $("#hudJudge");
+    let tip = "";
+    if (e.running) tip = e.phase ? `阶段：${friendlyPhase(e.phase)}` : (top ? `画面判断：${top[0]}` : "");
+    else if (!mon) tip = "未选择目标";
+    else if (!ready.cap) tip = "采集卡无画面";
+    else if (!ready.pad) tip = "手柄未连接";
+    else tip = "就绪";
+    if (judge) {
+      judge.textContent = tip;
+      judge.title = top ? `技术判据：${top[0]} ${Math.round(top[1])} 分` : (e.last_action ? `上一步：${e.last_action}` : "");
+    }
     // 没在跑的时候，"下一步"要说出卡在哪，而不是只说"去选神兽"
-    const blockedBy = !mon ? "先去「宝可梦」页选一只"
-      : (!ready.cap ? "采集卡没画面：到「设置」里启动采集"
-        : (!ready.pad ? "手柄没连上：到「设置」里启动手柄服务"
-          : "准备好了，点「开始刷」"));
+    const blockedBy = !mon ? "在「宝可梦」页选择目标"
+      : (!ready.cap ? "采集卡无画面：到「设置」启动采集"
+        : (!ready.pad ? "手柄未连接：到「设置」启用手柄服务"
+          : "就绪：点击「开始刷」"));
     const nowTxt = $("#nowText"), nowWhy = $("#nowWhy");
     // 大标题给「正在做什么」，阶段放到副行，避免同一句话在标题和说明里重复两遍
-    if (nowTxt) nowTxt.textContent = e.running ? (e.detail || e.phase || "运行中")
-      : (e.error ? "已停下" : (mon ? "准备开始" : "先去选一只宝可梦"));
+    if (nowTxt) swapText(nowTxt, e.running ? (e.detail || friendlyPhase(e.phase) || "运行中")
+      : (e.error ? "已停止" : (mon ? (ready.cap && ready.pad ? "就绪" : "未就绪") : "未选择目标")));
     if (nowWhy) {
-      nowWhy.textContent = e.running
-        ? (e.phase ? `阶段：${e.phase}` : "") + (e.last_action ? `${e.phase ? " · " : ""}刚做：${e.last_action}` : "")
-        : (e.error ? "原因：" + e.error : (mon ? "方案已就绪，点下方开始刷" : "选好宝可梦后开始"));
+      swapText(nowWhy, e.running
+        ? (e.phase ? `阶段：${friendlyPhase(e.phase)}` : "运行中")
+        : (e.error ? "原因：" + e.error
+          : (mon ? (ready.cap && ready.pad ? "点击「开始刷」启动" : "设备未就绪，见下方提示")
+                 : "在「宝可梦」页选择目标")));
+      nowWhy.title = e.running && e.last_action ? `刚做：${e.last_action}` : "";
     }
     const extra = $("#nowExtra");
     if (extra) {
@@ -1275,10 +2019,10 @@ function renderRun(s) {
       if (stt.boss_shinies) bits.push(`神兽闪 ${stt.boss_shinies} 次`);
       extra.textContent = bits.join(" · ");
     }
-    $("#nextText").textContent = e.next_hint || (e.running ? "推进中" : blockedBy);
-    $("#nextWhy").textContent = e.running
+    swapText($("#nextText"), e.running ? (e.next_hint || "运行中") : blockedBy);
+    swapText($("#nextWhy"), e.running
       ? (e.last_action ? `上一步：${e.last_action}` : "")
-      : (!mon ? "选好之后，这里会实时告诉你该按什么" : (ready.cap && ready.pad ? "空格键也可以开始" : ""));
+      : (ready.cap && ready.pad ? "快捷键：空格" : ""));
   }
   // 画面无效时盖一层"无信号"，别让人盯着 OBS 的占位图
   const ns = $("#stageNoSignal");
@@ -1312,7 +2056,11 @@ function renderRun(s) {
     const txt = typeof e.ocr_text === "string" ? e.ocr_text
       : typeof e.last_see === "string" ? e.last_see
       : (lastSee && lastSee.message ? String(lastSee.message) : "");
-    ocrPeek.textContent = txt.slice(0, 90) || "—";
+    const clean = txt.replace(/\s+/g, " ").trim();
+    ocrPeek.textContent = clean.slice(0, 90) || "—";
+    // 0.4.15-v2.1：没识别到内容时整条折叠，有内容才展开
+    const box = ocrPeek.closest(".ocrpeek");
+    if (box) box.classList.toggle("empty", !clean);
   }
   $("#hudTime").textContent = fmtDur(e.elapsed || 0);
   const stageTime = document.getElementById("stageTime");
@@ -1349,10 +2097,11 @@ function renderRun(s) {
 
   renderSteps(document.getElementById("prog"), e.stage_step);
 
-  $("#statRuns").textContent = st.runs ?? 0;
-  $("#statShiny").textContent = st.shinies ?? 0;
+  // 0.4.15-v2：整数统计用滚动数字；本趟用时是秒表，保持直接刷新
+  tweenNum($("#statRuns"), st.runs ?? 0, String);
+  tweenNum($("#statShiny"), st.shinies ?? 0, String);
   const statBoss = document.getElementById("statBoss");
-  if (statBoss) statBoss.textContent = st.boss_shinies ?? 0;
+  if (statBoss) tweenNum(statBoss, st.boss_shinies ?? 0, String);
   $("#statAvg").textContent = st.avg ? String(st.avg) : "—";
   const statSub = document.getElementById("statSub");
   if (statSub) {
@@ -1368,9 +2117,9 @@ function renderRun(s) {
   const outWins = document.getElementById("outWins");
   const outFails = document.getElementById("outFails");
   const outRecoveries = document.getElementById("outRecoveries");
-  if (outWins) outWins.textContent = en.session_wins ?? 0;
-  if (outFails) outFails.textContent = en.session_fails ?? 0;
-  if (outRecoveries) outRecoveries.textContent = en.session_recoveries ?? 0;
+  if (outWins) tweenNum(outWins, en.session_wins ?? 0, String);
+  if (outFails) tweenNum(outFails, en.session_fails ?? 0, String);
+  if (outRecoveries) tweenNum(outRecoveries, en.session_recoveries ?? 0, String);
 
   const btn = $("#btnPrimary"), second = $("#btnSecondary");
   btn.disabled = false;
@@ -1384,7 +2133,8 @@ function renderRun(s) {
     runHint.textContent = e.running
       ? (e.finish_requested ? "结束停止中 · 本趟收尾后不再开下一趟"
         : (e.paused ? "负载保护暂歇 · 可点结束停止安排收尾" : "结束停止 = 本趟结算回洞口后再停"))
-      : "就绪后开始刷";
+      : (ready.cap && ready.pad && ready.plan && ready.lanAuth ? "就绪"
+        : (!ready.lanAuth ? "本地局域网开房权限未放行" : "未就绪"));
     runHint.hidden = !runHint.textContent;
   }
   if (S.observing) {
@@ -1408,10 +2158,11 @@ function renderRun(s) {
       !ready.cap && "采集卡没画面",
       !ready.pad && "手柄没连",
       !ready.plan && "还没选方案",
+      !ready.lanAuth && "本地局域网开房权限未放行",
     ].filter(Boolean);
     btn.disabled = missing.length > 0;
     btn.title = missing.length ? "还需要：" + missing.join("、") : "开始（空格键也可以）";
-    second.textContent = "观察";
+    second.textContent = "仅观察";
     second.hidden = false;
   }
   $("#btnNextStep").disabled = !(e.running && e.single_step);
@@ -1510,17 +2261,22 @@ function renderFeed() {
 const btnResume = document.getElementById("btnResume");
 if (btnResume) {
   btnResume.addEventListener("click", async () => {
-    const e = (S.state && S.state.engine) || {};
-    if (e.running) { toast("任务在跑，先停止再继续", true); return; }
-    if (!activeProfile()) { toast("先去「宝可梦」页选一只", true); go("plan"); return; }
-    const w = (($("#resumeWave") || {}).value) || "";
+        const e = (S.state && S.state.engine) || {};
+        if (e.running) { toast("任务在跑，先停止再继续", true); return; }
+        if (!activeProfile()) { toast("先去「宝可梦」页选一只", true); go("plan"); return; }
+        if (!readiness(S.state || {}).lanAuth) {
+          toast("本地局域网开房权限未放行：先到设置里点「申请授权」", true);
+          return;
+        }
+        const w = (($("#resumeWave") || {}).value) || "";
     if (!w) { toast("先在左边选一下大概进度（第几波）", true); return; }
     if (btnResume.dataset.busy === "1") return;
     const old = btnResume.textContent;
     btnResume.dataset.busy = "1"; btnResume.disabled = true; btnResume.textContent = "接上中…";
     try {
       await apiOk("engine_start", [S.currentId, false, S.singleStep, w]);
-      toast(`已从「${w === "final" ? "最终段" : "阶段" + w}」继续：先识别当前画面…`);
+      const cn = { "1": "一", "2": "二", "3": "三" }[String(w)] || String(w);
+      toast(`已从「${w === "final" ? "阶段四（结算前）" : "阶段" + cn}」继续：先识别当前画面…`);
     } catch (err) { toast("继续失败：" + err.message, true); }
     finally { delete btnResume.dataset.busy; btnResume.disabled = false; btnResume.textContent = old; }
     refreshState().catch(() => {});
@@ -1588,9 +2344,9 @@ function setObserve(on) {
 
 function renderObserve(o) {
   $("#hudState").textContent = o.label || "观察中";
-  $("#hudJudge").textContent = o.why ? "判据：" + o.why : "只读画面，不发按键";
+  $("#hudJudge").textContent = o.why ? "依据：" + o.why : "仅识别画面，不会自动按键";
   $("#nextText").textContent = o.next || "—";
-  $("#nextWhy").textContent = o.cached ? "画面没变 · 复用上次判断" : (o.ms ? `判页耗时 ${o.ms}ms` : "");
+  $("#nextWhy").textContent = o.cached ? "画面没变 · 沿用上次判断" : (o.ms ? `识别耗时 ${o.ms}ms` : "");
 }
 
 /* ---------------- 公开路线库（只读下载） ---------------- */
@@ -1649,10 +2405,11 @@ async function refreshRouteLib() {
 }
 
 function routeItemHTML(x) {
-  return `<div class="route-item${S.routeCurrent === x.id ? " on" : ""}" data-rid="${esc(x.id)}">
+  const imported = (S.profiles || []).some((p) => p.route_id && p.route_id === x.id);
+  return `<div class="route-item${S.routeCurrent === x.id ? " on" : ""}${imported ? " imported" : ""}" data-rid="${esc(x.id)}">
       <input type="checkbox" data-rid="${esc(x.id)}" ${S.routeSel.has(x.id) ? "checked" : ""}>
       <div class="ri-main">
-        <b>${esc(x.boss || x.name)}</b>
+        <b>${esc(x.boss || x.name)}${imported ? '<i class="ri-done">已导入</i>' : ""}</b>
         <span>${esc(x.name)}${x.author ? " · " + esc(x.author) : ""}</span>
         <div class="ri-seed">seed ${esc(x.seed || "—")}</div>
       </div>
@@ -1734,13 +2491,20 @@ function renderRouteDetail(data) {
   }
   const raw = Array.isArray(data.routes) ? data.routes : [data];
   const route = raw[0] || {};
+  const running = !!((S.state || {}).engine || {}).running;
   const nodes = Array.isArray(route.nodes) ? route.nodes : [];
   const nodeHtml = nodes.map((n, i) => `
     <div class="route-node"><b>阶段${i + 1}</b>
       选路 ${Number(n.route) || 1} · 招式 ${Number(n.move) || 1} · ${n.dynamax ? "极巨" : "不极巨"} · ${n.capture === "ball" ? "捕捉" : "不抓"}
     </div>`).join("") || `<div class="route-node">没有阶段数据</div>`;
   box.innerHTML = `
-    <h3>${esc(route.name || "路线")}</h3>
+    <div class="route-top">
+      <h3>${esc(route.name || "路线")}</h3>
+    <div class="route-actions">
+      <button class="cta sm" type="button" data-route-do="use"${running ? " disabled" : ""}>下载并设为目标</button>
+      <button class="sub sm" type="button" data-route-do="get">仅下载</button>
+    </div>
+    </div>
     <div class="route-kv">
       <span>宝可梦</span><b>#${esc(route.species || "—")} ${esc(route.name || "")}</b>
       <span>seed</span><b>${esc(route.seed || "随 机")}</b>
@@ -1751,7 +2515,57 @@ function renderRouteDetail(data) {
     <div class="route-nodes">${nodeHtml}</div>
     ${route.notes ? `<h4>备注</h4><div class="route-node">${esc(route.notes)}</div>` : ""}
     <h4>导入说明</h4>
-    <div class="route-node">导入后会作为新的预设加入，默认停用；不会覆盖现有 seed/路线和统计。导入前会自动备份 profiles.json。</div>`;
+    <div class="route-node">导入后会作为新的预设加入，不会覆盖现有 seed/路线和统计；导入前会自动备份 profiles.json。「下载并设为目标」会直接把它选为下一次开始刷的方案，不需要再手动调试。任务运行中不能切换目标，只能「仅下载」，停止后再到预设里选用。</div>`;
+}
+
+// 单条路线一键下载：useCurrent=true 时导入后直接设为当前目标
+async function importRoutesByIds(ids, useCurrent) {
+  const items = (S.routeItems || []).filter((x) => ids.includes(x.id));
+  if (!items.length) return;
+  if (useCurrent && ((S.state || {}).engine || {}).running) {
+    toast("任务正在运行，不能切换目标；请先停止，或使用「仅下载」", true);
+    return;
+  }
+  const before = new Set((S.profiles || []).map((p) => p.id));
+  const btns = $$(".route-actions button");
+  btns.forEach((b) => { b.disabled = true; });
+  const all = [];
+  for (const item of items) {
+    try {
+      let data = S.routeCache[item.file];
+      if (!data) {
+        const r = await api("routes_fetch", [item.file]);
+        data = r.route;
+        S.routeCache[item.file] = data;
+      }
+      all.push(...(Array.isArray(data.routes) ? data.routes : [data]));
+    } catch (e) {
+      toast(`读取 ${item.name} 失败：${e.message}`, true);
+    }
+  }
+  if (!all.length) { btns.forEach((b) => { b.disabled = false; }); return; }
+  try {
+    const r = await api("routes_import", [all]);
+    await loadProfiles(true);
+    const fresh = (S.profiles || []).filter((p) => !before.has(p.id));
+    const added = Number(r.added ?? 0);
+    if (useCurrent && fresh.length) {
+      closeRouteLib();
+      const picked = pickProfile(fresh[0].id);
+      if (picked === false) {
+        toast(`已下载并导入 ${added} 条路线，但当前在运行，未切换目标；停止后可在预设里选用`, true);
+      } else {
+        toast(`已下载 ${added} 条路线并设为目标：${fresh[0].name}`);
+      }
+    } else {
+      toast(`已导入 ${added} 条路线，可在预设里查看`);
+      closeRouteLib();
+    }
+  } catch (e) {
+    toast("导入路线失败：" + e.message, true);
+  } finally {
+    btns.forEach((b) => { b.disabled = false; });
+  }
 }
 
 async function previewRoute(item) {
@@ -1855,6 +2669,11 @@ function bindRouteLib() {
   });
   const detail = document.getElementById("routeDetail");
   if (detail) detail.addEventListener("click", (ev) => {
+    const act = ev.target.closest("[data-route-do]");
+    if (act) {
+      importRoutesByIds([S.routeCurrent], act.dataset.routeDo === "use").catch((e) => toast(e.message, true));
+      return;
+    }
     const check = ev.target.closest("input[type=checkbox]");
     if (check) {
       const id = check.dataset.rid;
@@ -1933,18 +2752,67 @@ function homeSummary() {
       runs: Number(st.runs) || 0,
       shinies: Number(st.shinies) || 0,
       boss: Number(st.boss_shinies) || 0,
+      wins: Number(st.wins) || 0,
+      fails: Number(st.fails) || 0,
+      recoveries: Number(st.recoveries) || 0,
       marked: !!String(p.shiny_mark || "").trim(),
     });
   });
-  let runs = 0, normal = 0, boss = 0, marked = 0;
+  let runs = 0, normal = 0, boss = 0, marked = 0, wins = 0, fails = 0, recoveries = 0;
   seen.forEach((v) => {
     runs += Number(v.runs) || 0;
     normal += Number(v.shinies) || 0;
     boss += Number(v.boss) || 0;
+    wins += Number(v.wins) || 0;
+    fails += Number(v.fails) || 0;
+    recoveries += Number(v.recoveries) || 0;
     if (v.marked) marked++;
   });
   const species = seen.size || 47;
-  return { runs, normal, boss, marked, species };
+  return { runs, normal, boss, marked, species, wins, fails, recoveries, total: normal + boss };
+}
+
+/* 0.4.15-v2 数字滚动：只在数值真的变化时做 0.7 秒缓动，避免每次刷新都闪一遍。 */
+function tweenNum(el, to, fmt) {
+  if (!el) return;
+  to = Number(to) || 0;
+  const f = fmt || ((n) => String(n));
+  const from = Number(el.dataset.v || 0);
+  el.dataset.v = to;
+  if (from === to || !el.animate) { el.textContent = f(to); return; }
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { el.textContent = f(to); return; }
+  const t0 = performance.now(), dur = 720;
+  cancelAnimationFrame(el._tw);
+  const tick = (t) => {
+    const p = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+    el.textContent = f(Math.round(from + (to - from) * e));
+    if (p < 1) el._tw = requestAnimationFrame(tick);
+  };
+  el._tw = requestAnimationFrame(tick);
+}
+
+/* 历史记录里没有逐趟用时：优先用后端给的 run_ledger.json 实测速率（S.state.trip_seconds_est），
+   拿不到时退回旧的 601 秒中位数估值；页面始终标注“估算”。 */
+const TRIP_SECONDS_EST = 601;
+
+/* 0.4.15-v3：把引擎里的阶段名翻成普通用户能看懂的话（只改显示，不改任何判断逻辑） */
+function friendlyPhase(p) {
+  if (!p) return "";
+  const s = String(p).replace(/\s+/g, "");
+  const map = { "前置准备": "进洞准备", "最终段": "结算", "阶段1": "阶段一", "阶段2": "阶段二", "阶段3": "阶段三" };
+  const cn = { "1": "一", "2": "二", "3": "三", "4": "四" };
+  return map[s] || s.replace(/阶段(\d+)/g, (m, d) => "阶段" + (cn[String(d)] || String(d)));
+}
+
+/* 文字变化时做一次很轻的“上浮淡入”，不变化就不动（运行页每秒都在刷新） */
+function swapText(el, text) {
+  if (!el) return;
+  text = String(text ?? "");
+  if (el.textContent === text) return;
+  el.textContent = text;
+  if (!el.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  el.animate([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }],
+    { duration: 240, easing: "cubic-bezier(.22,1,.36,1)" });
 }
 
 function renderHome() {
@@ -1958,13 +2826,32 @@ function renderHome() {
     const el = document.getElementById(id);
     if (el) el.textContent = value;
   };
-  set("homeRuns", sum.runs.toLocaleString("zh-CN"));
+  const nf = (n) => n.toLocaleString("zh-CN");
+  tweenNum(document.getElementById("homeRuns"), sum.runs, nf);
+  tweenNum(document.getElementById("homeTotal"), sum.total, nf);
+  tweenNum(document.getElementById("homeBoss"), sum.boss, nf);
+  tweenNum(document.getElementById("homeWins"), sum.wins, nf);
+  tweenNum(document.getElementById("homeFails"), sum.fails, nf);
+  tweenNum(document.getElementById("homeMarked"), sum.marked, String);
   set("homeNormal", sum.normal);
-  set("homeBoss", sum.boss);
-  set("homeMarked", sum.marked);
   set("homeSpecies", `/${sum.species}`);
   set("homeProgress", `${sum.marked} / ${sum.species}`);
-  set("homeAvg", sum.boss ? `${(sum.runs / sum.boss).toFixed(1)} 趟` : "—");
+  // 闪光：总数 + 拆分；神兽闪光下面标“平均多少趟出一次”
+  set("homeTotalNote", `普通 ${sum.normal} · 神兽 ${sum.boss}`);
+  set("homeAvg", sum.boss ? `平均 ${(sum.runs / sum.boss).toFixed(1)} 趟一次` : "还没出过神兽闪");
+  // 成功 / 失败 / 重开
+  const decided = sum.wins + sum.fails;
+  set("homeWinRate", decided ? `成功率 ${Math.round(sum.wins / decided * 100)}%` : "还没有结算记录");
+  set("homeRecover", `重开 ${sum.recoveries}`);
+  // 总用时：按每趟平均用时估算（优先后端账本速率），标注“估算”
+  const tripSec = Number(S.state && S.state.trip_seconds_est) || TRIP_SECONDS_EST;
+  const hours = sum.runs * tripSec / 3600;
+  const ht = document.getElementById("homeTime");
+  if (ht) {
+    ht.textContent = hours >= 100 ? Math.round(hours).toLocaleString("zh-CN") : hours.toFixed(1);
+    const hn = document.getElementById("homeTimeNote");
+    if (hn) hn.textContent = `小时 · 按每趟约 ${Math.round(tripSec / 60)} 分钟估算`;
+  }
   const ring = document.getElementById("homeRing");
   if (ring) {
     const deg = sum.species ? Math.max(0, Math.min(360, sum.marked / sum.species * 360)) : 0;
@@ -2036,7 +2923,7 @@ function renderHome() {
     } else {
       const ready = readiness(S.state || {});
       start.textContent = "开始刷";
-      start.disabled = !mon || !ready.cap || !ready.pad;
+      start.disabled = !mon || !ready.cap || !ready.pad || !ready.lanAuth;
     }
   }
   const note = document.getElementById("homeStartNote");
@@ -2046,7 +2933,9 @@ function renderHome() {
     else {
       const ready = readiness(S.state || {});
       note.textContent = !ready.cap ? "采集卡还没画面"
-        : (!ready.pad ? "手柄还没连接" : "开始后会切到运行页");
+        : (!ready.pad ? "手柄还没连接"
+          : (!ready.lanAuth ? "本地局域网开房权限未放行，先到设置里申请授权"
+            : "开始后会切到运行页"));
     }
   }
 }
@@ -2073,16 +2962,25 @@ if ($("#homeStart")) {
   });
 }
 if ($("#homeAllShots")) $("#homeAllShots").addEventListener("click", () => openShots(""));
+
+// 统一的大图查看：带说明文字和入场动画；Esc / 点击遮罩关闭
+function openLightbox(url, caption) {
+  const lb = $("#lightbox"), img = $("#lightImg"), cap = $("#lightCap");
+  if (!lb || !img || !url) return;
+  img.src = url;
+  if (cap) cap.textContent = caption || "";
+  lb.hidden = false;
+}
+function closeLightbox() {
+  const lb = $("#lightbox");
+  if (lb) lb.hidden = true;
+}
 if ($("#homeGoPlan")) $("#homeGoPlan").addEventListener("click", () => go("plan"));
 if ($("#homeRecent")) {
   $("#homeRecent").addEventListener("click", (ev) => {
     const b = ev.target.closest(".home-shot");
     if (!b) return;
-    if (b.dataset.url) {
-      const lb = $("#lightbox"), img = $("#lightImg");
-      if (lb && img) { img.src = b.dataset.url; lb.hidden = false; }
-      return;
-    }
+    if (b.dataset.url) { openLightbox(b.dataset.url, b.dataset.name || ""); return; }
     if (b.dataset.id) openCfgFor(b.dataset.id);
   });
 }
@@ -2193,12 +3091,12 @@ async function openCfgFor(id) {
 /* 只用这一只上阵（不打开配置） */
 function pickProfile(id) {
   const p = S.profiles.find((x) => x.id === id);
-  if (!p) return;
+  if (!p) return false;
   if ((S.state && S.state.engine || {}).running) {
     toast("任务正在运行，不能切换当前上阵；可以先查看配置，停止后再点「选用」", true);
-    return;
+    return false;
   }
-  if (S.currentId === id) { toast(`${p.name} 已经是当前上阵`); return; }
+  if (S.currentId === id) { toast(`${p.name} 已经是当前上阵`); return true; }
   S.currentId = id;
   try { localStorage.setItem("gd_active", id); } catch (e) { /* 忽略 */ }
   renderMons(false);
@@ -2208,6 +3106,7 @@ function pickProfile(id) {
   const el = document.querySelector(`.moncard[data-id="${id}"]`);
   if (el) { el.classList.add("just-picked"); setTimeout(() => el.classList.remove("just-picked"), 760); }
   toast(`已选用 ${p.name}`);
+  return true;
 }
 
 /* 手动标记「已刷到闪」：按宝可梦保存 */
@@ -2688,20 +3587,22 @@ if ($("#shotGrid")) {
   $("#shotGrid").addEventListener("click", (ev) => {
     const b = ev.target.closest(".shotcard");
     if (!b || !b.dataset.url) return;
-    const lb = $("#lightbox"), img = $("#lightImg");
-    if (!lb || !img) return;
-    img.src = b.dataset.url;
-    lb.hidden = false;
+    openLightbox(b.dataset.url, b.dataset.name || "");
   });
 }
-if ($("#lightClose")) {
-  $("#lightClose").addEventListener("click", () => { const lb = $("#lightbox"); if (lb) lb.hidden = true; });
-}
+if ($("#lightClose")) $("#lightClose").addEventListener("click", closeLightbox);
 if ($("#lightbox")) {
   $("#lightbox").addEventListener("click", (ev) => {
-    if (ev.target.id === "lightbox") ev.currentTarget.hidden = true;
+    if (ev.target.id === "lightbox") closeLightbox();
   });
 }
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  const lb = $("#lightbox");
+  if (lb && !lb.hidden) { closeLightbox(); return; }
+  const shots = $("#shots");
+  if (shots && !shots.hidden) closeShots();
+});
 
 if ($("#statShinyBox")) {
   $("#statShinyBox").addEventListener("click", () => {
@@ -2774,7 +3675,8 @@ const BALLS = [
   ["重复球", "#F2C94C", "#3F6FD1"], ["计时球", "#E4515C", "#B9C2CC"],
   ["先机球", "#2E2E38", "#F2A93B"], ["黑暗球", "#2E2E38", "#4FA35B"],
   ["潜水球", "#3F6FD1", "#7FD0C8"], ["捕网球", "#4FA35B", "#3F6FD1"],
-  ["快速球", "#F2A93B", "#2E2E38"],
+  ["快速球", "#F2A93B", "#2E2E38"], ["竞赛球", "#F09030", "#D0C0F0"],
+  ["贵重球", "#F04030", "#C03020"], ["公园球", "#F0D050", "#2060C0"],
 ];
 function ballChip(value, disabled, scope, idx) {
   const name = String(value || "精灵球");
@@ -3126,15 +4028,28 @@ async function setAutoRecover(on) {
 
 async function fillSettings() {
   if (S.settingsLoaded) return;
+  if (S.hostModeSaving) { try { await S.hostModeSaving; } catch (e) { /* 保存失败由切换流程提示 */ } }
+  const modeVersion = S.hostModeVersion || 0;
   const setV = (sel, v) => { const el = $(sel); if (el) el.value = v; };
   const setC = (sel, v) => { const el = $(sel); if (el) el.checked = !!v; };
   const setSeg = (sel, v) => { const el = $(sel); if (el) segValue(el, v); };
   try {
     const s = await api("get_settings");
+    // 如果读取期间用户刚切了开房方式，别用旧的 get_settings 结果把界面切回去。
+    if ((S.hostModeVersion || 0) !== modeVersion && S.settings && S.settings.host) {
+      s.host = { ...(s.host || {}), use_lan: S.settings.host.use_lan };
+    }
     S.settings = s;
     const cap = s.capture || {}, pad = s.pad || {}, host = s.host || {}, flow = s.flow || {};
     const nf = s.notify || {}, ne = nf.email || {};
-    if ($("#swDialogCap")) $("#swDialogCap").checked = !!(s.dialog && s.dialog.enabled);
+    const dlg = s.dialog || {};
+    const dlgLegacy = !!dlg.enabled;
+    if ($("#swDialogShot")) {
+      $("#swDialogShot").checked = dlg.screenshot !== undefined ? !!dlg.screenshot : dlgLegacy;
+    }
+    if ($("#swDialogLog")) {
+      $("#swDialogLog").checked = dlg.log !== undefined ? !!dlg.log : dlgLegacy;
+    }
     if ($("#swBossJudgeShot")) $("#swBossJudgeShot").checked = !!((s.debug || {}).boss_judge_shot);
     if ($("#swShinyCheck")) $("#swShinyCheck").checked = !(flow.shiny_check === false);
     setV("#setCapIndex", cap.index ?? 0);
@@ -3174,8 +4089,10 @@ async function fillSettings() {
     setC("#swNotifyIncomplete", nf.on_incomplete !== false);
     setC("#swNotifyStopped", nf.on_stopped_unrecovered !== false);
     setSeg("#hostMode", host.use_lan === false ? "radio" : "lan");
+    setSeg("#hostModeTop", host.use_lan === false ? "radio" : "lan");
     setC("#hostAuto", host.auto_start !== false);
     setC("#optStep", S.singleStep);
+    paintHostMode();
     setTimeout(syncSegs, 30);
     S.settingsLoaded = true;     // 全部填完才算加载成功
   } catch (err) {
@@ -3292,6 +4209,62 @@ if (dbgBtn) {
   });
 }
 
+const dbgLanBtn = document.getElementById("btnDebugLan");
+if (dbgLanBtn) {
+  dbgLanBtn.addEventListener("click", async () => {
+    const eng = (S.state && S.state.engine) || {};
+    const job = (S.state && S.state.debug_lan) || {};
+    const live = !!job.running || !!S.debugLanLocalRunning;
+    if (live) {
+      // 调试过程中再次点击：不询问、不再启动，直接请求停止整个步骤。
+      if (S.debugLanCancelling) return;
+      S.debugLanCancelling = true;
+      try {
+        const r = await apiOk("debug_lan_cancel");
+        toast(r.note || "已请求立即停止调试");
+      } catch (e) {
+        toast("停止调试失败：" + e.message, true);
+      } finally {
+        setTimeout(() => { S.debugLanCancelling = false; refreshState().catch(() => {}); }, 1000);
+      }
+      return;
+    }
+    if (S.debugLanStarting) return;
+    if (eng.safety_stop || eng.boss_shiny_hit) {
+      toast("已触发神兽安全停手，禁止重开或开启局域网，请人工处理", true);
+      return;
+    }
+    if (eng.running) {
+      toast("任务正在运行，请先停止任务再开始调试", true);
+      return;
+    }
+    if (!await askConfirm(
+      "调试：重开并开启局域网",
+      "不依赖当前页面识别，直接执行：\n" +
+      "按 Home 返回桌面（补按一次防漏接）→ X、A 关闭游戏 → A 重新打开 →\n" +
+      "等待识别到21-1无对话框初始画面 →\n" +
+      "按 X 打开主菜单 → 每一步识图把光标移到右下「设置」→ 按 A进入 OPTION →\n" +
+      "按住 L+R 再按下左摇杆 → 等待白色大菜单显示“已切换为局域网模式” →\n" +
+      "按 A、再按 B 回到21-1初始画面 → 自动推进对话到极巨大冒险匹配页。\n\n" +
+      "到匹配页就停止，不会点击「大家一起挑战」，也不会改其他菜单项。\n" +
+      "执行过程中再次点击这个按钮会立即停止整个流程。\n\n确定开始？",
+      "开始调试", "取消"
+    )) return;
+    S.debugLanStarting = true;
+    try {
+      const r = await apiOk("debug_lan_start");
+      S.debugLanLocalRunning = true;
+      S.debugLanStartAt = Date.now();
+      toast(r.note || "已开始调试，进度看日志");
+    } catch (e) {
+      toast("启动调试失败：" + e.message, true);
+    } finally {
+      S.debugLanStarting = false;
+      refreshState().catch(() => {});
+    }
+  });
+}
+
 const segGuard = document.getElementById("segGuard");
 if (segGuard) {
   segGuard.addEventListener("click", (ev) => {
@@ -3334,13 +4307,40 @@ $("#capBackend").addEventListener("click", (ev) => {
   segValue($("#capBackend"), b.dataset.v);
   scheduleSave();
 });
-$("#hostMode").addEventListener("click", (ev) => {
-  const b = ev.target.closest("b");
-  if (!b) return;
-  segValue($("#hostMode"), b.dataset.v);
-  if (S.settings) S.settings.host = { ...(S.settings.host || {}), use_lan: b.dataset.v === "lan" };
-  scheduleSave();
+["#hostMode", "#hostModeTop"].forEach((sel) => {
+  const el = $(sel);
+  if (!el) return;
+  el.addEventListener("click", (ev) => {
+    const b = ev.target.closest("b");
+    if (!b) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    // 切换本身不弹二次确认；先立即给出“已切换至…”反馈，再异步保存。
+    // 只有切到本地局域网且保存成功后才会检查防火墙、按需申请一次管理员授权。
+    switchHostMode(b.dataset.v === "lan");
+  });
 });
+if ($("#btnLanPerm")) {
+  $("#btnLanPerm").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    lanPermAction();
+  });
+}
+if ($("#btnLanDiag")) {
+  $("#btnLanDiag").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    runLanDiagnostics();
+  });
+}
+if ($("#btnLanCombo")) {
+  $("#btnLanCombo").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    lanComboAction();
+  });
+}
 $("#optStep").addEventListener("change", (ev) => {
   S.singleStep = ev.target.checked;
   localStorage.setItem("gd_step", S.singleStep ? "1" : "0");
@@ -3373,11 +4373,56 @@ function renderSettingsStatus(s) {
   if (startBtn) startBtn.disabled = !!svc.port_open;
   if (stopBtn) stopBtn.disabled = !svc.running || !svc.owned;
 
-  const hostOk = !!host.running, boardOk = !!board.online;
-  $("#hostState").className = "st " + (hostOk ? "ok" : (boardOk ? "on" : ""));
-  $("#hostState").innerHTML = `<i></i>${hostOk ? "开房进程运行中" : (boardOk ? "板子已就绪" : "未就绪")}`;
-  $("#hostBoard").textContent = board.online ? `${board.device}${board.native_s3 ? " · S3 原生" : ""}${board.radio ? " · 串口 " + board.radio : ""}` : (board.error || "未检测到");
-  $("#hostKeys").textContent = board.keys_ok ? "已找到" : (board.keys_path ? "缺失：" + board.keys_path : "缺失");
+  const lan = currentHostLan();
+  const auth = S.hostAuth || {};
+  const mismatch = hostModeMismatch(host);
+  const linkInfo = lanLinkInfo(host, lan);
+  const lastNoBrowse = !!(lan && !host.running && host.lan_stage === "no_browse");
+  const hostErrorText = String(host.error || "").trim();
+  const lastHostError = !!(lan && !host.running && hostErrorText && !lastNoBrowse);
+  let hostStateText = "";
+  let hostStateClass = "";
+  if (host.running) {
+    if (mismatch) {
+      hostStateText = "当前房间仍是旧方式，需重开";
+      hostStateClass = "warn";
+    } else if (lan) {
+      hostStateText = `本地局域网开房 · ${linkInfo.text}`;
+      hostStateClass = linkInfo.tone === "ok" ? "ok" : (linkInfo.tone === "info" ? "on" : "warn");
+    } else {
+      hostStateText = "板子开房运行中";
+      hostStateClass = "ok";
+    }
+  } else if (lan) {
+    if (lastNoBrowse) {
+      hostStateText = "上次没收到 Switch 广播";
+      hostStateClass = "warn";
+    } else if (lastHostError) {
+      hostStateText = "上次开房失败";
+      hostStateClass = "warn";
+    } else if (auth.state === "ok") {
+      hostStateText = "本地局域网开房可启动";
+      hostStateClass = "ok";
+    } else if (auth.state === "need_admin") {
+      hostStateText = "本地局域网开房需管理员授权";
+      hostStateClass = "warn";
+    } else if (auth.state === "error") {
+      hostStateText = "本地局域网权限检查失败";
+      hostStateClass = "warn";
+    } else {
+      hostStateText = "正在检查本地局域网权限";
+      hostStateClass = "on";
+    }
+  } else {
+    hostStateText = board.online ? "板子开房已就绪" : "板子开房未就绪";
+    hostStateClass = board.online ? "on" : "";
+  }
+  $("#hostState").className = "st " + hostStateClass;
+  $("#hostState").innerHTML = `<i></i>${esc(hostStateText)}`;
+  $("#hostBoard").textContent = lan ? "本地局域网开房不需要板子"
+    : (board.online ? `${board.device}${board.native_s3 ? " · S3 原生" : ""}${board.radio ? " · 串口 " + board.radio : ""}` : (board.error || "未检测到"));
+  $("#hostKeys").textContent = lan ? "本地局域网开房不需要"
+    : (board.keys_ok ? "已找到" : (board.keys_path ? "缺失：" + board.keys_path : "缺失"));
   const fl = s.flash || {};
   const fEl = $("#flashState");
   if (fEl) {
@@ -3514,8 +4559,10 @@ bind("#btnPadSvcStop", () => actBtn("#btnPadSvcStop", "停止中…", async () =
 bind("#btnHostCheck", async () => {
   try {
     const r = await api("host_check");
-    const ok = r.deps && r.script && r.keys;
-    toast(ok ? "环境就绪" : (r.error || "环境有问题"), !ok);
+    const lan = currentHostLan();
+    const ok = r.deps && r.script && (lan || r.keys);
+    toast(ok ? (lan ? "本地局域网开房环境就绪" : "板子开房环境就绪")
+      : (r.error || (lan ? "本地局域网开房环境有问题" : "板子开房环境有问题")), !ok);
   } catch (e) { toast(e.message, true); }
 });
 bind("#btnHostProbe", async () => {
@@ -3523,8 +4570,12 @@ bind("#btnHostProbe", async () => {
 });
 bind("#btnHostStart", () => {
   if (!S.currentId) { toast("先选一只神兽", true); return; }
+  if (currentHostLan() && !lanAuthReady()) {
+    toast("本地局域网开房权限还没放行，先点右侧「申请授权」", true);
+    return;
+  }
   return actBtn("#btnHostStart", "开房中…", async () => {
-    try { await apiOk("host_start", [S.currentId]); toast("房间已开"); }
+        try { await apiOk("host_start", [S.currentId]); toast(hostModeLabel() + "已启动"); }
     catch (e) { toast("开房失败：" + e.message, true); }
     refreshState();
   });
@@ -3548,6 +4599,7 @@ bind("#btnClearLogs", async () => {
 bind("#btnLogsManage", () => openDrawer("logs"));
 bind("#btnDiagnosticsClean", () => openDrawer("logs"));
 bind("#btnDiagnosticsClean2", cleanDiagnostics);
+bind("#btnStoragePurge", purgeStorageByPolicy);
 bind("#btnDiagToggleAll", toggleAllDiagScopes);
 bind("#btnLogPeekClose", hideLogPeek);
 {
@@ -3609,6 +4661,67 @@ document.addEventListener("keydown", (ev) => {
 
 bindSpriteButtons();
 bindUpdateButtons();
+
+// 启动后后台静默检查更新：有新版本只在设置图标上打标记，不弹窗、不提示失败
+function setUpdateBadge(ver) {
+  const b = document.getElementById("btnSettings");
+  if (!b) return;
+  b.classList.add("has-update");
+  b.title = `设置 · 发现新版本 v${ver}`;
+  if (!b.querySelector(".updot")) {
+    const dot = document.createElement("i");
+    dot.className = "updot";
+    b.appendChild(dot);
+    const pill = document.createElement("span");
+    pill.className = "uppill";
+    pill.textContent = "新版本";
+    b.appendChild(pill);
+  }
+}
+async function silentUpdateCheck() {
+  if (S._silentUpdDone) return;
+  S._silentUpdDone = true;
+  try {
+    const r = await api("update_check", undefined, 45000);
+    if (r && r.ok && r.has_update) setUpdateBadge(String(r.latest || ""));
+  } catch (e) { /* 网络不好时保持安静，用户可在设置里手动检查 */ }
+}
+setTimeout(silentUpdateCheck, 12000);
+
+// 设置页自适应：按窗口宽度整体缩放（和用户的手动界面缩放相乘后仍保持在窗口内）
+function applySettingsScale() {
+  const uz = parseFloat(getComputedStyle(document.body).zoom) || 1;
+  const z = Math.max(0.78, Math.min(1.45, window.innerWidth / 1217)) / uz;
+  document.documentElement.style.setProperty("--sz", z.toFixed(3));
+}
+window.addEventListener("resize", () => { applySettingsScale(); syncRunActionsDock(); positionSbar(); });
+applySettingsScale();
+
+/* 0.4.15-v1 极小窗口：窗口矮于 820 或窄于 760 时，把运行页“开始/观察/停止”按钮条
+   挂到 body 下固定在窗口底部。卡片上有入场动画的 transform，position:fixed 在卡片
+   内部会被卡片当成参照物，所以必须真的挪出来；回到大窗口再放回原位。 */
+function syncRunActionsDock() {
+  const page = document.getElementById("page-run");
+  let pacts = document.querySelector("#page-run .pacts") || document.querySelector("body > .pacts.pacts-dock");
+  if (!page || !pacts) return;
+  const home = pacts._home || (pacts._home = document.querySelector("#page-run .runactions"));
+  if (!home) return;
+  const dock = document.documentElement.dataset.mini === "0"
+    && page.classList.contains("on")
+    && (window.innerWidth <= 760 || window.innerHeight <= 820);
+  if (dock) {
+    if (pacts.parentElement !== document.body) {
+      pacts.classList.add("pacts-dock");
+      document.body.appendChild(pacts);
+    }
+  } else if (pacts.parentElement === document.body) {
+    pacts.classList.remove("pacts-dock");
+    home.appendChild(pacts);
+  }
+  // 占位高度：固定条会盖住页面底部，给运行页留出空间
+  page.classList.toggle("pacts-docked", pacts.parentElement === document.body);
+}
+syncRunActionsDock();
 bindLocalUpdate();
 refreshSpriteStatus().catch(() => {});
 refreshUpdateStatus().catch(() => {});
@@ -3728,6 +4841,26 @@ async function refreshLogInfo() {
     const el = $("#logStorageSummary");
     if (el) el.textContent = "统计日志占用失败：" + err.message;
     return null;
+  }
+}
+
+/* 按保留策略清理旧数据：后端后台执行，这里只负责发起和提示 */
+async function purgeStorageByPolicy() {
+  const btn = $("#btnStoragePurge");
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api("storage_purge");
+    if (r && r.ok) {
+      const p = r.policy || {};
+      toast(`已开始清理：对话留最近 ${p.dialog_days ?? 3} 天、判定图留 ${p.boss_judge_days ?? 7} 天、更新包留最近 ${p.updates_keep_zips ?? 2} 个`);
+      setTimeout(() => { try { refreshLogInfo(); } catch (e) {} }, 15000);
+    } else {
+      toast((r && r.error) || "清理没执行", true);
+    }
+  } catch (e) {
+    toast("清理失败：" + (e.message || e), true);
+  } finally {
+    if (btn) setTimeout(() => { btn.disabled = false; }, 3000);
   }
 }
 
@@ -4052,8 +5185,32 @@ function applyRunLock(s) {
   const safetyLocked = !!(s.engine && (s.engine.safety_stop || s.engine.boss_shiny_hit));
   const debugBtn = document.getElementById("btnDebugRecover");
   if (debugBtn) {
-    debugBtn.disabled = running || safetyLocked || debugBtn.dataset.busy === "1";
+    debugBtn.disabled = running || safetyLocked || debugBtn.dataset.busy === "1"
+      || !!S.debugLanLocalRunning || !!(s.debug_lan && s.debug_lan.running);
     debugBtn.title = safetyLocked ? "已触发神兽安全停手，禁止恢复或重开游戏" : "";
+  }
+  const lanDbgBtn = document.getElementById("btnDebugLan");
+  if (lanDbgBtn) {
+    const job = s.debug_lan || {};
+    if (job.running) S.debugLanLocalRunning = true;
+    else if (S.debugLanLocalRunning && !S.debugLanStarting && !S.debugLanCancelling
+      && Date.now() - Number(S.debugLanStartAt || 0) > 2500) {
+      S.debugLanLocalRunning = false;
+    }
+    const viewRunning = !!job.running || !!S.debugLanLocalRunning;
+    const stopping = !!S.debugLanCancelling;
+    lanDbgBtn.dataset.running = viewRunning ? "1" : "";
+    lanDbgBtn.classList.toggle("danger", viewRunning);
+    lanDbgBtn.textContent = viewRunning
+      ? (stopping ? "正在停止调试…" : "停止调试（重开+局域网）")
+      : "调试：重开并开启局域网";
+    lanDbgBtn.disabled = !!S.debugLanStarting || stopping
+      || (!viewRunning && (running || safetyLocked));
+    lanDbgBtn.title = safetyLocked
+      ? "已触发神兽安全停手，禁止重开或开启局域网"
+      : (viewRunning
+        ? (job.message || "调试进行中；再次点击立即停止整个流程")
+        : "Home→关闭重开→识别21-1→自动开启局域网→回21-1→进匹配页（不点大家一起挑战）");
   }
   document.querySelectorAll("[data-runlock]").forEach((el) => {
     if (el.matches("input,button,select,textarea")) el.disabled = running;
@@ -4201,7 +5358,14 @@ function renderMini(s, e) {
   if (runs) runs.textContent = String((S.stats || {}).runs ?? 0);
   if (shiny) shiny.textContent = String((S.stats || {}).shinies ?? 0);
   const run = document.getElementById("mBtnRun");
-  if (run) run.textContent = e.running ? (e.finish_requested ? "收尾中" : "结束停止") : "开始";
+  if (run) {
+    run.textContent = e.running ? (e.finish_requested ? "收尾中" : "结束停止") : "开始";
+    if (e.running) run.disabled = false;
+    else {
+      const rdy = readiness(s || {});
+      run.disabled = !(rdy.cap && rdy.pad && rdy.plan && rdy.lanAuth);
+    }
+  }
   const log = document.getElementById("mLog");
   if (log) {
     const last = (S.logs || []).slice(-3).reverse();
@@ -4950,6 +6114,7 @@ function syncMiniLayout(force) {
   document.documentElement.dataset.mini = on ? "1" : "0";
   const mp = document.getElementById("miniPage");
   if (mp) mp.hidden = !on;
+  syncRunActionsDock();
   // dock 的白色滑块要重新量：dock 隐藏时 rect 是 0，回到大窗后必须重算，
   // 否则选中块宽度 0，深色文字压在黑底上就看不清了。
   [0, 120, 400].forEach((ms) => setTimeout(() => {
@@ -5159,8 +6324,9 @@ function renderMiniPage(s, e) {
   const run = document.getElementById("mpRun");
   if (run) {
     const finishing = !!e.finish_requested;
+    const rdy = readiness(s || {});
     run.textContent = on ? (finishing ? "结束停止中…" : "结束停止") : "开始";
-    run.disabled = on && finishing;
+    run.disabled = on ? finishing : !(rdy.cap && rdy.pad && rdy.plan && rdy.lanAuth);
     run.classList.toggle("pause", on && !finishing);
   }
   const stopB = document.getElementById("mpStop");
@@ -5729,20 +6895,34 @@ bind("#btnDialogDir", async () => {
 });
 
 
-/* 对话采集开关（截图 + dialog.jsonl） */
+/* 对话采集拆成两个独立开关：截图（jpg）与日志（dialog.jsonl）。 */
 (function () {
-  const el = document.getElementById("swDialogCap");
-  if (!el) return;
-  el.addEventListener("change", async () => {
-    const on = !!el.checked;
+  const shot = document.getElementById("swDialogShot");
+  const log = document.getElementById("swDialogLog");
+  if (!shot || !log) return;
+  let busy = false;
+  async function applyChange() {
+    if (busy) return;
+    const shotOn = !!shot.checked;
+    const logOn = !!log.checked;
+    busy = true;
+    shot.disabled = true;
+    log.disabled = true;
     try {
-      await api("dialog_capture", [on]);
-      toast(on ? "对话采集已开启" : "对话采集已关闭");
+      await api("dialog_capture", [shotOn, logOn]);
+      toast(`对话采集：截图${shotOn ? "开启" : "关闭"}，日志${logOn ? "开启" : "关闭"}`);
     } catch (e) {
-      el.checked = !on;
-      toast(e.message, true);
+      shot.checked = !shotOn;
+      log.checked = !logOn;
+      toast("对话采集开关保存失败：" + e.message, true);
+    } finally {
+      busy = false;
+      shot.disabled = false;
+      log.disabled = false;
     }
-  });
+  }
+  shot.addEventListener("change", applyChange);
+  log.addEventListener("change", applyChange);
 })();
 
 

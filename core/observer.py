@@ -17,6 +17,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from . import lan_ui
 from .ocr import LAIR_BOX, ROI, OcrReader
 
 # 模板兜底：文字判不出来时，再用 .IL 标签认一次（很便宜，1~5ms/张）。
@@ -88,6 +89,13 @@ class Observer:
         route = int((nodes[0] if nodes else {}).get("route") or 1)
         return rental, route
 
+    @staticmethod
+    def _menu_name(pos) -> str:
+        try:
+            return str(lan_ui.MENU_NAMES[int(pos[0])][int(pos[1])])
+        except (IndexError, TypeError, ValueError):
+            return "未知"
+
     # ---------- 主入口 ----------
     def look(self, frame: np.ndarray | None,
              profile: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -121,6 +129,52 @@ class Observer:
     def _classify(self, frame: np.ndarray,
                   profile: dict[str, Any] | None = None) -> dict[str, Any]:
         rental, route = self._profile_bits(profile)
+
+        # 21 系列：OPTION 开启局域网 / 成功白框 / 红底主菜单光标 / 21-1 基准。
+        # 这些判据只看特殊版式，命中时不必再跑普通页面 OCR；只读，不发按键。
+        tpl = self.templates
+        white = lan_ui.white_panel_ratio(frame)
+        if tpl is not None and white >= 0.55:
+            hit = tpl.match_one(frame, "成功白框21")
+            if hit.hit:
+                return _result(
+                    "lan_success", "21-6 局域网开启成功（白色大框）",
+                    f"白框占比 {white:.2f}，模板 {hit.score:.0f} 分",
+                    "按 A 关闭提示；随后按 B 回到21-1无白色框基准",
+                )
+        if tpl is not None:
+            option = tpl.match_one(frame, "选项标题21")
+            if option.hit:
+                progress = self._probe(frame, "lan_progress",
+                                       ("正在开启局域网模式", "请稍等片刻"))
+                if progress["hit"]:
+                    return _result("lan_progress", "21-5 正在开启局域网模式",
+                                   self._why(progress),
+                                   "等白色大菜单出现，不要重复按组合键")
+                return _result("lan_option", "21-4 设置（OPTION）",
+                               f"OPTION 标题模板 {option.score:.0f} 分",
+                               "按住 L+R，再按下左摇杆；等白色成功提示")
+        mst = lan_ui.menu_state(frame)
+        if mst.get("menu"):
+            pos = mst["selected"]
+            name = self._menu_name(pos)
+            nxt = ("光标已在右下「设置」→ 按 A 进入 OPTION" if mst.get("settings_selected")
+                   else f"当前在「{name}」→ 按方向键把光标移到右下「设置」")
+            return _result(
+                "lan_menu", f"红底主菜单（光标：{name}）",
+                f"红底占比 {mst.get('red_ratio', 0):.2f}，选中格亮度 "
+                f"{(mst.get('cells') or [0] * 10)[pos[0] * 5 + pos[1]]:.1f}",
+                nxt,
+            )
+        if tpl is not None:
+            initial = tpl.match_one(frame, "初始画面21")
+            overlay = lan_ui.dialog_overlay_state(frame)
+            if initial.hit and not overlay.get("present"):
+                return _result(
+                    "lan_initial", "21-1 初始基准画面（无任何对话框）",
+                    f"初始模板 {initial.score:.0f} 分，底部无对话框/白框",
+                    "基准状态：LAN 流程从这里的 X 开始；自动恢复/调试也会先等到这一页",
+                )
 
         # ① 存档询问：进洞段的必经一步，不保存进不去
         info = self._probe(frame, "save_ask", ("要保存", "冒险记录"))

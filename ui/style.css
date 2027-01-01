@@ -35,7 +35,7 @@
   --cut:26px;
 
   --sh:0 1px 0 rgba(20,23,28,.05), 0 10px 22px rgba(20,23,28,.055);
-  --ease:cubic-bezier(.22,1,.36,1);
+  --ease:ease-out;
   --t:200ms;
 
   --t-normal:#9A9A6E; --t-fire:#E0603C; --t-water:#3F8AD0; --t-grass:#4FA35B;
@@ -429,7 +429,7 @@ textarea.inp{height:52px;padding:7px 10px;resize:none;line-height:1.55}
   display:flex;gap:11px;background:var(--card);border-radius:15px;
   box-shadow:inset 0 0 0 1px var(--line),0 3px 0 rgba(20,23,28,.10),0 20px 40px rgba(20,23,28,.18);
   opacity:0;transform:translateY(18px) scale(.97);pointer-events:none;
-  transition:opacity 220ms var(--ease),transform 320ms cubic-bezier(.34,1.4,.64,1);
+  transition:opacity 220ms var(--ease),transform 320ms ease-out;
 }
 .bubble.on{opacity:1;transform:none}
 .bubble::after{
@@ -775,7 +775,7 @@ html[data-theme="dark"]{
 .view.on .blk:nth-of-type(2),.view.on .card:nth-of-type(2){animation-delay:.05s}
 .view.on .blk:nth-of-type(3),.view.on .card:nth-of-type(3){animation-delay:.1s}
 .view.on .blk:nth-of-type(4){animation-delay:.15s}
-.bubble.on{animation:bubUp .34s cubic-bezier(.22,1.15,.36,1) both}
+.bubble.on{animation:bubUp .34s ease-out both}
 
 .bump{display:inline-block;animation:bump .4s var(--ease)}
 .seg b{transition:background 140ms var(--ease),color 140ms var(--ease),transform 90ms var(--ease),box-shadow 140ms var(--ease)}
@@ -4104,7 +4104,7 @@ html[data-float="1"] body > :not(#floatPage):not(#modeVeil){display:none!importa
 html[data-float="1"] #floatPage{
   display:block;position:fixed;inset:0;z-index:3000;overflow:hidden;
   --float-ease:cubic-bezier(.25,.6,.35,1);
-  --float-spring:cubic-bezier(.3,1.25,.55,1);
+  --float-spring:ease-out;
   background:#000;color:#f5f5f7;cursor:default;
   font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
   -webkit-user-select:none;user-select:none;touch-action:none;
@@ -4288,3 +4288,962 @@ html[data-float="1"][data-float-alpha="1"] #floatPage{background:transparent}
 .mini-menu b{font-size:13px;font-weight:760;line-height:1.35}
 .mini-menu em{font-style:normal;font-size:11px;line-height:1.4;color:var(--ink2)}
 @keyframes miniMenuIn{from{opacity:0;transform:translateY(-5px) scale(.975)}to{opacity:1;transform:none}}
+
+/* ===== 0.4.15-v1 顶栏硬件状态：正常时并入状态按钮，异常时在页面内展开（不用弹窗） ===== */
+.top{flex-wrap:wrap}
+.top > .sbar{display:none !important}
+.top > .sbar.open{
+  display:flex !important;position:static !important;inset:auto !important;
+  flex:1 1 100%;order:5;justify-content:flex-end;align-items:center;gap:8px;
+  padding:6px 0 0;margin:0;background:none;box-shadow:none;border-radius:0;
+  animation:hwbar-in 200ms var(--ease) both;
+}
+.top > .sbar.only-bad .hw.ok-hw{display:none !important}
+.schip.hw{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 6px 0 11px;cursor:default;white-space:nowrap}
+.schip.hw em{font-style:normal;font-size:11px;opacity:.82;white-space:nowrap}
+.schipact{
+  margin-left:4px;height:26px;padding:0 10px;border:0;border-radius:9px;
+  background:transparent;box-shadow:inset 0 0 0 1px currentColor;color:inherit;opacity:.85;
+  font:inherit;font-size:11px;font-weight:700;cursor:pointer;transition:opacity 120ms var(--ease),transform 90ms var(--ease);
+}
+.schipact:hover{opacity:1}
+.schipact:active{transform:translateY(1px)}
+.schipact:disabled{opacity:.35;cursor:not-allowed}
+.top > .statusfold{display:inline-flex;align-items:center;gap:7px;height:38px;padding:0 14px 0 16px;flex:0 0 auto}
+.top > .statusfold b{font-size:11.5px;letter-spacing:1.2px}
+.top > .statusfold span{font-size:10.5px;opacity:.72;font-weight:600;letter-spacing:.4px}
+.top > .statusfold::after{content:"▾";font-size:10px;opacity:.55;margin-left:-2px}
+.top > .statusfold[aria-expanded="true"]::after{content:"▴"}
+.schip.hw.bad-hw i{animation:hwbad 1.3s ease-in-out infinite}
+html[data-theme="dark"] .top > .statusfold{background:#1B222B;box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+@keyframes hwbar-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+@keyframes hwbad{0%,100%{box-shadow:0 0 0 3px rgba(223,154,34,.16)}50%{box-shadow:0 0 0 6px rgba(223,154,34,.05)}}
+
+.top > .statusfold{order:3}
+
+/* ===== 0.4.15-v1 主页统一：闪光记录改为居中弹窗 + 入场动画；大图查看带说明 ===== */
+.shots{
+  align-items:center;justify-content:center;padding:clamp(12px,2.4vw,28px);
+  background:rgba(10,13,18,.58);
+  transform:none;transition:opacity .2s var(--ease);
+}
+.shots.show{transform:none}
+.shots.closing{transform:none}
+.shots > .shotsh,.shots > .shotgrid,.shots > .shotempty{
+  width:min(1180px,100%);background:var(--card);box-shadow:0 24px 70px rgba(8,10,14,.32);
+}
+.shots > .shotsh{
+  border-radius:12px 12px 0 0;border-bottom:1px solid var(--line);flex-wrap:wrap;
+  padding:14px 18px;gap:10px 14px;position:relative;z-index:1;
+}
+.shots > .shotsh > div:first-child b{font-size:18px}
+.shots > .shotgrid{
+  height:min(76vh,860px);flex:0 1 auto;border-radius:0 0 12px 12px;
+  grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;padding:14px 18px 18px;
+}
+.shots > .shotempty{border-radius:0 0 12px 12px;min-height:240px}
+.shots.show > .shotsh,.shots.show > .shotgrid,.shots.show > .shotempty{
+  animation:shotsIn .26s var(--ease) both;
+}
+.shots.show > .shotgrid,.shots.show > .shotempty{animation-delay:40ms}
+.shotcard{border-radius:8px;transition:transform .18s var(--ease),box-shadow .18s var(--ease)}
+.shotcard:hover{transform:translateY(-2px);box-shadow:inset 0 0 0 1px var(--line),0 10px 24px rgba(8,10,14,.16)}
+.shotcard .cap{font-size:11px}
+.shf b{border-radius:8px;transition:background 140ms var(--ease),color 140ms var(--ease)}
+.shf b:hover{background:var(--card2);color:var(--ink)}
+.shf b.on,.shf b.on:hover{background:var(--solid);color:#fff}
+.shotsh .cfgx{width:36px;height:36px;border-radius:8px}
+@keyframes shotsIn{from{opacity:0;transform:translateY(14px) scale(.985)}to{opacity:1;transform:none}}
+
+.lightbox{animation:maskIn .18s ease both}
+.lightbox .lbfig{margin:0;display:flex;flex-direction:column;align-items:center;gap:10px;max-width:94vw;max-height:94vh;animation:lbIn .24s var(--ease) both}
+.lightbox img{max-width:94vw;max-height:88vh;border-radius:8px}
+.lbcap{font-size:12px;color:#fff;opacity:.85;min-height:1em;text-align:center}
+.lbx{border-radius:8px}
+@keyframes lbIn{from{opacity:0;transform:scale(.96) translateY(8px)}to{opacity:1;transform:none}}
+
+/* 主页：链接统一成胶囊按钮，卡片悬停有反馈 */
+.homelink{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;
+  box-shadow:inset 0 0 0 1px var(--line);font-size:11px;transition:background 160ms var(--ease),color 160ms var(--ease),transform 120ms var(--ease)}
+.homelink::after{content:"→";font-size:11px}
+.homelink:hover{background:var(--card2);color:var(--pink)}
+.homelink:active{transform:translateY(1px)}
+.home-shot,.hqitem{transition:transform .18s var(--ease),box-shadow .18s var(--ease),background 160ms var(--ease)}
+.home-shot:hover,.hqitem:hover{transform:translateY(-2px)}
+@media (max-width:760px){
+  .shots{padding:8px}
+  .shots > .shotgrid{height:72vh;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;padding:10px}
+  .shots > .shotsh{padding:10px 12px}
+}
+
+/* ===== 0.4.15-v1 路线库：入口更醒目；详情内一键下载；已导入标记 ===== */
+#btnRouteLib{background:var(--solid);color:#fff;border:0;box-shadow:none;font-weight:800;padding:0 14px;border-radius:8px}
+#btnRouteLib:hover{filter:brightness(1.08)}
+.route-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px}
+.route-actions button:disabled{opacity:.5;cursor:progress}
+.route-item.imported .ri-main > b{color:var(--ink3)}
+.ri-done{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-style:normal;font-size:10px;font-weight:700;
+  background:var(--green-l);color:var(--green)}
+
+.route-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.route-top .route-actions{margin:0}
+
+/* ===== 0.4.15-v1 设置页自适应缩放 + 更新提示标记 ===== */
+.settings-dialog{
+  zoom:var(--sz,1);
+  width:min(1180px,calc((100vw - 40px) / var(--sz,1)));
+  height:min(900px,calc((100vh - 40px) / var(--sz,1)));
+}
+.settings-body{padding:28px 34px 40px}
+.settings-body .sband{margin-bottom:24px}
+.settings-body .setgroup{margin-bottom:18px}
+@media (max-width:700px){
+  .settings-body{padding:20px 18px 26px}
+  .settings-body .sband{margin-bottom:16px}
+}
+.iconbtn{position:relative}
+.iconbtn .updot{
+  position:absolute;top:5px;right:5px;width:9px;height:9px;border-radius:50%;
+  background:#E5484D;box-shadow:0 0 0 2px var(--card);animation:updot 1.6s ease-in-out infinite;
+}
+.iconbtn .uppill{
+  position:absolute;top:calc(100% + 2px);left:50%;transform:translateX(-50%);
+  padding:1px 7px;border-radius:999px;background:#E5484D;color:#fff;font-size:10px;font-weight:800;
+  letter-spacing:.5px;white-space:nowrap;pointer-events:none;
+}
+@keyframes updot{0%,100%{transform:scale(1)}50%{transform:scale(1.25)}}
+
+/* ===== 0.4.15-v1 极小窗口：运行页的开始/观察/停止固定在底部，始终可见可点 =====
+   按钮条由 app.js 的 syncRunActionsDock() 挪到 body 下（body > .pacts.pacts-dock） */
+html[data-mini="0"] #page-run.pacts-docked{padding-bottom:84px}
+body > .pacts.pacts-dock{
+  position:fixed;left:12px;right:12px;bottom:12px;z-index:60;margin:0;
+  display:flex;align-items:center;justify-content:stretch;gap:8px;padding:9px 12px;border:0;
+  background:var(--card);box-shadow:0 14px 34px rgba(8,10,14,.22),inset 0 0 0 1px var(--line);
+  clip-path:polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px);
+  animation:dockIn .22s var(--ease) both;
+}
+body > .pacts.pacts-dock .cta{flex:1 1 auto!important;height:48px!important;min-width:0!important}
+body > .pacts.pacts-dock .sub{flex:0 0 104px!important;height:48px!important;min-width:0!important;padding:0!important}
+html[data-mini="1"] body > .pacts.pacts-dock,
+body.settings-open body > .pacts.pacts-dock{display:none!important}
+html[data-theme="dark"] body > .pacts.pacts-dock{background:#1B222B}
+@keyframes dockIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@media (max-height:520px){
+  body > .pacts.pacts-dock{padding:6px 10px}
+  html[data-mini="0"] #page-run.pacts-docked{padding-bottom:70px}
+}
+
+/* ===== 0.4.15-v2 版式统一（主页 / 运行页）：黑色统计区重排、阶段进度、动效 =====
+   只动主页和运行页的视觉与布局；不改悬浮窗、日志区、设置页。
+   延续现有语言：缺两个角的面板、深墨渐变黑头、红色强调、等宽数字。 */
+
+/* ---------- 0 黑色面板：改成和卡片同一套切角（更大的 22px），加一道慢速扫光 ---------- */
+#page-home .homehero,
+#page-run .runhero{
+  border-radius:0;
+  clip-path:polygon(22px 0,100% 0,100% calc(100% - 22px),calc(100% - 22px) 100%,0 100%,0 22px);
+}
+#page-home .homehero::before,
+#page-run .runhero::before{
+  content:"";position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:linear-gradient(112deg,transparent 44%,rgba(255,255,255,.045) 50%,transparent 56%);
+  transform:translateX(-70%);
+  animation:heroSweep 9s cubic-bezier(.4,0,.2,1) infinite;
+}
+@keyframes heroSweep{0%,60%{transform:translateX(-70%)}100%{transform:translateX(70%)}}
+@media (prefers-reduced-motion:reduce){
+  #page-home .homehero::before,#page-run .runhero::before{animation:none;display:none}
+}
+
+/* ---------- 1 主页黑色统计区：累计趟数 | 总用时 总闪光 神兽闪光 成功 失败 | 收集环 ---------- */
+#page-home .homehero{
+  grid-template-columns:auto minmax(0,1fr) auto;
+  gap:clamp(16px,1.6vw,30px);
+  padding:clamp(18px,1.6vw,28px) clamp(22px,2vw,34px);
+}
+#page-home .hh-runs b{font-size:clamp(48px,3.6vw,72px);letter-spacing:-2px}
+#page-home .hh-stats{
+  grid-template-columns:repeat(5,minmax(0,1fr));align-items:center;
+  border-left:1px solid rgba(255,255,255,.16);padding-left:clamp(12px,1.6vw,28px);
+}
+#page-home .hh-stats .hh-cell{
+  min-width:0;padding:0 clamp(8px,.9vw,14px);border:0;border-right:1px solid rgba(255,255,255,.12);
+  text-align:left;background:none;
+}
+#page-home .hh-stats .hh-cell:first-child{padding-left:0}
+#page-home .hh-stats .hh-cell:last-child{border-right:0;padding-right:0}
+#page-home .hh-cell span{display:block;font-size:10px;font-weight:800;letter-spacing:.6px;color:#9FB0C1;white-space:nowrap}
+#page-home .hh-cell b{
+  display:block;font-size:clamp(22px,1.7vw,30px);line-height:1.1;margin-top:6px;color:#fff;
+  font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:900;
+}
+#page-home .hh-cell em{
+  display:block;font-style:normal;font-size:9px;line-height:1.4;color:#7F93A8;margin-top:4px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;
+}
+#page-home .hh-cell.boss b{color:#FF8FA2}
+#page-home .hh-cell.good b{color:#9BE4B1}
+#page-home .hh-cell.lost b{color:#F3C56A}
+#page-home .hh-ring{transition:background .6s var(--ease)}
+#page-home .hh-ringwrap{padding-left:clamp(12px,1.4vw,24px);border-left:1px solid rgba(255,255,255,.14)}
+
+/* 主页入场：黑头先到，下面两张卡错开一点跟上 */
+#page-home.on .homehero{animation:cardIn .42s var(--ease) both}
+#page-home.on .homegrid{animation:cardIn .46s var(--ease) 90ms both}
+
+/* ---------- 2 主页卡片：标题加一道斜切红色短标，和切角呼应 ---------- */
+#page-home .homeh > div > b::before,
+#page-run .runactions-h b::before{
+  content:"";display:inline-block;width:5px;height:.82em;margin-right:9px;vertical-align:-.06em;
+  background:var(--pink);transform:skewX(-14deg);
+}
+#page-home .homeh{margin-bottom:12px}
+#page-home .homelink{
+  padding:4px 9px;background:var(--card2);box-shadow:inset 0 0 0 1px var(--line);font-weight:800;
+  clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);
+  transition:color 150ms var(--ease),background 150ms var(--ease);
+}
+#page-home .homelink:hover{color:#fff;background:var(--pink);box-shadow:none}
+/* 闪光截图：悬停时上浮 + 红色描边 + 图片轻微放大 */
+#page-home .home-shot{transition:transform .18s var(--ease),box-shadow .18s var(--ease)}
+#page-home .home-shot:hover{transform:translateY(-3px);box-shadow:inset 0 0 0 2px var(--pink)}
+#page-home .home-shot-art img{transition:transform .35s var(--ease)}
+#page-home .home-shot:hover .home-shot-art img{transform:scale(1.04)}
+/* 快速选择：当前目标用实心底 + 白字，比浅红底更一眼可见 */
+#page-home .hqitem.cur{background:var(--solid);color:#fff}
+#page-home .hqitem.cur > span:last-child{color:rgba(255,255,255,.72)}
+#page-home .hqitem{border-radius:0;transition:background 150ms var(--ease),transform 150ms var(--ease)}
+#page-home .hqitem:hover{transform:translateY(-1px)}
+
+/* ---------- 3 运行页黑色统计区：六格并排（本趟用时 累计趟数 普通闪光 神兽闪光 成功 失败） ---------- */
+#page-run .runhero{padding:clamp(16px,1.5vw,26px) clamp(22px,2vw,32px) clamp(12px,1.2vw,16px)}
+#page-run .rh-stats{
+  grid-template-columns:repeat(6,minmax(0,1fr));gap:0;max-width:none;width:100%;
+  margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,.15);
+}
+#page-run .rh-stats .rh-cell{
+  min-width:0;padding:0 clamp(10px,1.1vw,16px);border:0;border-right:1px solid rgba(255,255,255,.12);
+  text-align:left;background:none;color:inherit;font:inherit;
+}
+#page-run .rh-stats .rh-cell:first-child{padding-left:0}
+#page-run .rh-stats .rh-cell:last-child{border-right:0;padding-right:0}
+#page-run .rh-stats .rh-cell span{display:block;font-size:9.5px;font-weight:800;letter-spacing:.7px;color:#8EA0B3;white-space:nowrap}
+#page-run .rh-stats .rh-cell b{
+  display:block;font-size:clamp(22px,1.6vw,30px);line-height:1.1;color:#fff;margin-top:5px;
+  font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:900;
+}
+#page-run .rh-stats .rh-cell.boss b{color:#FF8FA2}
+#page-run .rh-stats .rh-cell.good b{color:#9BE4B1}
+#page-run .rh-stats .rh-cell.lost b{color:#F3C56A}
+#page-run .rh-statbtn{cursor:pointer;transition:background 150ms var(--ease)}
+#page-run .rh-statbtn:hover{background:rgba(255,255,255,.05)}
+#page-run .rh-statbtn:hover b{color:#FF9CAE}
+#page-run .runhero{min-height:0}
+#page-run .rh-outcomes{margin-top:auto;padding-top:6px;max-width:none}
+#page-run .rh-outcome b{font-size:14px}
+#page-run .runhero.running .rh-stats{border-top-color:rgba(97,211,133,.35)}
+
+/* ---------- 4 阶段进度：五段切角块，完成打勾、当前段呼吸 ---------- */
+#page-run .progcard .psteps{gap:7px;margin-top:2px}
+#page-run .progcard .psteps i{
+  position:relative;padding:9px 4px 8px;border-radius:0;font-size:10.5px;letter-spacing:.4px;
+  clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px);
+  background:var(--card2);color:var(--ink3);box-shadow:inset 0 0 0 1px var(--line);
+  transition:background 220ms var(--ease),color 220ms var(--ease);
+}
+#page-run .progcard .psteps i.done{background:var(--green-l);color:#2C7A47;box-shadow:none}
+#page-run .progcard .psteps i.done::before{content:"✓ ";font-weight:900}
+#page-run .progcard .psteps i.now{background:var(--ink);color:#fff;box-shadow:none}
+#page-run .progcard.live .psteps i.now{animation:stepBreath 1.8s ease-in-out infinite}
+@keyframes stepBreath{0%,100%{background:var(--ink)}50%{background:var(--pink-d)}}
+/* 进度条：加粗 + 运行时流光 */
+#page-run .progcard .runbar{height:8px;margin-top:-2px;background:var(--card3)}
+#page-run .progcard .runbar i{position:relative;overflow:hidden;background:linear-gradient(90deg,var(--pink),var(--pink-d))}
+#page-run .progcard .runbar i::after{
+  content:"";position:absolute;inset:0;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent);
+  transform:translateX(-100%);opacity:0;
+}
+#page-run .progcard.live .runbar i::after{opacity:1;animation:barFlow 1.6s linear infinite}
+@keyframes barFlow{to{transform:translateX(100%)}}
+/* 正在做：左侧一条红色竖标，文字变化时轻微上浮（JS 用 swapText） */
+#page-run .progcard .pnow{box-shadow:inset 3px 0 0 var(--pink),inset 0 0 0 1px var(--line)}
+#page-run .progcard .pnow-v{font-weight:900}
+#page-run .progcard .pch-l .pstate{font-weight:900}
+
+/* ---------- 5 窄窗口：统计区自动折行，不挤 ---------- */
+@media (max-width:1180px){
+  #page-home .hh-stats{border-left:0;padding-left:0}
+}
+@media (max-width:980px){
+  #page-home .hh-stats{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:14px}
+  #page-home .hh-stats .hh-cell:nth-child(3n){border-right:0}
+  #page-run .rh-stats{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:14px}
+  #page-run .rh-stats .rh-cell:nth-child(3n){border-right:0}
+  #page-run .rh-stats .rh-cell:nth-child(3n+1){padding-left:0}
+}
+@media (max-width:640px){
+  #page-home .hh-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #page-home .hh-stats .hh-cell:nth-child(2n){border-right:0}
+  #page-home .hh-stats .hh-cell:nth-child(2n+1){padding-left:0}
+}
+
+/* ===== 0.4.15-v2.1 按反馈调整：硬件状态改下拉层、数字统一白色、运行页黑色区重排 ===== */
+
+/* ---------- 1 顶栏硬件状态：默认收起，点状态按钮在它下方挂一个下拉层；点某一项看详情 ---------- */
+header.top{position:relative}
+.top > .sbar.open{
+  position:absolute !important;inset:var(--sy,auto) auto auto var(--sx,auto) !important;z-index:1380;
+  display:flex !important;flex:0 0 auto;order:0;flex-direction:column;align-items:stretch;gap:6px;
+  padding:8px;min-width:400px;margin:0;border-radius:0;
+  background:var(--card);box-shadow:inset 0 0 0 1px var(--line);
+  clip-path:polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px);
+  filter:drop-shadow(0 16px 22px rgba(10,15,21,.22));
+  animation:hwDrop .2s var(--ease) both;
+}
+@keyframes hwDrop{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.top > .sbar.open .schip{height:38px;padding:0 8px 0 12px;cursor:pointer;justify-content:space-between}
+.top > .sbar.open .schip em{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+html[data-theme="dark"] .top > .sbar.open{box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+
+/* ---------- 2 黑色区数字统一白色（只留标签的小字颜色） ---------- */
+#page-home .hh-stats .hh-cell b,
+#page-run .rh-stats .rh-cell b{color:#fff}
+#page-home .hh-stats .hh-cell.boss b,
+#page-run .rh-stats .rh-cell.boss b,
+#page-run .rh-stats .rh-cell.good b,
+#page-run .rh-stats .rh-cell.lost b{color:#fff}
+
+/* ---------- 3 运行页黑色区：当前进度 / 六项统计 / 重开 / 阶段进度；名字挪到右侧立绘旁 ---------- */
+#page-run .runhero{grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:clamp(14px,2vw,30px)}
+#page-run .rh-info{align-items:stretch}
+#page-run .rh-headline{display:flex;align-items:baseline;gap:6px 12px;flex-wrap:wrap;margin-top:0}
+#page-run .rh-headline .lab{color:#91A3B6}
+#page-run .rh-headline .pstate{font-size:clamp(30px,2.6vw,40px);font-weight:900;line-height:1.1;letter-spacing:-1px;color:#fff}
+#page-run .rh-headline .pjudge{font-size:10.5px;color:#9FB0C1;max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#page-run .rh-side{display:flex;align-items:center;justify-content:flex-end;gap:clamp(10px,1.4vw,22px);position:relative;z-index:2;min-width:0}
+#page-run .rh-target{display:flex;flex-direction:column;align-items:flex-end;gap:4px;background:none;border:0;padding:0;cursor:pointer;text-align:right;min-width:0}
+#page-run .rh-target b{font-size:clamp(26px,2.2vw,34px);line-height:1.05;letter-spacing:-.8px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+#page-run .rh-target:hover b{color:#FF9CAE}
+#page-run .rh-target .rh-meta{font-size:10.5px;color:#9FB0C1;max-width:none}
+#page-run .rh-art{min-height:0}
+#page-run .rh-art img{width:clamp(150px,15vw,230px);filter:drop-shadow(0 16px 14px rgba(0,0,0,.38))}
+#page-run .rh-stats{margin-top:12px}
+#page-run .rh-outcomes{margin-top:8px;padding-top:0}
+#page-run .rh-link{top:16px;right:clamp(22px,2vw,32px);bottom:auto;z-index:3}
+/* 阶段进度：放到黑色区最底部；右边是阶段用时和本趟进度 */
+#page-run .rh-stage{display:flex;align-items:center;gap:16px;margin-top:8px;padding-top:10px;border-top:1px solid rgba(255,255,255,.12)}
+#page-run .rh-stage .psteps{flex:1 1 auto;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;margin:0}
+#page-run .rh-stage .psteps i{
+  position:relative;padding:9px 4px 8px;border-radius:0;font-size:10.5px;letter-spacing:.4px;font-style:normal;text-align:center;font-weight:800;
+  clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px);
+  background:rgba(255,255,255,.07);color:#8EA0B3;box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);
+  transition:background 220ms var(--ease),color 220ms var(--ease);
+}
+#page-run .rh-stage .psteps i.done{background:rgba(63,174,99,.22);color:#9BE4B1;box-shadow:none}
+#page-run .rh-stage .psteps i.done::before{content:"✓ ";font-weight:900}
+#page-run .rh-stage .psteps i.now{background:#fff;color:var(--ink);box-shadow:none}
+#page-run .runhero.running .rh-stage .psteps i.now{animation:stepBreath 1.8s ease-in-out infinite}
+@keyframes stepBreath{0%,100%{background:#fff}50%{background:#FF9CAE}}
+#page-run .rh-stagetime,#page-run .rh-runpct{display:flex;flex-direction:column;align-items:flex-end;flex:0 0 auto}
+#page-run .rh-stagetime b{font-size:20px;color:#fff;font-variant-numeric:tabular-nums;line-height:1.1}
+#page-run .rh-runpct{min-width:112px;max-width:190px;padding-left:14px;border-left:1px solid rgba(255,255,255,.14)}
+#page-run .rh-runpct b{font-size:18px;color:#fff;font-variant-numeric:tabular-nums;line-height:1.15}
+#page-run .rh-runpct span{font-size:9.5px;color:#7F93A8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+#page-run .runhero .runbar{height:6px;margin-top:8px;border-radius:0;background:rgba(255,255,255,.12);box-shadow:none}
+#page-run .runhero .runbar i{background:linear-gradient(90deg,#FF8FA2,var(--pink-d));transition:width .9s linear}
+/* 进度卡不再有“当前进度”标题，直接从“正在做”开始 */
+#page-run .progcard .pnow{margin-top:2px}
+
+/* 窄窗口：阶段条独占一行，右侧信息并排 */
+@media (max-width:980px){
+  #page-run .rh-stage{flex-wrap:wrap}
+  #page-run .rh-stage .psteps{flex:1 1 100%}
+  #page-run .rh-stagetime,#page-run .rh-runpct{flex-direction:row;align-items:baseline;gap:8px}
+  #page-run .rh-runpct{padding-left:12px}
+  .top > .sbar.open{min-width:0;width:max-content;max-width:calc(100vw - 16px)}
+}
+
+/* ===== 0.4.15-v2.2 审查项 R1–R7 修正 ===== */
+
+/* R1 窄窗口顶栏：第一行 品牌+状态+图标，第二行 导航独占一行居中，不再丢掉导航 */
+@media (max-width:900px){
+  header.top{flex-wrap:wrap !important;row-gap:8px}
+  header.top > .tleft{order:1;flex:1 1 auto;min-width:0}
+  header.top > .statusfold{order:3}
+  header.top > .iconbtn{order:4}
+  header.top > .dockwrap{order:5;flex:1 1 100%;display:flex !important;justify-content:center;padding:0}
+  header.top > .dockwrap > .dock{display:flex !important;max-width:100%}
+}
+
+/* R3 运行页主按钮：去掉蓝色厚底阴影，改成和整站一致的切角实心块 */
+#page-run .runactions .pacts .cta{
+  border-radius:0 !important;clip-path:polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px);
+  background:linear-gradient(180deg,#3C7BDD,#2A63BE) !important;color:#fff !important;box-shadow:none !important;
+  letter-spacing:3px;font-weight:900;transition:filter 140ms var(--ease),transform 90ms var(--ease);
+}
+#page-run .runactions .pacts .cta:hover:not(:disabled){background:linear-gradient(180deg,#3C7BDD,#2A63BE) !important;filter:brightness(1.1)}
+#page-run .runactions .pacts .cta:active:not(:disabled){transform:translateY(1px)}
+#page-run .runactions .pacts .cta:disabled{filter:grayscale(.35);opacity:.5}
+#page-run .runactions .pacts .sub{
+  border-radius:0 !important;clip-path:polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px);
+  background:var(--card2) !important;color:var(--ink2) !important;box-shadow:inset 0 0 0 1px var(--line) !important;
+  font-weight:800;transition:background 140ms var(--ease),color 140ms var(--ease);
+}
+#page-run .runactions .pacts .sub:hover{background:var(--card3) !important;color:var(--ink) !important}
+
+/* R4 矮窗口也显示“下一步”，压成一行，不再直接隐藏 */
+@media (max-height:950px){
+  #page-run .progcard .pnext{
+    display:flex;align-items:baseline;gap:10px;padding:7px 13px;margin:0;
+    background:var(--card2);box-shadow:inset 0 0 0 1px var(--line);
+    clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px);
+  }
+  #page-run .progcard .pnext .lab{flex:0 0 auto;margin:0}
+  #page-run .progcard .pnext .pnext-v{flex:0 1 auto;min-width:0;font-size:14px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #page-run .progcard .pnext p{flex:1 1 60px;min-width:0;margin:0;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+}
+
+/* R5 对话框识别没内容时整条折叠，有内容才展开 */
+#page-run .ocrpeek.empty{display:none}
+#page-run .ocrpeek:not(.empty){animation:cardIn .22s var(--ease) both}
+
+/* R6 深色主题：黑色区加一圈很淡的描边，和页面底色分开 */
+html[data-theme="dark"] #page-home .homehero,
+html[data-theme="dark"] #page-run .runhero{box-shadow:inset 0 0 0 1px rgba(255,255,255,.15) !important}
+
+/* R7 “查看当前配置”挪到立绘下方右对齐 */
+#page-run .rh-side{flex-wrap:wrap}
+#page-run .rh-link{position:static !important;flex:0 0 100%;text-align:right;margin-top:-6px;padding:0;inset:auto !important}
+
+/* v2.2 修正：禁用态别洗成灰白；窄屏导航保留文字 */
+#page-run .runactions .pacts .cta:disabled{filter:none;opacity:1}
+#page-run .rh-stage .psteps i.now{color:#12161C}
+@media (max-width:680px){
+  header.top > .dockwrap > .dock .dtab{padding:0 14px !important}
+  header.top > .dockwrap > .dock .dtab span{display:inline !important}
+}
+
+/* ===== 0.4.15-v2.3 减框：运行页去嵌套框/去掉多余线条；顶栏去掉一圈圈描边 ===== */
+
+/* ---- 1 顶栏：状态和三个图标改成无边框扁平按钮，只留图标和文字 ---- */
+header.top > .iconbtn{
+  background:transparent !important;box-shadow:none !important;color:var(--ink2) !important;
+  width:36px;height:36px;transition:background 140ms var(--ease),color 140ms var(--ease);
+}
+header.top > .iconbtn:hover{background:var(--card2) !important;color:var(--ink) !important}
+html[data-theme="dark"] header.top > .iconbtn:hover{background:rgba(255,255,255,.08) !important;color:#fff !important}
+header.top > .statusfold{
+  background:transparent !important;box-shadow:none !important;clip-path:none !important;
+  padding:0 8px !important;transition:opacity 140ms var(--ease);
+}
+header.top > .statusfold:hover{opacity:.78}
+html[data-theme="dark"] header.top > .statusfold{background:transparent !important;box-shadow:none !important}
+
+/* ---- 2 运行页黑色区：去掉统计上方/阶段上方/格子之间的分隔线，底部进度轨道不再是一条灰线 ---- */
+#page-run .rh-stats{border-top:0 !important;padding-top:0 !important;margin-top:10px}
+#page-run .rh-stats .rh-cell{border-right:0 !important}
+#page-run .rh-stage{border-top:0 !important;padding-top:0 !important;margin-top:2px}
+#page-run .rh-stage .psteps i{background:rgba(255,255,255,.06);box-shadow:none !important}
+#page-run .runhero .runbar{background:transparent !important;height:4px;margin-top:6px;box-shadow:none !important}
+#page-run .runhero .runbar i{display:block;height:100%;border-radius:0;transition:width .9s linear}
+
+/* ---- 3 运行页进度卡：不再一层框套一层框，整张卡只保留“正在做 / 下一步 / 识别 / 日志”的留白分区 ---- */
+#page-run .progcard{padding:16px 20px 12px}
+#page-run .progcard .pnow{
+  background:transparent !important;box-shadow:inset 3px 0 0 var(--pink) !important;
+  padding:2px 0 4px 14px !important;
+}
+#page-run .progcard .pnext{
+  display:flex;align-items:baseline;gap:10px;
+  background:transparent !important;box-shadow:none !important;clip-path:none !important;
+  padding:2px 0 2px 14px !important;margin:0;
+}
+#page-run .progcard .pnext .lab{flex:0 0 auto;margin:0}
+#page-run .progcard .pnext .pnext-v{flex:0 1 auto;min-width:0;font-size:15px;margin:0;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#page-run .progcard .pnext p{flex:1 1 60px;min-width:0;margin:0;font-size:11px;color:var(--ink3);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#page-run .progcard .ocrpeek{
+  background:transparent !important;box-shadow:none !important;
+  padding:2px 0 2px 14px !important;gap:8px;
+}
+#page-run .progcard .run-timeline{
+  background:transparent !important;box-shadow:none !important;
+  padding:6px 0 0 !important;margin-top:2px;
+}
+
+/* v2.3 补充：硬件下拉层内部也去框，三项之间只留间距，悬停浅底 */
+.top > .sbar.open{padding:6px;gap:2px}
+.top > .sbar.open .schip,
+html[data-theme="dark"] .top > .sbar.open .schip{
+  background:transparent !important;box-shadow:none !important;clip-path:none !important;
+  border-radius:8px !important;height:36px !important;padding:0 10px !important;
+  transition:background 130ms var(--ease);
+}
+.top > .sbar.open .schip:hover,
+html[data-theme="dark"] .top > .sbar.open .schip:hover{background:rgba(127,127,127,.12) !important}
+
+/* ===== 0.4.15-v3 面向普通用户：运行页重排（大白话状态 + 日志搬到主区域 + 高级项收起） ===== */
+
+/* 1 顶部状态文字：友好提示行大一点、亮一点 */
+#page-run .rh-headline .pjudge{font-size:12px;color:#C9D5E2;font-weight:600}
+#page-run .rh-headline .lab{font-size:10px;letter-spacing:1px}
+#page-run .rh-outcomes .rh-outcome-meta{color:#8EA0B3}
+
+/* 2 主区域：上面“现在/下一步”卡，下面实时日志卡占满剩余高度 */
+#page-run .runmain{gap:12px}
+#page-run .logmain{flex:1 1 auto;min-height:140px;display:flex;flex-direction:column;border-radius:var(--r-s);
+  background:var(--card);padding:12px 14px 10px;overflow:hidden}
+#page-run .logmain .plog-fallback,
+#page-run .logmain ul{flex:1 1 auto}
+#page-run .logmain li{font-size:12.5px;padding:5px 8px;gap:9px}
+#page-run .logmain .more{align-self:flex-start}
+#page-run .progcard{flex:0 0 auto}
+
+/* 3 右侧选项卡：半路续刷收进折叠条，只露两个开关 */
+#page-run .resume-fold summary{
+  list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;
+  font-size:12px;font-weight:800;color:var(--ink2);padding:2px 0;user-select:none;
+  transition:color 140ms var(--ease);
+}
+#page-run .resume-fold summary::-webkit-details-marker{display:none}
+#page-run .resume-fold summary:hover{color:var(--ink)}
+#page-run .resume-fold summary::after{
+  content:"▾";margin-left:auto;font-size:10px;color:var(--ink3);
+  transition:transform 180ms var(--ease);
+}
+#page-run .resume-fold[open] summary::after{transform:rotate(180deg)}
+#page-run .resume-fold[open] summary{margin-bottom:8px;color:var(--ink)}
+#page-run .resume-fold .row{display:none}
+#page-run .resume-fold + .swcard{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);gap:8px}
+#page-run .runoptions .swcard{gap:8px}
+#page-run .runoptions .swcard .sw{font-size:12px}
+
+/* 4 开始/控制卡：标题更口语化，主按钮更饱满，观察按钮低调一点 */
+#page-run .runactions-h b::before{margin-right:8px}
+#page-run .runactions .pacts{gap:8px}
+#page-run .runactions .pacts .cta{height:52px !important;font-size:16px !important;letter-spacing:4px}
+#page-run .runactions .pacts .sub{font-size:12.5px}
+
+/* 5 运行中时让“现在”的大字微微呼吸，表示在动 */
+#page-run .runhero.running .rh-headline .pstate{animation:stateBreath 2.6s ease-in-out infinite}
+@keyframes stateBreath{0%,100%{opacity:1}50%{opacity:.72}}
+@media (prefers-reduced-motion:reduce){
+  #page-run .runhero.running .rh-headline .pstate{animation:none}
+}
+
+/* 6 主页“开始刷”置灰时别像一块死灰：保留轮廓和可读字色 */
+.hs-btn:disabled{opacity:.55 !important;filter:saturate(.55)}
+
+/* v3 补充：右侧“小提示”卡，居中不抢戏 */
+#page-run .runtips{flex:0 0 auto;padding:12px 15px;display:flex;flex-direction:column;gap:6px}
+#page-run .runtips b{font-size:11.5px;font-weight:900;color:var(--ink2);letter-spacing:.4px}
+#page-run .runtips ul{display:flex;flex-direction:column;gap:5px;margin:0;padding:0;list-style:none}
+#page-run .runtips li{position:relative;padding-left:14px;font-size:11px;line-height:1.55;color:var(--ink3)}
+#page-run .runtips li::before{content:"";position:absolute;left:2px;top:.62em;width:5px;height:5px;background:var(--pink);transform:skewX(-14deg)}
+html[data-theme="dark"] #page-run .runtips li{color:#8EA0B3}
+
+/* ===== 0.4.15-v4：顶栏按钮可见性 + 大屏整体放大 ===== */
+
+/* ---- 1 顶栏右上：状态胶囊和三颗图标按钮在浅色下要有清晰轮廓 ---- */
+header.top > .iconbtn{
+  width:38px;height:38px;border-radius:0;
+  background:rgba(20,23,28,.05) !important;
+  box-shadow:inset 0 0 0 1.2px rgba(20,23,28,.14) !important;
+  color:var(--ink2) !important;
+  clip-path:polygon(7px 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%,0 7px);
+  transition:background 140ms var(--ease),color 140ms var(--ease),transform 90ms var(--ease);
+}
+header.top > .iconbtn:hover{background:var(--card2) !important;color:var(--ink) !important}
+header.top > .iconbtn:active{transform:translateY(1px)}
+header.top > .iconbtn .updot{box-shadow:0 0 0 2px var(--bg)}
+html[data-theme="dark"] header.top > .iconbtn{
+  background:rgba(255,255,255,.06) !important;
+  box-shadow:inset 0 0 0 1.2px rgba(255,255,255,.14) !important;
+  color:#D5DEE8 !important;
+}
+html[data-theme="dark"] header.top > .iconbtn:hover{background:rgba(255,255,255,.13) !important;color:#fff !important}
+
+header.top > .statusfold{
+  height:38px;padding:0 14px !important;opacity:1 !important;
+  clip-path:polygon(9px 0,100% 0,100% calc(100% - 9px),calc(100% - 9px) 100%,0 100%,0 9px) !important;
+  background:#FFF6E6 !important;
+  box-shadow:inset 0 0 0 1.5px rgba(206,136,20,.55) !important;
+  color:#8A5A0E !important;
+  transition:background 140ms var(--ease),transform 90ms var(--ease);
+}
+header.top > .statusfold i{background:#DF9A22;box-shadow:0 0 0 3px rgba(223,154,34,.16)}
+header.top > .statusfold b{font-size:12px !important;letter-spacing:1px !important}
+header.top > .statusfold span{font-size:11px !important;color:#A9731B !important;opacity:1 !important;font-weight:800}
+header.top > .statusfold::after{opacity:.8 !important}
+header.top > .statusfold:hover{background:#FFEED3 !important;opacity:1 !important}
+header.top > .statusfold:active{transform:translateY(1px)}
+header.top > #chipState.ok{background:#EAF7EE !important;box-shadow:inset 0 0 0 1.5px rgba(56,160,92,.55) !important;color:#236B3E !important}
+header.top > #chipState.ok i{background:#3FAE63;box-shadow:0 0 0 3px rgba(63,174,99,.16)}
+header.top > #chipState.ok span{color:#2C7A47 !important}
+header.top > #chipState.ok:hover{background:#DFF3E6 !important}
+header.top > #chipState.warn:hover{background:#FFEED3 !important}
+html[data-theme="dark"] header.top > .statusfold{
+  background:#1B222B !important;
+  box-shadow:inset 0 0 0 1.2px rgba(243,180,76,.42) !important;
+  color:#F3B44C !important;
+}
+html[data-theme="dark"] header.top > .statusfold span{color:#D9A85A !important}
+html[data-theme="dark"] header.top > #chipState.on{background:#EDF1F7 !important;color:#12161C !important;box-shadow:none !important}
+html[data-theme="dark"] header.top > #chipState.on span{color:#3B4756 !important}
+html[data-theme="dark"] header.top > #chipState.ok{background:#14251C !important;box-shadow:inset 0 0 0 1.2px rgba(62,213,152,.4) !important;color:#3ED598 !important}
+html[data-theme="dark"] header.top > #chipState.ok span{color:#7FD9B1 !important}
+
+/* ---- 2 运行页：按视口宽度放大，小窗维持原样，2K/全屏不再显小、显空 ---- */
+@media (min-width: 1360px){
+  #page-run .runhero{padding:clamp(18px,1.45vw,30px) clamp(24px,1.9vw,38px) clamp(14px,1.05vw,22px)}
+  #page-run .rh-headline{gap:8px 14px}
+  #page-run .rh-headline .lab{font-size:clamp(10px,.72vw,14px);letter-spacing:1.2px}
+  #page-run .rh-headline .pstate{font-size:clamp(30px,2.5vw,66px)}
+  #page-run .rh-headline .pjudge{font-size:clamp(12px,.9vw,17px);max-width:clamp(380px,42vw,900px)}
+  #page-run .rh-stats{margin-top:clamp(12px,.95vw,18px)}
+  #page-run .rh-stats .rh-cell{padding:0 clamp(10px,1vw,20px)}
+  #page-run .rh-stats .rh-cell span{font-size:clamp(10px,.74vw,14px)}
+  #page-run .rh-stats .rh-cell b{font-size:clamp(22px,1.8vw,48px)}
+  #page-run .rh-outcome b{font-size:clamp(14px,.95vw,19px)}
+  #page-run .rh-outcome i{font-size:clamp(10px,.72vw,13px)}
+  #page-run .rh-stagetime .lab{font-size:clamp(10px,.72vw,13px)}
+  #page-run .rh-stagetime b{font-size:clamp(20px,1.35vw,32px)}
+  #page-run .rh-runpct b{font-size:clamp(18px,1.3vw,30px)}
+  #page-run #runPctNote{font-size:clamp(10.5px,.75vw,14px)}
+  #page-run .progcard .psteps{gap:clamp(7px,.6vw,12px)}
+  #page-run .progcard .psteps i{font-size:clamp(10.5px,.8vw,15px);padding:clamp(9px,.8vw,15px) 4px clamp(8px,.7vw,13px)}
+  #page-run .rh-target b{font-size:clamp(26px,2.2vw,52px)}
+  #page-run .rh-target .rh-meta{font-size:clamp(10.5px,.8vw,15px)}
+  #page-run .rh-art img{width:clamp(150px,14vw,310px)}
+  #page-run .rh-link{font-size:clamp(11px,.8vw,14px)}
+
+  #page-run .runv2{gap:clamp(14px,1.05vw,22px)}
+  #page-run .runmain{gap:clamp(12px,.9vw,18px)}
+  #page-run .progcard{padding:clamp(16px,1.2vw,26px) clamp(20px,1.45vw,32px) clamp(12px,1vw,20px);gap:clamp(15px,1.1vw,22px)}
+  #page-run .progcard .pnow-v{font-size:clamp(23px,2.4vw,58px)}
+  #page-run .pnow-w{font-size:clamp(12.5px,.95vw,18px)}
+  #page-run .pnow-x{font-size:clamp(11px,.82vw,15px)}
+  #page-run .progcard .pnext .lab{font-size:clamp(10px,.72vw,13px)}
+  #page-run .progcard .pnext .pnext-v{font-size:clamp(15px,1.1vw,22px)}
+  #page-run .progcard #nextWhy{font-size:clamp(11px,.82vw,15px)}
+  #page-run .logmain{padding:clamp(12px,1vw,20px) clamp(14px,1.1vw,22px) clamp(10px,.8vw,16px)}
+  #page-run .logmain .lab{font-size:clamp(10px,.72vw,13px)}
+  #page-run .logmain li{font-size:clamp(12.5px,.95vw,17px);padding:clamp(5px,.42vw,8px) 8px;gap:9px}
+  #page-run .siderun{width:clamp(320px,23vw,470px);gap:clamp(10px,.8vw,16px)}
+  #page-run .runoptions .swcard .sw{font-size:clamp(12px,.85vw,15.5px)}
+  #page-run .resume-fold summary{font-size:clamp(12px,.85vw,15.5px);padding:clamp(2px,.35vw,6px) 0}
+  #page-run .runtips{padding:clamp(12px,.9vw,18px) clamp(15px,1.15vw,22px);gap:clamp(6px,.5vw,10px)}
+  #page-run .runtips b{font-size:clamp(11.5px,.85vw,15px)}
+  #page-run .runtips li{font-size:clamp(11px,.82vw,15px);padding-left:clamp(14px,1vw,18px)}
+  #page-run .runactions{padding:clamp(12px,1vw,20px)!important;gap:clamp(9px,.75vw,14px)}
+
+  #page-run .runactions-h b{font-size:clamp(13px,.95vw,17px)}
+  #page-run #runActionsHint{font-size:clamp(10.5px,.78vw,14px)}
+  #page-run .runactions .pacts .cta{height:clamp(52px,3.3vw,72px) !important;font-size:clamp(16px,1.1vw,23px) !important}
+  #page-run .runactions .pacts .sub{font-size:clamp(12.5px,.9vw,17px)}
+
+  /* 宝可梦页：标题、搜索、筛选、卡片同步放大 */
+  #page-plan .mh-l h1{font-size:clamp(31px,2vw,54px)}
+  #page-plan .mh-l p{font-size:clamp(12px,.85vw,16px)}
+  #page-plan .mh-r .search{width:clamp(230px,15vw,360px)}
+  #page-plan .mh-r .search input{height:clamp(38px,2.5vw,48px);font-size:clamp(12px,.85vw,15px)}
+  #page-plan .mh-filter b{padding:clamp(6px,.55vw,10px) clamp(11px,.9vw,18px);font-size:clamp(11px,.8vw,15px)}
+  #page-plan .monsgrid{grid-template-columns:repeat(auto-fill,minmax(min(190px,100%),1fr))!important;gap:clamp(14px,.9vw,22px)!important}
+  #page-plan .moncard{padding:clamp(18px,1.2vw,26px) 12px clamp(14px,1vw,20px)!important}
+  #page-plan .moncard .sprite{width:clamp(124px,6.4vw,176px)!important;height:clamp(124px,6.4vw,176px)!important}
+  #page-plan .moncard .sprite img{width:90%!important;height:90%!important}
+  #page-plan .moncard .mc-name{font-size:clamp(15.5px,1.05vw,22px)!important}
+  #page-plan .moncard .mc-no{font-size:clamp(10px,.7vw,13px)!important}
+  #page-plan .moncard .mc-stats{font-size:clamp(10.5px,.75vw,14.5px)!important;gap:clamp(11px,.8vw,16px)!important}
+
+  /* 主页：大数字、环、快捷图标随屏放大 */
+  #page-home .hh-runs b{font-size:clamp(48px,3.4vw,104px)}
+  #page-home .hh-stats .hh-cell b{font-size:clamp(22px,1.65vw,42px)}
+  #page-home .hh-k{font-size:clamp(9px,.72vw,14px)}
+  #page-home .hh-cell span{font-size:clamp(10px,.74vw,14px)}
+  #page-home .hh-cell em{font-size:clamp(9px,.68vw,13px)}
+  #page-home .hh-ring{width:clamp(104px,6vw,180px);height:clamp(104px,6vw,180px)}
+  #page-home .hq-av{width:clamp(42px,2.8vw,68px);height:clamp(42px,2.8vw,68px)}
+  #page-home .hq-av img{width:clamp(42px,2.8vw,68px);height:clamp(42px,2.8vw,68px)}
+  #page-home .hqitem b{font-size:clamp(10.5px,.78vw,15px)}
+  #page-home .hqitem>span:last-child{font-size:clamp(9px,.66vw,12.5px)}
+  #page-home .hs-btn{height:clamp(44px,2.7vw,62px);font-size:clamp(13px,.95vw,18px)}
+}
+
+/* ===== 0.4.15-v5：修复黑区/右栏错位 + 动效收敛（只借 ark-style 的动效规则：短、硬、无过冲；配色主题不动） ===== */
+:root{
+  --d-instant:50ms;--d-fast:200ms;--d-base:300ms;--d-slow:400ms;--d-slower:600ms;
+  --e-standard:ease;--e-emphasis:ease-in-out;--e-exit:ease-out;--e-linear:linear;
+  --shift:4px;--shift-lg:8px;
+}
+
+/* ---- 1 黑区对齐：中间内容撑满黑区高度，“重开 + 阶段进度”整组沉到黑区最底部 ---- */
+#page-run .runhero{align-items:stretch;padding-bottom:clamp(10px,.72vw,16px)}
+#page-run .rh-info > .rh-outcomes{margin-top:auto !important;padding-top:0 !important}
+#page-run .rh-side{align-self:center}
+#page-run .runhero .runbar{margin-top:clamp(4px,.35vw,7px)}
+
+/* ---- 2 动效令牌落地：交互统一 200ms ease；悬停只换色，不上浮、不放大、不加投影 ---- */
+.moncard,.curmon,.home-shot,.shotcard,.hqitem,.cta,.sub,.schip,.iconbtn,.sw i,.inp,.dtab{
+  transition-duration:var(--d-fast) !important;transition-timing-function:var(--e-standard) !important;
+}
+.moncard:hover,.curmon:hover,.shotcard:hover,.hqitem:hover{transform:none !important;box-shadow:inset 0 0 0 1px var(--edge) !important}
+#page-plan .moncard:hover{background:var(--card2)}
+#page-plan .moncard.is-shiny:hover{box-shadow:inset 0 0 0 2px var(--gold) !important}
+#page-home .home-shot:hover{transform:none !important;box-shadow:inset 0 0 0 1px var(--line) !important}
+.shotcard:hover{box-shadow:inset 0 0 0 1px var(--line) !important}
+.moncard:hover .sprite img,.shotcard:hover img,#page-home .home-shot:hover .home-shot-art img{transform:none !important}
+.moncard:active,.curmon:active,.home-shot:active,.shotcard:active{transform:translateY(1px) !important}
+.hqitem:active{transform:translateY(1px) !important}
+.float-btn:hover:not(:disabled){transform:none !important}
+
+/* ---- 3 去掉装饰性扫光和弹跳，只保留有信息量的状态呼吸，并把节奏放慢到 3.2–3.8s ---- */
+#page-home .homehero::before,#page-run .runhero::before{animation:none !important;opacity:0 !important}
+.view.on,.view.on .blk,.view.on .card{animation-duration:var(--d-base) !important}
+#page-home.on .homehero,#page-home.on .homegrid{animation-duration:var(--d-base) !important;animation-delay:0ms !important}
+.monsgrid .moncard{animation-duration:var(--d-base) !important}
+.settings-dialog{animation-duration:var(--d-base) !important}
+.progcard.live .pulse,.rec i{animation-duration:3.2s !important}
+#page-run .runhero.running .rh-headline .pstate{animation-duration:3.8s !important}
+#page-run .progcard.live .psteps i.now,#page-run .runhero.running .rh-stage .psteps i.now{animation-duration:3.8s !important}
+#page-run .progcard.live .runbar i::after{animation-duration:3.6s !important}
+.run-lamp i,body[data-state="run"] .schip.state i{animation-duration:3.2s !important}
+
+/* ---- 4 关键帧收敛：位移上限 8px，不放大、不回弹（同名后定义覆盖） ---- */
+@keyframes viewIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes pageIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes cardIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes mcIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes v2in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes popIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@keyframes bump{0%{opacity:1}50%{opacity:.55}100%{opacity:1}}
+@keyframes markPop{from{opacity:0}to{opacity:1}}
+@keyframes drawerIn{from{opacity:.6;transform:translateX(8px)}to{opacity:1;transform:none}}
+@keyframes settingsRise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes wizIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes dIn{from{opacity:.4;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes bubUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* ---- 5 系统开启“减少动态效果”时全部静止 ---- */
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important}
+}
+
+/* ===== 0.4.15-v12 开房方式不要猜：右上角状态下拉直接选 + 设置区明确反馈 ===== */
+.top > .sbar.open{min-width:460px}
+.modebox{
+  display:flex;flex-wrap:wrap;align-items:center;gap:8px;
+  padding:6px 8px 8px;margin-bottom:2px;border-bottom:1px solid var(--line);
+}
+.modebox .mh{font-size:11px;font-weight:800;color:var(--ink3);letter-spacing:.5px;white-space:nowrap}
+.modebox .seg{flex:1 1 auto;min-width:0}
+.modebox .seg b{flex:1 1 0;min-width:0;height:27px;padding:0 8px;font-size:11px;white-space:nowrap}
+.modebox em{flex:1 1 100%;font-style:normal;font-size:11px;font-weight:700;color:var(--ink2)}
+html[data-theme="dark"] .modebox{border-bottom-color:rgba(255,255,255,.09)}
+
+.modehint{
+  margin:8px 0 10px;padding:10px 12px;border-radius:10px;
+  background:var(--card2);box-shadow:inset 0 0 0 1px var(--line);
+  font-size:11.5px;line-height:1.65;color:var(--ink2);
+}
+.modehint>b{display:block;font-size:12px;color:var(--ink);margin-bottom:1px}
+.modehint p{margin:4px 0 0}
+.modehint p[hidden]{display:none}
+.modehint kbd{
+  display:inline-block;min-width:19px;padding:0 5px;border-radius:5px;
+  background:var(--ink);color:var(--card);font:800 10px/18px var(--f-num,"Bahnschrift",sans-serif);
+  text-align:center;box-shadow:0 1px 0 rgba(0,0,0,.25);
+}
+#hostLanHint{color:var(--ink)}
+#hostModeAuth{font-weight:700}
+#hostModeAuth.checking{color:#2D5B99}
+#hostModeAuth.ok{color:#2C7A47}
+#hostModeAuth.error{color:#A15C00}
+html[data-theme="dark"] #hostModeAuth.checking{color:#8FBEFF}
+html[data-theme="dark"] #hostModeAuth.ok{color:#7FE3A6}
+html[data-theme="dark"] #hostModeAuth.error{color:#F3B44C}
+
+/* 顶部状态：只用绿/黄/蓝，不用红色；“无法开始”用蓝色信息态，不再像报错红。 */
+header.top > #chipState.ok{background:#EAF7EE !important;box-shadow:inset 0 0 0 1.5px rgba(56,160,92,.55) !important;color:#236B3E !important}
+header.top > #chipState.ok i{background:#3FAE63;box-shadow:0 0 0 3px rgba(63,174,99,.16)}
+header.top > #chipState.ok span{color:#2C7A47 !important}
+header.top > #chipState.ok:hover{background:#DFF3E6 !important}
+header.top > #chipState.warn{background:#FFF6E6 !important;box-shadow:inset 0 0 0 1.5px rgba(206,136,20,.55) !important;color:#8A5A0E !important}
+header.top > #chipState.warn i{background:#DF9A22;box-shadow:0 0 0 3px rgba(223,154,34,.16)}
+header.top > #chipState.warn span{color:#A9731B !important}
+header.top > #chipState.warn:hover{background:#FFEED3 !important}
+header.top > #chipState.info{background:#EAF2FF !important;box-shadow:inset 0 0 0 1.5px rgba(46,95,163,.48) !important;color:#24508C !important}
+header.top > #chipState.info i{background:#3D7DD8;box-shadow:0 0 0 3px rgba(61,125,216,.16)}
+header.top > #chipState.info span{color:#2D5B99 !important}
+header.top > #chipState.info:hover{background:#DCEBFF !important}
+/* 防御：即使旧逻辑给顶部状态加了 bad/done，也不出现红色。 */
+header.top > #chipState.bad{background:#EAF2FF !important;box-shadow:inset 0 0 0 1.5px rgba(46,95,163,.48) !important;color:#24508C !important}
+header.top > #chipState.bad i{background:#3D7DD8;box-shadow:0 0 0 3px rgba(61,125,216,.16)}
+header.top > #chipState.bad span{color:#2D5B99 !important}
+header.top > #chipState.done{background:#EAF7EE !important;box-shadow:inset 0 0 0 1.5px rgba(56,160,92,.55) !important;color:#236B3E !important}
+header.top > #chipState.done i{background:#3FAE63;box-shadow:0 0 0 3px rgba(63,174,99,.16)}
+header.top > #chipState.done span{color:#2C7A47 !important}
+html[data-theme="dark"] header.top > #chipState.warn{background:#1B222B !important;box-shadow:inset 0 0 0 1.2px rgba(243,180,76,.42) !important;color:#F3B44C !important}
+html[data-theme="dark"] header.top > #chipState.warn span{color:#D9A85A !important}
+html[data-theme="dark"] header.top > #chipState.info,
+html[data-theme="dark"] header.top > #chipState.bad{background:#152235 !important;box-shadow:inset 0 0 0 1.2px rgba(111,168,255,.42) !important;color:#8FBEFF !important}
+html[data-theme="dark"] header.top > #chipState.info i,
+html[data-theme="dark"] header.top > #chipState.bad i{background:#6FA8FF;box-shadow:0 0 0 3px rgba(111,168,255,.16)}
+html[data-theme="dark"] header.top > #chipState.info span,
+html[data-theme="dark"] header.top > #chipState.bad span{color:#9CC5FF !important}
+html[data-theme="dark"] header.top > #chipState.ok,
+html[data-theme="dark"] header.top > #chipState.done{background:#14251C !important;box-shadow:inset 0 0 0 1.2px rgba(62,213,152,.4) !important;color:#3ED598 !important}
+html[data-theme="dark"] header.top > #chipState.ok span,
+html[data-theme="dark"] header.top > #chipState.done span{color:#7FD9B1 !important}
+/* 顶栏硬件小状态也不使用红色圆点（bad 兜底为黄色提醒）。 */
+.top > .sbar .schip.bad{color:#8A5A0E !important}
+.top > .sbar .schip.bad i{background:var(--amber) !important;box-shadow:0 0 0 3px var(--amber-l) !important}
+html[data-theme="dark"] .top > .sbar .schip.bad{color:#F3B44C !important}
+
+/* 运行页“已完成”用绿色，避免看起来像出错。 */
+#page-run #runPctNote.done{color:#7FE3A6 !important;font-weight:800}
+
+/* ===== 0.4.15-v13 开房方式：高对比大字 + 右侧权限/连接状态 + 等待 Switch 广播 ===== */
+#hostModeTop, #hostMode{
+  background:#E7EDF5 !important;
+  box-shadow:inset 0 0 0 1.5px rgba(23,46,74,.30), inset 0 1px 2px rgba(10,20,35,.08) !important;
+  padding:3px !important;border-radius:14px !important;
+}
+#hostModeTop b, #hostMode b{
+  color:#1D2A3C !important;font-size:13px !important;font-weight:900 !important;
+  height:34px !important;padding:0 13px !important;opacity:1 !important;
+  background:transparent !important;box-shadow:none !important;white-space:nowrap !important;
+}
+#hostModeTop b:hover, #hostMode b:hover{color:#0A1420 !important;background:rgba(23,94,168,.08) !important}
+#hostModeTop b.on, #hostMode b.on{
+  background:#175EA8 !important;color:#FFFFFF !important;
+  box-shadow:0 2px 0 rgba(7,35,70,.32), 0 5px 12px rgba(23,94,168,.28) !important;
+}
+html[data-theme="dark"] #hostModeTop, html[data-theme="dark"] #hostMode{
+  background:#0B1420 !important;
+  box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.26), inset 0 1px 3px rgba(0,0,0,.5) !important;
+}
+html[data-theme="dark"] #hostModeTop b, html[data-theme="dark"] #hostMode b{color:#DCE8F6 !important}
+html[data-theme="dark"] #hostModeTop b:hover, html[data-theme="dark"] #hostMode b:hover{color:#FFFFFF !important;background:rgba(111,168,255,.14) !important}
+html[data-theme="dark"] #hostModeTop b.on, html[data-theme="dark"] #hostMode b.on{
+  background:#4B8FE8 !important;color:#06101C !important;
+  box-shadow:0 2px 0 rgba(0,20,45,.5), 0 6px 14px rgba(75,143,232,.35) !important;
+}
+.fl.modefl{font-size:13px !important;font-weight:800 !important;color:var(--ink2) !important}
+.top > .sbar.open{min-width:540px !important}
+.modebox{gap:10px !important;padding:8px 10px 10px !important}
+.modebox .mh{font-size:13px !important;color:#1D2A3C !important;font-weight:900 !important;letter-spacing:0 !important}
+html[data-theme="dark"] .modebox .mh{color:#DCE8F6 !important}
+.modebox .seg{flex:1 1 auto !important}
+.modebox .seg b{font-size:13px !important;height:34px !important;padding:0 12px !important}
+.modebox em{font-size:12.5px !important;font-weight:800 !important;color:#334155 !important;line-height:1.55 !important}
+html[data-theme="dark"] .modebox em{color:#C7D8EC !important}
+
+.modehint{
+  display:grid !important;grid-template-columns:minmax(0,1fr) minmax(260px,320px) !important;
+  gap:18px !important;align-items:start !important;
+  margin:12px 0 !important;padding:16px 18px !important;border-radius:14px !important;
+  background:var(--card2) !important;box-shadow:inset 0 0 0 1.5px var(--line) !important;
+  font-size:13.5px !important;line-height:1.8 !important;color:#243247 !important;
+}
+html[data-theme="dark"] .modehint{color:#DCE8F6 !important;background:#111A26 !important}
+.modehint .mh-main{min-width:0}
+.modehint .mh-main > b{display:block;font-size:16.5px !important;line-height:1.35 !important;color:var(--ink) !important;margin:0 0 6px !important;letter-spacing:.2px}
+.modehint .mh-main p{margin:6px 0 0 !important;font-size:13.5px !important;line-height:1.8 !important}
+#hostModeTip{color:var(--ink2) !important;font-size:13px !important}
+#hostLanHint{color:var(--ink) !important}
+.mh-steps{margin:8px 0 2px !important;padding-left:22px !important;font-size:13px !important;line-height:1.8 !important;color:var(--ink) !important}
+.mh-steps li{margin:4px 0 !important;padding-left:2px !important}
+.modehint kbd{
+  font-size:12px !important;line-height:22px !important;min-width:24px !important;padding:0 7px !important;
+  border-radius:6px !important;background:#142235 !important;color:#FFFFFF !important;
+  box-shadow:0 1px 0 rgba(0,0,0,.3) !important;
+}
+html[data-theme="dark"] .modehint kbd{background:#EAF1FB !important;color:#0A1420 !important}
+.modehint [hidden]{display:none !important}
+.modehint .mh-side{
+  display:flex !important;flex-direction:column !important;gap:8px !important;min-width:0 !important;
+  padding:2px 0 2px 18px !important;border-left:1px solid var(--line) !important;
+}
+html[data-theme="dark"] .modehint .mh-side{border-left-color:rgba(255,255,255,.14) !important}
+.mh-status{display:grid !important;grid-template-columns:minmax(88px,auto) minmax(0,1fr) auto !important;align-items:center !important;gap:10px !important;padding:6px 0}
+.mh-status span{font-size:12.5px !important;font-weight:800 !important;color:#46566C !important;white-space:nowrap}
+html[data-theme="dark"] .mh-status span{color:#9FB3C9 !important}
+.mh-value{font-size:15px !important;font-weight:900 !important;line-height:1.35 !important;white-space:normal !important}
+.mh-value.ok{color:#167A3C !important}
+.mh-value.info{color:#1B5CA8 !important}
+.mh-value.warn{color:#9A5B00 !important}
+.mh-value.muted{color:#64748B !important}
+html[data-theme="dark"] .mh-value.ok{color:#7FE3A6 !important}
+html[data-theme="dark"] .mh-value.info{color:#8FBEFF !important}
+html[data-theme="dark"] .mh-value.warn{color:#FFC36B !important}
+html[data-theme="dark"] .mh-value.muted{color:#9FB3C9 !important}
+.modehint .mh-msg{font-size:12.5px !important;line-height:1.7 !important;margin:0 !important;color:var(--ink2) !important}
+#hostModeAuth{font-weight:800 !important}
+#hostModeAuth.checking{color:#1B5CA8 !important}
+#hostModeAuth.ok{color:#167A3C !important}
+#hostModeAuth.need_admin{color:#9A5B00 !important}
+#hostModeAuth.error{color:#9A5B00 !important}
+html[data-theme="dark"] #hostModeAuth.checking{color:#8FBEFF !important}
+html[data-theme="dark"] #hostModeAuth.ok{color:#7FE3A6 !important}
+html[data-theme="dark"] #hostModeAuth.need_admin{color:#FFC36B !important}
+html[data-theme="dark"] #hostModeAuth.error{color:#FFC36B !important}
+#btnLanPerm, #btnLanDiag{height:30px !important;padding:0 12px !important;font-size:12px !important;font-weight:800 !important;white-space:nowrap !important}
+html[data-theme="dark"] #btnLanPerm, html[data-theme="dark"] #btnLanDiag{
+  background:#1C2A3D !important;color:#E8F1FB !important;
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.32) !important;
+}
+html[data-theme="dark"] #btnLanPerm:hover, html[data-theme="dark"] #btnLanDiag:hover{
+  background:#263B54 !important;color:#FFFFFF !important;
+}
+#lanLinkNote{color:var(--ink2) !important}
+#lanDiagNote{padding:8px 10px;border-radius:9px;background:rgba(223,154,34,.12);color:#8A5A0E !important;font-weight:700}
+html[data-theme="dark"] #lanDiagNote{background:rgba(223,154,34,.16);color:#FFC36B !important}
+@media (max-width:1050px){
+  .modehint{grid-template-columns:1fr !important}
+  .modehint .mh-side{border-left:0 !important;border-top:1px solid var(--line) !important;padding-left:0 !important;padding-top:14px !important}
+}
+@media (max-width:700px){
+  .top > .sbar.open{min-width:0 !important;width:calc(100vw - 24px) !important;max-width:calc(100vw - 16px) !important}
+  .modebox .seg{flex-basis:100% !important}
+}
+
+/* ===== 0.4.15-v14 局域网模式组合键：一次发送 L + R + 左摇杆 ===== */
+#btnLanCombo{
+  display:inline-flex !important;align-items:center !important;justify-content:center !important;
+  height:40px !important;min-height:40px !important;padding:0 18px !important;margin-top:10px !important;
+  background:#175EA8 !important;color:#FFFFFF !important;
+  font-size:13px !important;font-weight:900 !important;letter-spacing:0 !important;
+  box-shadow:0 2px 0 rgba(7,35,70,.32),0 5px 12px rgba(23,94,168,.22) !important;
+}
+#btnLanCombo:hover{background:#0F4C8C !important;color:#FFFFFF !important}
+#btnLanCombo:disabled{background:var(--card3) !important;color:var(--ink3) !important;opacity:.6 !important;box-shadow:none !important;transform:none !important}
+html[data-theme="dark"] #btnLanCombo{background:#4B8FE8 !important;color:#06101C !important}
+html[data-theme="dark"] #btnLanCombo:hover{background:#6BA5F2 !important;color:#06101C !important}
+html[data-theme="dark"] #btnLanCombo:disabled{background:#172231 !important;color:#7E92A8 !important}
+.mh-combo-note{font-size:12px !important;line-height:1.65 !important;color:var(--ink3) !important;margin-top:6px !important}
+.banner.lanhint b{white-space:normal !important;line-height:1.5 !important}
+
+/* ===== v18 调试运行中：整颗按钮变色 + 旋转进度，仍然可点击取消 ===== */
+#btnDebugLan[data-running="1"]{
+  display:inline-flex !important;align-items:center !important;justify-content:center !important;
+  gap:8px !important;background:#C43A52 !important;color:#FFFFFF !important;
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.24),0 3px 0 rgba(104,21,37,.28),
+    0 5px 15px rgba(196,58,82,.28) !important;
+}
+#btnDebugLan[data-running="1"]:hover{background:#A92D44 !important;color:#FFFFFF !important}
+#btnDebugLan[data-running="1"]:active{transform:translateY(2px)}
+html[data-theme="dark"] #btnDebugLan[data-running="1"]{background:#D24B64 !important;color:#FFFFFF !important}
+html[data-theme="dark"] #btnDebugLan[data-running="1"]:hover{background:#E1667D !important;color:#17070B !important}
+#btnDebugLan[data-running="1"]::before{
+  content:"";flex:0 0 auto;width:13px;height:13px;border-radius:50%;
+  border:2px solid rgba(255,255,255,.40);border-top-color:#FFFFFF;border-right-color:#FFFFFF;
+  animation:spin .75s linear infinite;
+}
+html[data-theme="dark"] #btnDebugLan[data-running="1"]::before{
+  border-color:rgba(255,255,255,.45);border-top-color:#FFFFFF;border-right-color:#FFFFFF;
+}
+@media (prefers-reduced-motion:reduce){
+  #btnDebugLan[data-running="1"]::before{animation-duration:1.8s}
+}

@@ -21,12 +21,17 @@ import numpy as np
 from . import paths
 from . import settings as settings_mod
 from . import timing as timing_mod
+from . import lan_ui
 from .ocr import ITEM_SLOTS, LAIR_BOX, MOVE_ATTR_SLOTS, ROI, OcrReader, roi_label
 
 FLOW_KEYS = ("现在就出发", "选路", "战斗开始", "保存")
 BALL_NAMES = ("精灵球", "超级球", "高级球", "大师球", "狩猎球", "等级球", "月亮球", "诱饵球",
               "沉重球", "甜蜜球", "友友球", "梦境球", "速度球", "纪念球", "究极球", "豪华球",
-              "治愈球", "巢穴球", "重复球", "计时球", "先机球", "黑暗球", "潜水球", "捕网球", "快速球")
+              "治愈球", "巢穴球", "重复球", "计时球", "先机球", "黑暗球", "潜水球", "捕网球",
+              "快速球", "竞赛球", "贵重球", "公园球")
+# 球列表一圈最多有 BALL_NAMES 这么多种。留足余量：个别球名读空时继续往前扫，
+# 不能因为一个位置 OCR 失败就停下；只有整圈都读不到任何球名才安全停止。
+BALL_SCAN_MAX = 64
 BATTLE_KEYS = ("战斗", "战斗开始", "捕捉", "是否捕捉", "替换", "助威", "极巨准备", "使出")
 RESULT_KEYS = ("捉到", "冒险失败", "失去了踪影", "闪光")
 
@@ -131,6 +136,36 @@ class StopRequested(Exception):
     pass
 
 
+# 开房没有建立时最多尝试两次：第一次失败后自动清掉旧进程、重新开房；仍失败就安全停止。
+# 只约束“开房/匹配”这一小段，不放宽神兽闪光、未闪不带走等安全铁律。
+OPEN_ROOM_MAX_ATTEMPTS = 2
+
+# 游戏被恢复流程重启后，Switch 的本地模式会被游戏重置。若程序已经重新走到
+# 「正在等待连接」，而本机开房进程仍一条局域网广播都没收到，再等 180 秒只会
+# 让 Switch 报「因无人参加，活动已中止」。等 25 秒确认不是正常慢启动后直接
+# 安全停下，提示用户重新按 L + R + 左摇杆。只影响本地局域网开房，不碰板子开房，
+# 也不会自动导航 Switch 菜单或自动发送组合键。
+LAN_REENABLE_STOP_S = 25.0
+
+# 21 系列：游戏重启/调试时用视觉完成“X → 设置 → L+R+左摇杆 → 白框成功 → 回初始”。
+# 只从 21-1 无对话框基准进入；每一步都先识别再按键，绝不移动其他菜单项。
+LAN_INITIAL_TEMPLATE = "初始画面21"
+LAN_OPTION_TEMPLATE = "选项标题21"
+LAN_SUCCESS_TEMPLATE = "成功白框21"
+LAN_MENU_TIMEOUT = 6.0
+LAN_MENU_MOVE_TIMEOUT = 3.0
+LAN_OPTION_TIMEOUT = 8.0
+LAN_TOGGLE_FEEDBACK_TIMEOUT = 12.0
+LAN_PROGRESS_TIMEOUT = 35.0
+LAN_RETURN_TIMEOUT = 8.0
+
+# 采集断帧：普通循环超过 3 秒没有新帧就进入等待；按键前按采集模块的 1.2 秒新鲜度再确认。
+# 等待期间不识别、不按键、不自动停，采集恢复后自动继续。
+CAPTURE_STALE_WAIT = 3.0
+CAPTURE_PRESS_FRESH = 1.2
+CAPTURE_RECOVERY_POLL_S = 0.25
+
+
 class Engine:
     def __init__(self, capture, templates, pad, on_log: Callable[[str, str, dict], None] | None = None,
                  on_stat: Callable[[str, dict], None] | None = None,
@@ -166,10 +201,8 @@ class Engine:
         # 版本标记：改引擎后忘了重启是最常见的"改了没生效"。
         # 启动后搜引擎日志里有没有这一行，没有就说明跑的还是旧进程。
         # 2026-12-05：按用户要求，把本次全部改动 + 未做的待办逐条写进日志，便于直接转发。
-        for line in _CHANGELOG_V20261205D:
-            self.log("info", line)
-        for line in _CHANGELOG_V20261205E:
-            self.log("info", line)
+        # 启动只打一行版本摘要；完整改动清单保留在源码常量里，不再每次启动逐行写进日志
+        self.log("info", "========== ENGINE v20261205e 已启动（改动清单见源码 _CHANGELOG_V20261205*） ==========")
         # 底部对话采集（后台线程）：只看画面变化，静止且主循环空闲时才 OCR
         self.latest_dialog: dict[str, Any] = {}
         self._dlg_thread: threading.Thread | None = None
@@ -194,8 +227,16 @@ class Engine:
         self._take_fail = False
         self._settle_cursor_retry = False
         self._shiny_check_clear = False
-        # 结算页遇到采集断帧时，允许暂停识别超时等采集恢复；绝不把“没有画面”当成“神兽未闪”。
-        self._allow_capture_wait = False
+        # 开房故障单独计数：普通战斗失败仍按方案的重试规则走；开房连续失败最多自动重开一次。
+        self._room_failed = False
+        self._room_fail_streak = 0
+        # 本轮运行中是否由恢复流程重启过游戏。只用于 Lan 等不到广播时提前停手，
+        # 进入过房间后清除，避免后续被误判成“刚重启”。
+        self._game_restarted = False
+        # 采集断帧时引擎保持运行并原地等待；逻辑时钟冻结，恢复后接着走，不因超时自动停。
+        self._capture_waiting = False
+        self._capture_wait_total = 0.0
+        self._capture_wait_active_total = 0.0
         self.step_started = 0.0
         self._step_started_active = 0.0
         self.progress = 0.0
@@ -221,10 +262,14 @@ class Engine:
         self._timing_finished_at = 0.0
         self._timing_mismatch = False
         self._timing_resume = False
-        # 暂停不计入计时：用 active clock，而不是 time.time()。
+        # 暂停不计入计时：用 active clock，而不是 _now()。
         self._pause_started = 0.0
         self._paused_total = 0.0
-        self._dlg_enabled = bool((settings_mod.load().get("dialog") or {}).get("enabled", False))
+        dlg_cfg = settings_mod.load().get("dialog") or {}
+        _dlg_legacy = bool(dlg_cfg.get("enabled", False))
+        self._dlg_screenshot = bool(dlg_cfg.get("screenshot", _dlg_legacy))
+        self._dlg_log = bool(dlg_cfg.get("log", _dlg_legacy))
+        self._dlg_enabled = bool(self._dlg_screenshot or self._dlg_log)
         # 调试复盘：每次到达神兽判定详情页保存一张整页图（默认关；只写文件，不参与判定/按键）。
         self._boss_judge_shot = bool((settings_mod.load().get("debug") or {}).get("boss_judge_shot", False))
         # 本趟捕获到的宝可梦（按顺序，最后一个是神兽）：结算时用来数「有几只可以检查」
@@ -267,7 +312,9 @@ class Engine:
         self._guard_stop = False
         self._settle_cursor_retry = False
         self._shiny_check_clear = False
-        self._allow_capture_wait = False
+        self._capture_waiting = False
+        self._capture_wait_total = 0.0
+        self._capture_wait_active_total = 0.0
         self.trip_started = 0.0
         self.trip_ended = 0.0        # 停下时冻结用时，别让计时器一直走
         self.session_started = 0.0   # 本次「开始」的时间（总用时）
@@ -293,11 +340,14 @@ class Engine:
         return bool(self._thread and self._thread.is_alive())
 
     def status(self) -> dict[str, Any]:
-        now = time.time()
+        now = self._now()
         if self.state != self._state_seen:      # 阶段变了，重置阶段计时
+            prev_seen = self._state_seen
             self._state_seen = self.state
             # 暂停只是冻结时钟，不能把当前阶段已经用掉的时间清零。
-            if self.state != "已暂停":
+            # 采集等待是覆盖在阶段上的临时状态，进出都沿用原来的阶段计时。
+            wait_overlay = self.state == "等待采集恢复" or prev_seen == "等待采集恢复"
+            if self.state != "已暂停" and not wait_overlay:
                 self.stage_started = now
                 self._stage_ui_started_at = self._active_now() if self.running else 0.0
         active_now = self._active_now() if self.running else 0.0
@@ -317,7 +367,7 @@ class Engine:
             "state": self.state,
             "phase": self.phase,
             "stage_step": int(self.step) if self.running else -1,
-            "step_elapsed": round(time.time() - self.step_started, 1) if self.running and self.step_started else 0.0,
+            "step_elapsed": round(self._now() - self.step_started, 1) if self.running and self.step_started else 0.0,
             # 进度按“当前阶段已过时间”实时算，而不是只等下一次按键才更新
             "progress": round(self._display_progress_pct(), 1) if self.running else round(float(getattr(self, "progress", 0.0)), 1),
             "timing_state": self._timing_state(),
@@ -472,6 +522,8 @@ class Engine:
         self._take_fail = False
         self._guard_stop = False
         self._early_settle = False
+        self._room_failed = False
+        self._room_fail_streak = 0
         self._timing_reset()
         # 启动任务即读取历史阶段模型；不依赖本趟先学一次，也不依赖固定 seed。
         try:
@@ -484,7 +536,7 @@ class Engine:
         self.session_wins = 0
         self.session_fails = 0
         self.session_recoveries = 0
-        self.session_started = time.time()   # 本次「开始」的总用时起点
+        self.session_started = self._now()   # 本次「开始」的总用时起点
         self.session_ended = 0.0
         self.trip_started = 0.0
         self.trip_ended = 0.0
@@ -524,7 +576,7 @@ class Engine:
         # 避免新旧两个状态机同时按同一个手柄。
         if self._thread is not None and not self._thread.is_alive():
             self._thread = None
-        self.session_ended = time.time()
+        self.session_ended = self._now()
         self.state = "已停止"
 
     def request_finish(self) -> bool:
@@ -562,27 +614,115 @@ class Engine:
     # ---------- 基础等待 ----------
     def _check(self) -> None:
         self._track_step()
-        if not self._alive.is_set():
-            raise StopRequested
-        while self._paused.is_set():
+        while True:
             if not self._alive.is_set():
                 raise StopRequested
-            time.sleep(0.2)
-        # 画面卡死保护：采集子进程 read 阻塞时帧会停住，所有识图都拿不到新帧，
-        # 状态机会退化成「盲按 A」。宁可停下，也别在无人值守时乱按。
+            if self._paused.is_set():
+                time.sleep(0.2)
+                continue
+            # 没有新帧时保持线程存活并原地等待，不自动停止、不盲按；采集恢复后自动继续。
+            # 结算阶段会在 1.2 秒没有新鲜画面时主动进入同一个等待；这里负责兜住其它阶段。
+            if (not getattr(self, "_capture_waiting", False)
+                    and self._capture_unavailable(CAPTURE_STALE_WAIT)):
+                self._wait_for_capture_recovery("采集画面没有新帧")
+                continue
+            return
+
+    def _capture_unavailable(self, max_age: float) -> bool:
+        """当前采集是否没有可用新帧；没有 capture 的纯逻辑测试按“可用”处理。"""
+        cap = getattr(self, "capture", None)
+        if cap is None:
+            return False
         try:
-            if self.capture.stale() > 40 and not getattr(self, "_allow_capture_wait", False):
-                self.last_error = "采集画面停了 40 秒没有新帧，已停下（工具菜单里可以重连采集卡）"
-                self.log("error", self.last_error)
-                raise StopRequested
-        except AttributeError:
-            pass
+            if bool(getattr(cap, "nosignal", False)):
+                return True
+            return float(cap.stale()) > float(max_age)
+        except (AttributeError, TypeError, ValueError):
+            return False
+
+    def _now(self) -> float:
+        """可冻结的逻辑时钟：采集断帧等待的时长不计入任何阶段超时。"""
+        return time.time() - float(getattr(self, "_capture_wait_total", 0.0) or 0.0)
+
+    def _wait_for_capture_recovery(self, reason: str = "采集画面没有新帧") -> None:
+        """保持引擎运行并等待采集恢复；等待期间不识别、不按键、不触发自动停机。
+
+        进入时只记一条 warn，恢复时只记一条 info。等待时长会同时从 `_now()` 和 UI 的
+        active clock 里扣掉，采集恢复后原来那些阶段超时不会因为这段等待被一次性判过期。
+        """
+        if getattr(self, "_capture_waiting", False):
+            return
+        prev_state = str(getattr(self, "state", "") or "")
+        prev_phase = str(getattr(self, "phase", "") or "")
+
+        wait_wall_start = time.time()
+        wait_perf_start = time.perf_counter()
+        base_wait = float(getattr(self, "_capture_wait_total", 0.0) or 0.0)
+        base_wait_active = float(getattr(self, "_capture_wait_active_total", 0.0) or 0.0)
+        paused_event = getattr(self, "_paused", None)
+        alive_event = getattr(self, "_alive", None)
+        base_paused = float(getattr(self, "_paused_total", 0.0) or 0.0)
+
+        def is_alive() -> bool:
+            return bool(alive_event.is_set()) if alive_event is not None else True
+
+        def is_paused() -> bool:
+            return bool(paused_event.is_set()) if paused_event is not None else False
+
+        def sync_clocks() -> None:
+            now_wall = time.time()
+            self._capture_wait_total = base_wait + max(0.0, now_wall - wait_wall_start)
+            now_perf = time.perf_counter()
+            paused_since = max(
+                0.0, float(getattr(self, "_paused_total", 0.0) or 0.0) - base_paused
+            )
+            pause_started = float(getattr(self, "_pause_started", 0.0) or 0.0)
+            if is_paused() and pause_started:
+                paused_since += max(0.0, now_perf - pause_started)
+            self._capture_wait_active_total = base_wait_active + max(
+                0.0, now_perf - wait_perf_start - paused_since
+            )
+
+        self._capture_waiting = True
+        self.state = "等待采集恢复"
+        sync_clocks()
+        try:
+            stale = 0.0
+            try:
+                stale = max(0.0, float(self.capture.stale()))
+            except (AttributeError, TypeError, ValueError):
+                pass
+            self.log(
+                "warn",
+                f"{reason}（已约 {stale:.1f} 秒没有新帧）→ 保持运行，暂停识别与按键，等待采集恢复",
+            )
+            while True:
+                # 等待期间仍响应手动停止，但不调用 _check，避免递归进入这里。
+                if not is_alive():
+                    raise StopRequested
+                # 每次重新取帧，避免命中等待前的旧缓存；只有真正的新鲜画面才恢复。
+                self._frame_cache = None
+                self._frame_cache_at = 0.0
+                if self._frame() is not None:
+                    break
+                sync_clocks()
+                time.sleep(CAPTURE_RECOVERY_POLL_S)
+                sync_clocks()
+        finally:
+            sync_clocks()
+            self._capture_waiting = False
+
+        waited = max(0.0, time.time() - wait_wall_start)
+        self.state = "已暂停" if is_paused() else prev_state
+        self.phase = prev_phase
+        self.detail = f"采集画面已恢复，自动继续（等待约 {waited:.0f} 秒）"
+        self.log("info", f"采集画面已恢复（等待约 {waited:.0f} 秒）→ 自动继续")
 
     def _sleep(self, ms: int) -> None:
-        end = time.time() + ms / 1000.0
-        while time.time() < end:
+        end = self._now() + ms / 1000.0
+        while self._now() < end:
             self._check()
-            time.sleep(min(0.1, max(0.01, end - time.time())))
+            time.sleep(min(0.1, max(0.01, end - self._now())))
 
     def say(self, text: str) -> None:
         """界面“当前在等什么”的播报（同时写进日志）。"""
@@ -594,7 +734,9 @@ class Engine:
     # 单行、字大、常用于动画复杂背景上反复试探的 ROI：只跑识别模型，绕过昂贵的文字检测器。
     # 多行/宽区域/竖排/菜单布局（swap_opt、summary_panel、settle_title、route_prompt_wide、
     # dynamax_btn 等）仍走完整流水线，保持原有准确性和版式适配。
-    _OCR_REC_ONLY_ROIS = frozenset(("reward_title", "reward_next", "ball_name", "battle_escape"))
+    _OCR_REC_ONLY_ROIS = frozenset((
+        "reward_title", "reward_next", "ball_name", "battle_escape", "lan_option_title",
+    ))
 
     def _progress_group(self) -> tuple[str, str, str, str]:
         """返回 (boss, seed, config_hash, 日志文件路径)。按 boss/seed/配置 分组。"""
@@ -661,7 +803,7 @@ class Engine:
         if rough_started:
             frac = min(1.0, max(0.0, (self._active_now() - rough_started) / exp))
         else:
-            frac = 0.0 if not started else min(1.0, max(0.0, (time.time() - started) / exp))
+            frac = 0.0 if not started else min(1.0, max(0.0, (self._now() - started) / exp))
         pct = lo + frac * (hi - lo)
         if any(w in str(getattr(self, "phase", "")) for w in ("结算", "收尾")):
             pct = max(pct, 96.0)
@@ -687,7 +829,7 @@ class Engine:
         self.phase = "准备"
         self.step = 0
         self.detail = ""
-        self.step_started = time.time()
+        self.step_started = self._now()
         self._step_started_active = ui_started
         self.progress = 0.0
         self._progress_at = 0.0
@@ -695,10 +837,11 @@ class Engine:
 
     # ---------- 进度时间轴（只影响 UI，不影响控制） ----------
     def _active_now(self) -> float:
-        """不含暂停时间的单调时钟。"""
+        """不含暂停和采集等待时间的单调时钟（只影响 UI/进度）。"""
         now = time.perf_counter()
         paused_now = now - self._pause_started if self._paused.is_set() and self._pause_started else 0.0
-        return now - self._paused_total - paused_now
+        waited = float(getattr(self, "_capture_wait_active_total", 0.0) or 0.0)
+        return now - self._paused_total - paused_now - waited
 
     def _timing_state(self) -> str:
         if self.running:
@@ -855,7 +998,7 @@ class Engine:
 
     def _update_progress(self) -> None:
         """进度只在“距上次更新满 5 秒后的第一次操作”时重算，避免每帧抖动。"""
-        now = time.time()
+        now = self._now()
         if not self._progress_at or now - self._progress_at >= 5.0:
             self.progress = self._progress_pct()
             self._progress_at = now
@@ -880,7 +1023,7 @@ class Engine:
                 "phase": str(getattr(self, "phase", "")),
                 "action": str(action)[:120],
                 "progress": self._progress_pct(),
-                "step_elapsed": round(time.time() - (self.step_started or time.time()), 1),
+                "step_elapsed": round(self._now() - (self.step_started or self._now()), 1),
             }
             with open(path, "a", encoding="utf-8") as fh:
                 fh.write(_json.dumps(rec, ensure_ascii=False) + "\n")
@@ -889,7 +1032,7 @@ class Engine:
 
     def _track_step(self) -> None:
         """记录每次“进度段”切换：按 boss/seed/配置 分组写 JSONL，带时间戳和本段耗时。"""
-        now = time.time()
+        now = self._now()
         cur = int(getattr(self, "step", 0))
         prev = getattr(self, "_tracked_step", None)
         if prev is None:
@@ -946,7 +1089,7 @@ class Engine:
     def _frame(self) -> np.ndarray | None:
         # 0.12 秒内的取帧复用同一份：一次识别里会连续取好几帧，
         # 每帧拷贝 6MB 太浪费（OCR/模板都是只读）。
-        now = time.time()
+        now = self._now()
         if getattr(self, "_frame_cache", None) is not None and now - self._frame_cache_at < 0.12:
             return self._frame_cache
         # 只认新鲜帧：采集卡偶尔掉帧，用过期画面做判断会点错。
@@ -981,7 +1124,7 @@ class Engine:
         return {k: r.score for k, r in results.items()}
 
     def _hit(self, keys, threshold: float | None = None) -> tuple[str, float]:
-        self._last_activity = time.time()
+        self._last_activity = self._now()
         frame = self._frame()
         if frame is None:
             return "", 0.0
@@ -1002,10 +1145,10 @@ class Engine:
         confirm > 1 表示要连续这么多帧都命中才认——页面切换动画会产生
         只有一帧的假命中，靠连续帧过滤比抬高单帧阈值安全。
         """
-        deadline = time.time() + timeout
-        next_press = time.time() + fallback_every
+        deadline = self._now() + timeout
+        next_press = self._now() + fallback_every
         streak_key, streak = "", 0
-        while time.time() < deadline:
+        while self._now() < deadline:
             self._check()
             key, score = self._hit(keys)
             if key:
@@ -1017,9 +1160,9 @@ class Engine:
                     return key
             else:
                 streak_key, streak = "", 0
-            if fallback_key and fallback_every > 0 and time.time() >= next_press:
+            if fallback_key and fallback_every > 0 and self._now() >= next_press:
                 self.press(fallback_key, note="推进")
-                next_press = time.time() + fallback_every
+                next_press = self._now() + fallback_every
             time.sleep(poll)
         # 超时：把这几张标签当前的最高分报出来，能立刻看出是「没到页面」还是「模板不准」
         top = max(((k, v) for k, v in self.last_scores.items() if k in keys),
@@ -1054,15 +1197,15 @@ class Engine:
         return self.ocr.text(frame, ROI.get(roi), invert=invert)
 
     def _ocr_here(self, roi: str, keywords, invert: bool = False,
-                  auto_invert: bool = False) -> str:
-        self._last_activity = time.time()
+                  auto_invert: bool = False, force: bool = False) -> str:
+        self._last_activity = self._now()
         frame = self._frame()
         if frame is None:
             return ""
         # 画面没换 token 就复用上次结果：静态界面上不用每轮都跑 OCR
         key = (roi, tuple(keywords) if not isinstance(keywords, str) else keywords,
                invert, auto_invert, self._frame_tok)
-        if key == self._ocr_key:
+        if not force and key == self._ocr_key:
             return self._ocr_val
         info = self.ocr.probe(frame, ROI.get(roi), keywords, invert=invert,
                               auto_invert=auto_invert,
@@ -1080,9 +1223,9 @@ class Engine:
         超时是正常分支，不该在日志里刷一条警告。
         """
         need = self._confirm_frames if confirm is None else max(1, confirm)
-        deadline = time.time() + timeout
+        deadline = self._now() + timeout
         streak_key, streak = "", 0
-        while time.time() < deadline:
+        while self._now() < deadline:
             self._check()
             hit = self._ocr_here(roi, keywords)
             if hit:
@@ -1107,8 +1250,8 @@ class Engine:
 
     def _hit_gone(self, keys, timeout: float = 3.0) -> bool:
         """等这几块模板都消失（= 这一页真的过去了）。"""
-        end = time.time() + timeout
-        while time.time() < end:
+        end = self._now() + timeout
+        while self._now() < end:
             if not self._hit(keys)[0]:
                 return True
             self._sleep(250)
@@ -1116,8 +1259,8 @@ class Engine:
 
     def _ocr_gone(self, roi: str, keywords, timeout: float = 3.0) -> bool:
         """等某块 ROI 读不到这些词（= 这一页真的过去了）。"""
-        end = time.time() + timeout
-        while time.time() < end:
+        end = self._now() + timeout
+        while self._now() < end:
             if not self._ocr_here(roi, keywords):
                 return True
             self._sleep(250)
@@ -1127,10 +1270,10 @@ class Engine:
                    gap: float = 1.2, poll: float = 0.15, confirm: int | None = None) -> str:
         """等某块区域出现关键词；等的时候可以每 gap 秒按一次键推进对话。"""
         need = self._confirm_frames if confirm is None else max(1, confirm)
-        deadline = time.time() + timeout
-        next_press = time.time() + gap
+        deadline = self._now() + timeout
+        next_press = self._now() + gap
         streak_key, streak = "", 0
-        while time.time() < deadline:
+        while self._now() < deadline:
             self._check()
             hit = self._ocr_here(roi, keywords)
             if hit:
@@ -1141,9 +1284,9 @@ class Engine:
                     return hit
             else:
                 streak_key, streak = "", 0
-            if press and time.time() >= next_press:
+            if press and self._now() >= next_press:
                 self.press(press, note="推进", wait_ms=0)
-                next_press = time.time() + gap
+                next_press = self._now() + gap
             time.sleep(poll)
         self._see_miss(roi, keywords, self._last_see.get(roi, {}),
                        why=f"{timeout:.0f}s ")
@@ -1154,8 +1297,14 @@ class Engine:
         # 正常新一轮只能在用户明确调用 start() 后重新开始，start() 才会重置标记。
         if self._safety_stop or self._boss_shiny_hit:
             raise StopRequested
-        self._last_activity = time.time()
+        self._last_activity = self._now()
         self._check()
+        # 最后一道采集安全闸：没有新鲜画面时不发送任何按键，原地等采集恢复。
+        frame_getter = getattr(self, "_frame", None)
+        if (getattr(self, "capture", None) is not None
+                and callable(frame_getter) and frame_getter() is None):
+            self._wait_for_capture_recovery("按键前没有新鲜画面")
+            self._check()
         if self._single_step:
             self._gate.clear()
             self.state = f"{self._current_stage_name()}·单步等待：{buttons}" + (f"（{note}）" if note else "")
@@ -1181,8 +1330,8 @@ class Engine:
         return _dlg_norm((self.latest_dialog or {}).get("text") or "")
 
     def _wait_dialog_text(self, words, timeout: float) -> bool:
-        end = time.time() + timeout
-        while time.time() < end:
+        end = self._now() + timeout
+        while self._now() < end:
             t = self._dialog_text()
             if any(w in t for w in words):
                 return True
@@ -1193,8 +1342,8 @@ class Engine:
         """稳健按键：按一次，等对话框换句；换句了返回 True，超时返回 False（不重按）。"""
         prev = self._dlg_seq
         self.press(key, note=note, wait_ms=250)
-        end = time.time() + timeout
-        while time.time() < end:
+        end = self._now() + timeout
+        while self._now() < end:
             self._check()
             if self._dlg_seq != prev:
                 return True
@@ -1210,9 +1359,9 @@ class Engine:
         """
         prev = self._dlg_seq
         self.press(key, note=note, wait_ms=200)
-        end = time.time() + timeout
+        end = self._now() + timeout
         n = 0
-        while time.time() < end:
+        while self._now() < end:
             self._check()
             if self._dlg_seq != prev:
                 return True
@@ -1229,8 +1378,8 @@ class Engine:
         return lambda: bool(self._ocr_here(roi, keywords, invert=invert))
 
     def _await(self, cond: Callable[[], bool], timeout: float, poll_ms: int = 150) -> bool:
-        end = time.time() + timeout
-        while time.time() < end:
+        end = self._now() + timeout
+        while self._now() < end:
             self._check()
             if cond():
                 return True
@@ -1238,8 +1387,8 @@ class Engine:
         return False
 
     def _await_gone(self, cond: Callable[[], bool], timeout: float, poll_ms: int = 150) -> bool:
-        end = time.time() + timeout
-        while time.time() < end:
+        end = self._now() + timeout
+        while self._now() < end:
             self._check()
             if not cond():
                 return True
@@ -1252,16 +1401,16 @@ class Engine:
         按键前先等这一下，专治「动画没播完就按」。注意光标闪烁、血条抖动
         会被 32 倍下采样抹平，所以小动画不会被误判成"还在变"。
         """
-        end = time.time() + timeout
+        end = self._now() + timeout
         tok = self._frame_tok
-        last_change = time.time()
-        while time.time() < end:
+        last_change = self._now()
+        while self._now() < end:
             self._check()
             self._frame()          # 触发 token 更新
             if self._frame_tok != tok:
                 tok = self._frame_tok
-                last_change = time.time()
-            elif (time.time() - last_change) * 1000.0 >= quiet_ms:
+                last_change = self._now()
+            elif (self._now() - last_change) * 1000.0 >= quiet_ms:
                 return True
             self._sleep(60)
         return False
@@ -1384,6 +1533,24 @@ class Engine:
                     continue
                 if not ok:
                     self._timing_fail()
+                    # 开房没建立（启动失败 / 等待中开房进程退出 / 180 秒仍未进房）允许自动
+                    # 重开一次；旧房间必须先由 app._ensure_host 清掉，不能拿残留进程接着等。
+                    if self._room_failed:
+                        self._room_fail_streak += 1
+                        if self._room_fail_streak >= OPEN_ROOM_MAX_ATTEMPTS:
+                            last = str(self.last_error or "开房未成功")
+                            self.last_error = (
+                                f"连续 {self._room_fail_streak} 次开房失败，已安全停止，不再继续空转。"
+                                f"最后一次原因：{last}"
+                            )
+                            unexpected_reason = self.last_error
+                            self.log("error", self.last_error)
+                            break
+                        self.log(
+                            "warn",
+                            f"本趟开房失败（第 {self._room_fail_streak} 次）→ 结束旧房间，"
+                            "自动重新开房再试",
+                        )
                     # 战斗异常结束但画面已经是「捉到宝可梦了」：先按结算页检查闪光，
                     # 不能直接“不带走”离开，否则列表里的闪会被静默丢掉。
                     if getattr(self, "_early_settle", False) and self._trip_catches:
@@ -1413,7 +1580,7 @@ class Engine:
                     try:
                         if not self._stage_restart(90):
                             self._safety_stop = True
-                            self.last_error = ("战斗失败后收尾没推进到洞口，已停下；"
+                            self.last_error = ("上一趟失败后收尾没推进到洞口，已停下；"
                                                "不允许下一趟在替换页/结算列表上按 A")
                             self.log("error", self.last_error)
                             raise StopRequested
@@ -1421,7 +1588,7 @@ class Engine:
                         raise
                     except Exception as exc:  # noqa: BLE001
                         self._safety_stop = True
-                        self.last_error = f"战斗失败后收尾异常：{exc}"
+                        self.last_error = f"上一趟失败后收尾异常：{exc}"
                         self.log("error", self.last_error)
                         raise StopRequested
                 self.trips += 1
@@ -1470,7 +1637,7 @@ class Engine:
             unexpected_reason = str(exc) or "状态机异常"
             self.log("error", f"状态机异常：{exc}")
         finally:
-            self.trip_ended = time.time()
+            self.trip_ended = self._now()
             self._finish_requested = False
             self.state = "空闲"
             # 兜底提醒：自动化异常/安全/保护停止后，没有在 _run 内成功重开游戏继续才发。
@@ -1488,7 +1655,8 @@ class Engine:
     def _one_adventure(self, profile: dict[str, Any]) -> bool:
         """一趟 = ⓪ 进洞 → ① 开房入房 → ② 选租借 → ③④⑤⑥ 三批循环 → ⑦⑧ 神兽与结算"""
         self._door_missed = False
-        self.trip_started = time.time()
+        self._room_failed = False
+        self.trip_started = self._now()
         self._timing_reset()
         ui_started = self._active_now()
         self._ui_clock_started_at = ui_started
@@ -1499,7 +1667,7 @@ class Engine:
         self._trip_catches = []
         self._notified = set()
         self._early_settle = False
-        self.step_started = time.time()
+        self.step_started = self._now()
         self._step_started_active = self._active_now()
         self.progress = 0.0
         self._progress_at = 0.0
@@ -1536,8 +1704,15 @@ class Engine:
             self._door_missed = True
             return False
         if not self._stage_open_room():
+            self._room_failed = True
             self._door_missed = True
             return False
+        # 成功进入房间才清掉开房失败计数；普通战斗失败不会重置它，避免反复开关房无限循环。
+        # 首次失败→恢复→新开房成功后清掉上次错误，界面不能一直挂着过期告警。
+        if self._room_fail_streak:
+            self.log("info", "开房自动重开成功：已进入新房间")
+            self.last_error = ""
+        self._room_fail_streak = 0
         self._timing_mark("prep.room", "开房/匹配完成")
         self._pick_rental(profile)
         self._timing_mark("prep.rental", "选择租借")
@@ -1671,9 +1846,9 @@ class Engine:
 
     def _confirm_target_selected(self, timeout: float = 0.9) -> bool | None:
         """按完 ↑ 后等画面更新，再确认「不指定」那行到底有没有变黑。"""
-        end = time.time() + timeout
+        end = self._now() + timeout
         last: bool | None = None
-        while time.time() < end:
+        while self._now() < end:
             last = self._target_row_selected()
             if last is not None:
                 return last
@@ -1710,7 +1885,7 @@ class Engine:
         last_change = 0.0
         last_done = None
         stage = ""
-        stage_t = time.time()
+        stage_t = self._now()
         while not self._dlg_stop.is_set():
             try:
                 time.sleep(0.2)
@@ -1722,7 +1897,7 @@ class Engine:
                 if frame is None:
                     continue
                 if self.state != stage:
-                    stage, stage_t = self.state, time.time()
+                    stage, stage_t = self.state, self._now()
                 fh, fw = frame.shape[:2]
                 kx, ky = fw / 1920.0, fh / 1080.0
                 x, y, w, h = ROI["dialog_band"]
@@ -1732,17 +1907,17 @@ class Engine:
                     continue
                 small = band[::8, ::8].astype(np.int16)
                 if last_small is None or small.shape != last_small.shape:
-                    last_small, last_change = small, time.time()
+                    last_small, last_change = small, self._now()
                     continue
                 if float(np.abs(small - last_small).mean()) > 3.0:
-                    last_small, last_change = small, time.time()
+                    last_small, last_change = small, self._now()
                     continue
-                if time.time() - last_change < 0.4:
+                if self._now() - last_change < 0.4:
                     continue
                 if last_done is not None and last_done.shape == small.shape \
                         and float(np.abs(small - last_done).mean()) < 2.0:
                     continue
-                if time.time() - self._last_activity < 0.2:
+                if self._now() - self._last_activity < 0.2:
                     continue
 
                 kind, box = dialog_frame(band)
@@ -1781,10 +1956,17 @@ class Engine:
             except Exception:  # noqa: BLE001
                 time.sleep(0.5)
 
-    def set_dialog_capture(self, on: bool) -> None:
-        """打开/关闭底部对话采集（截图 + JSONL）。关闭时不写任何文件、不 OCR。"""
-        self._dlg_enabled = bool(on)
-        if not on:
+    def set_dialog_capture(self, screenshot: bool = False, log: bool | None = None) -> None:
+        """分别开关对话截图 / JSONL 日志；两个都关时不 OCR、不写任何文件。
+
+        旧调用 set_dialog_capture(on) 保持兼容：只给一个参数时等同于截图和日志一起开/关。
+        """
+        if log is None:
+            log = screenshot
+        self._dlg_screenshot = bool(screenshot)
+        self._dlg_log = bool(log)
+        self._dlg_enabled = bool(self._dlg_screenshot or self._dlg_log)
+        if not self._dlg_enabled:
             self.latest_dialog = {}
 
     def set_boss_judge_shot(self, on: bool) -> None:
@@ -1804,8 +1986,10 @@ class Engine:
             pass
 
     def _dialog_record(self, text: str, style: str, band, sim: float, stage_t: float) -> None:
-        """真正收一条：存图（文件名带识别文字）+ 写 JSONL + 更新界面显示。"""
-        now = time.time()
+        """真正收一条：按两个独立开关决定存图、写 JSONL，并更新界面显示。"""
+        if not (self._dlg_screenshot or self._dlg_log):
+            return
+        now = self._now()
         dt = (now - self._dlg_last_t) if self._dlg_last_t else 0.0
         self._dlg_last_t = now
         self._dlg_seq += 1
@@ -1813,33 +1997,35 @@ class Engine:
         # 文件名里的文字最多取 40 字（原来 14 字会把长句截断；JSONL 里始终是全文）
         safe = re.sub(r"[^0-9A-Za-z\u4e00-\u9fa5]+", "", text.replace("\n", ""))[:40]
         img = ""
-        try:
-            import cv2
-            d = self._dialog_dir()
-            d.mkdir(parents=True, exist_ok=True)
-            base = f"{time.strftime('%H%M%S')}_{self.trips + 1}_{self._dlg_seq:03d}"
-            img = f"{base}_{safe}.jpg" if safe else f"{base}.jpg"
-            ok, buf = cv2.imencode(".jpg", band, [int(cv2.IMWRITE_JPEG_QUALITY), 78])
-            if ok:
-                (d / img).write_bytes(buf.tobytes())
-            else:
+        if self._dlg_screenshot:
+            try:
+                import cv2
+                d = self._dialog_dir()
+                d.mkdir(parents=True, exist_ok=True)
+                base = f"{time.strftime('%H%M%S')}_{self.trips + 1}_{self._dlg_seq:03d}"
+                img = f"{base}_{safe}.jpg" if safe else f"{base}.jpg"
+                ok, buf = cv2.imencode(".jpg", band, [int(cv2.IMWRITE_JPEG_QUALITY), 78])
+                if ok:
+                    (d / img).write_bytes(buf.tobytes())
+                else:
+                    img = ""
+            except Exception:  # noqa: BLE001
                 img = ""
-        except Exception:  # noqa: BLE001
-            img = ""
-        self._dialog_append({
-            "t": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "dt": round(dt, 1),
-            "dt_stage": round(now - stage_t, 1),
-            "kind": "dialog",
-            "trip": self.trips + 1,
-            "species": prof.get("species"),
-            "seed": prof.get("seed") or "",
-            "stage": self.state,
-            "style": style,
-            "text": text,
-            "img": img,
-            "sim": sim,
-        })
+        if self._dlg_log:
+            self._dialog_append({
+                "t": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "dt": round(dt, 1),
+                "dt_stage": round(now - stage_t, 1),
+                "kind": "dialog",
+                "trip": self.trips + 1,
+                "species": prof.get("species"),
+                "seed": prof.get("seed") or "",
+                "stage": self.state,
+                "style": style,
+                "text": text,
+                "img": img,
+                "sim": sim,
+            })
         self.latest_dialog = {"text": text, "style": style, "t": time.strftime("%H:%M:%S"),
                               "dt": round(dt, 1), "stage": self.state, "kind": "dialog"}
 
@@ -1848,10 +2034,12 @@ class Engine:
         if not self._dlg_last_norm:
             return
         self._dlg_last_norm = ""
-        now = time.time()
+        now = self._now()
         dt = (now - self._dlg_last_t) if self._dlg_last_t else 0.0
         self._dlg_last_t = now
         prof = self.profile or {}
+        if not self._dlg_log:
+            return
         self._dialog_append({
             "t": time.strftime("%Y-%m-%d %H:%M:%S"),
             "dt": round(dt, 1),
@@ -1903,14 +2091,14 @@ class Engine:
         self.log("info", "【⓪ 进洞】A 推进对话 → 目标列表选「不指定」→ 存档 → 匹配界面")
         self.say("进洞：一路按 A 推进对话中…")
 
-        deadline = time.time() + timeout
+        deadline = self._now() + timeout
         presses = 0
         picks = 0
         blind_menu = 0
         blind_menu_start = 0.0
         said_save = False
         tick = 0
-        while time.time() < deadline:
+        while self._now() < deadline:
             self._check()
             # 游戏其实已经在战斗里（上一趟被中断、没退回洞口）：
             # 进洞模式绝不能在这里按 A（会开指令菜单/选宝可梦），直接停。
@@ -1992,9 +2180,9 @@ class Engine:
                 # 白块在但字没读出来：不能再按 A（可能是洞口菜单/目标列表，按错就退出或选错神兽）。
                 # 连续 15 帧都读不出就停下并写清原因，比无限空等或乱按都好。
                 if not blind_menu:
-                    blind_menu_start = time.time()
+                    blind_menu_start = self._now()
                 blind_menu += 1
-                waited = time.time() - blind_menu_start
+                waited = self._now() - blind_menu_start
                 # 联机等待画面有时要等主机/对方 1~2 分钟，不能 50 秒就判失败。
                 if waited >= 180:
                     self.last_error = "右下菜单连续 180 秒认不出文字（匹配界面/洞口菜单/目标列表），已停下"
@@ -2062,33 +2250,43 @@ class Engine:
 
         # 状态循环：三种状态都可能出现，无论从哪一步进来都能接住
         # 游戏本身的匹配倒计时约 2 分钟，这里等 180 秒，别在匹配中途放弃
-        deadline = time.time() + 180
-        t0 = time.time()
+        deadline = self._now() + 180
+        t0 = self._now()
         tried_join = 0        # 按过多少次「大家一起挑战」
         stale = 0             # 按了但画面没走的次数
         unknown = 0
         waiting_seen = False
+        lan_reset_wait = 0.0  # 游戏重启后，本地局域网一直等不到广播的起点
         menu_since: float | None = None   # 首次看到匹配菜单的时刻（用于静置确认）
-        while time.time() < deadline:
+        while self._now() < deadline:
             self._check()
             screen = self._match_screen_state()
             if screen != "menu":
                 menu_since = None
-            # 开房进程如果已经退出（典型：COM5 被重复的手柄服务/残留进程占用），
-            # 匹配界面只会一直“正在等待连接”。别干等 180 秒，直接停并说明原因。
-            if screen == "waiting" and time.time() - t0 > 15 and self.host_status:
+            if screen != "waiting":
+                lan_reset_wait = 0.0
+            # 开房进程如果在等待中退出，房间就不会出现。不要把它误报成“开房板异常”：
+            # 上游脚本可能只是等控制台 300 秒超时后正常退出（返回码 0）。本趟按开房
+            # 失败返回，交给 _run 自动开新房重试一次；不能在这里继续空等，也不能乱按键。
+            if screen == "waiting" and self._now() - t0 > 15 and self.host_status:
                 try:
                     hs = self.host_status() or {}
-                    if not hs.get("running") and not hs.get("ok"):
-                        err = str(hs.get("error") or "")
-                        self.last_error = ("开房进程已退出，房间不会出现（匹配界面会一直等待连接）。"
-                                           + ("原因：" + err if err else "开房板状态异常：先重试；仍失败就重新插拔开房板并确认串口"))
-                        self.log("error", self.last_error)
-                        raise StopRequested
-                except StopRequested:
-                    raise
                 except Exception:  # noqa: BLE001
-                    pass
+                    hs = {}
+                if hs and not hs.get("running") and not hs.get("ok"):
+                    err = str(hs.get("error") or "").strip()
+                    if err:
+                        why = f"原因：{err}"
+                    else:
+                        code = hs.get("exit_code")
+                        why = ("开房程序正常退出但没有建立房间"
+                               + (f"（返回码 {code}，通常是等待控制台加入超时）" if code is not None
+                                  else "，没有记录错误"))
+                    self.last_error = (
+                        f"开房失败：{why}。本趟没有进入房间；程序会结束旧进程并自动重新开房一次。"
+                    )
+                    self.log("warn", self.last_error)
+                    return False
             if screen == "room":
                 unknown = 0
                 self.log("info", "→ 已在房间内，按 A 准备")
@@ -2103,6 +2301,7 @@ class Engine:
                 # 而不是压缩游戏自己的加载时间。
                 if self._wait_ocr("rental_title", ("按顺序选择",), 10.0, quiet=True):
                     self.log("info", "→ 已进入选租借页")
+                    self._game_restarted = False
                     return True
                 self.log("see", "按了准备就绪但还没进选租借（按钮可能还是灰的），继续等")
                 continue
@@ -2114,12 +2313,12 @@ class Engine:
                     # 等上一下按键的转场和采集延迟彻底过去；若已进入等待画面，
                     # 下一次识别会走 waiting 分支，只等待、绝不追加 A。
                     if menu_since is None:
-                        menu_since = time.time()
+                        menu_since = self._now()
                         self.log("see", "看到「大家一起挑战」菜单 → 先等画面稳定，不抢按 A")
                         self.say("匹配菜单出现，先等上一下按键的画面稳定…")
                         self._sleep(250)
                         continue
-                    if time.time() - menu_since < 1.6:
+                    if self._now() - menu_since < 1.6:
                         self._sleep(200)
                         continue
                 # 按过一次后画面还停在这儿，说明那一下没生效（按键丢包 / 还在转场），
@@ -2151,8 +2350,8 @@ class Engine:
                 # 却直接进了选租借，说明被选成了「发起单人挑战」——立刻停下，
                 # 不然就白打一整趟单人。
                 ok_room = False
-                end = time.time() + 5
-                while time.time() < end:
+                end = self._now() + 5
+                while self._now() < end:
                     self._check()
                     if self._match_screen_state() in ("room", "waiting"):
                         ok_room = True
@@ -2170,6 +2369,30 @@ class Engine:
                     waiting_seen = True
                     self.log("see", "对话框「正在等待连接」→ 匹配等待中，只观察、绝不按 A")
                     self.say("匹配中，等队友…（只观察，不按键）")
+                if getattr(self, "_game_restarted", False):
+                    if lan_reset_wait <= 0.0:
+                        lan_reset_wait = self._now()
+                    hs = {}
+                    probe = getattr(self, "host_status", None)
+                    if probe:
+                        try:
+                            hs = probe() or {}
+                        except Exception:  # noqa: BLE001
+                            hs = {}
+                    # 只有在真正的本地 LAN 进程中等不到广播才早停；板子开房和已收到
+                    # 广播但正常转场的慢画面都保持原来的等待逻辑。
+                    if (hs.get("running") and hs.get("process_use_lan")
+                            and not hs.get("lan_broadcast_seen")
+                            and self._now() - lan_reset_wait >= LAN_REENABLE_STOP_S):
+                        self.last_error = (
+                            "游戏重启后本地模式会被重置：开房进程等了 "
+                            f"{LAN_REENABLE_STOP_S:.0f} 秒仍没收到 Switch 局域网广播，"
+                            "已安全停止，不再空等。请先把 Switch 停在游戏内「设置」界面，"
+                            "按 L + R + 按下左摇杆；看到本地模式已开启的提示后，"
+                            "再回「极巨大冒险」联机界面点开始。"
+                        )
+                        self.log("error", self.last_error)
+                        raise StopRequested
                 # 400ms 一轮：匹配画面是静止的，OCR 走缓存几乎不耗时；
                 # 原来的 1200ms 会让「准备就绪！」亮起后还要再等一两秒才被发现。
                 self._sleep(400)
@@ -2219,8 +2442,22 @@ class Engine:
                 self.log("warn", f"当前界面既不是匹配界面也不是房间（第 {unknown} 次），继续等（不会乱按键）")
             self._sleep(700)
 
-        self.log("error", "180 秒内没认出任何匹配界面/房间的选项。"
-                          "请把游戏停在「极巨大冒险」的匹配界面（右下角有「大家一起挑战！」）再开始。")
+        if waiting_seen:
+            self.last_error = (
+                "开房超时：等待控制台加入房间超过 180 秒，房间没有建立。"
+                "这不是没认出菜单；程序会结束旧开房进程并重新开房一次。"
+            )
+        elif tried_join:
+            self.last_error = (
+                "开房超时：按了「大家一起挑战」后 180 秒内仍未进入房间或选租借页。"
+                "程序会重新开房一次；若反复出现请检查开房板和游戏本地联机状态。"
+            )
+        else:
+            self.last_error = (
+                "开房超时：180 秒内没认出任何匹配界面/房间选项。"
+                "请把游戏停在「极巨大冒险」的匹配界面（右下角有「大家一起挑战！」）再开始。"
+            )
+        self.log("error", self.last_error)
         return False
 
     def _pick_rental(self, profile: dict[str, Any]) -> None:
@@ -2252,9 +2489,9 @@ class Engine:
 
         # 2) 等轮到自己：右上角横幅「<昵称>选择中」
         mine = False
-        t0 = time.time()
+        t0 = self._now()
         banner = ""
-        while time.time() - t0 < RENTAL_TURN_TIMEOUT:
+        while self._now() - t0 < RENTAL_TURN_TIMEOUT:
             self._check()
             banner = self._ocr_text("rental_banner")
             picking = bool(banner) and self.ocr.match(banner, "选择中")
@@ -2262,7 +2499,7 @@ class Engine:
                 mine = True
                 self.log("info", f"→ 轮到自己（横幅「{banner}」），准备选第 {rental} 只")
                 break
-            if not picking and time.time() - t0 > RENTAL_TURN_GUESS:
+            if not picking and self._now() - t0 > RENTAL_TURN_GUESS:
                 mine = True
                 self.log("warn", f"横幅读不到轮次（当前「{banner or '空白'}」），按房主顺序直接选")
                 break
@@ -2296,16 +2533,16 @@ class Engine:
 
         # 5) 等真人 + 两个 NPC 选完，整页消失。这段全程静默，一个键都不能碰
         self.state = f"{self._stage_name(1)}·等队友选宝可梦"
-        t0 = time.time()
+        t0 = self._now()
         miss = 0
-        while time.time() - t0 < RENTAL_DONE_TIMEOUT:
+        while self._now() - t0 < RENTAL_DONE_TIMEOUT:
             self._check()
             if self._ocr_here("rental_title", ("按顺序选择",)):
                 miss = 0
             else:
                 miss += 1
                 if miss >= 2:  # 连续两次读不到才算走完，防单帧误判
-                    self.log("info", f"四人都选完（等了 {time.time() - t0:.0f} 秒），进入冒险")
+                    self.log("info", f"四人都选完（等了 {self._now() - t0:.0f} 秒），进入冒险")
                     return
             time.sleep(1.0)
         self.log("warn", f"等队友超过 {RENTAL_DONE_TIMEOUT:.0f} 秒，选租借页仍未消失")
@@ -2362,8 +2599,8 @@ class Engine:
         self.say(f"继续模式：第 {idx} 波，等待认出当前画面…")
         self.log("info", f"【继续】从第 {idx} 波接上：先识别当前画面（选路/战斗/捕捉/结算）")
         scene = ""
-        end = time.time() + 90
-        while time.time() < end:
+        end = self._now() + 90
+        while self._now() < end:
             self._check()
             scene = self._scene_now()
             if scene:
@@ -2383,8 +2620,8 @@ class Engine:
             self.press("B", note="不换（继续模式）", wait_ms=1000)
             self._sleep(700)
             scene = ""
-            end = time.time() + 20
-            while time.time() < end:
+            end = self._now() + 20
+            while self._now() < end:
                 self._check()
                 scene = self._scene_now()
                 if scene and scene != "swap":
@@ -2470,9 +2707,9 @@ class Engine:
         self.log("info", f"【③ 选路】等「要走哪条路」，目标第 {route} 条，最长 90s")
         self.say(f"选路：目标第 {route} 条")
         hit = ""
-        deadline = time.time() + 90
-        wide_at = time.time() + 8
-        while time.time() < deadline:
+        deadline = self._now() + 90
+        wide_at = self._now() + 8
+        while self._now() < deadline:
             self._check()
             hit = self._ocr_here("route_prompt", ("要走哪条路", "哪条路"))
             if hit:
@@ -2481,8 +2718,8 @@ class Engine:
             if self._ocr_here("event_panel", ("继续加油", "再接再厉", "加油")):
                 self.press("A", note="推进对话", wait_ms=900)
                 continue
-            if time.time() >= wide_at:
-                wide_at = time.time() + 6
+            if self._now() >= wide_at:
+                wide_at = self._now() + 6
                 if self._ocr_here("route_prompt_wide", ("要走哪条路", "哪条路")):
                     hit = "wide"
                     break
@@ -2501,16 +2738,16 @@ class Engine:
             self.log("info", "光标默认在第 1 条，不按方向键")
         self.press("A", note=f"投票第 {route} 条路", wait_ms=300)
         self.detail = "已投票，准备战斗…"
-        confirmed_at = time.time()
+        confirmed_at = self._now()
         self._route_followup_at = confirmed_at + 3.0
         # 投票后：先等确认句（「和大家一起商量后…决定要走这条路」），
         # 没有确认句就等提示消失；都最多等 6 秒
         end = confirmed_at + 6
-        while time.time() < end:
+        while self._now() < end:
             txt = self._dialog_text()
             # 只是提前预告，不改确认句/路线页的任何按键或等待：
             # 有 NPC 计划就显示对应操作；看见树果显示树果；否则 3 秒后直接预告等待战斗选招。
-            if time.time() >= self._route_followup_at:
+            if self._now() >= self._route_followup_at:
                 self.state = self._route_followup_state(previous, txt, next_index=int(node.get("index") or 1))
             if "决定要走" in txt or "商量" in txt:
                 self.log("see", f"投票确认句：{txt[:24]}")
@@ -2610,7 +2847,7 @@ class Engine:
         elif followup_at is None:
             # 非选路后的路上（如阶段3捕获后走向神兽）：先显示赶路，3 秒后预告最终段。
             self.state = f"{stage_prefix}·继续前进"
-            followup_at = time.time() + 3.0
+            followup_at = self._now() + 3.0
         # 选路后的情况保持“选路”到 3 秒节点；到点后由循环统一更新，避免提前变动。
         self.phase = "事件"
         self.step = int(node.get("index") or 1)
@@ -2618,18 +2855,18 @@ class Engine:
                  f"【⑥ 事件】研究员={npc_researcher}"
                  f" / 背包客={npc_bag}"
                  f" / 树果=系统自动，最长等 {timeout:.0f}s（看到战斗画面就开打）")
-        deadline = time.time() + timeout
+        deadline = self._now() + timeout
         if followup_at is None:
-            followup_at = time.time() + 3.0
+            followup_at = self._now() + 3.0
         followup_at = float(followup_at)
         hit = ""
         # 事件、提问、选路都出现在同一块对话框正文里，一次识别就能分辨，
         # 不必每轮分别查三块 ROI（那样一轮要 3 次 OCR，事件检测会明显滞后）
         panel_kw = ("遇到了研究员", "遇到了背包客", "有树果掉在地上",
                     "交换成", "你希望交换", "要走哪条路")
-        while time.time() < deadline:
+        while self._now() < deadline:
             self._check()
-            if not planned_label and time.time() >= followup_at:
+            if not planned_label and self._now() >= followup_at:
                 self.state = self._battle_wait_state(final_next, battle_index)
             if self._ocr_here("route_prompt", ("要走哪条路", "哪条路")):
                 self.log("see", "还在路线图上（提示未消失）→ 退回选路阶段，不按键")
@@ -2714,8 +2951,8 @@ class Engine:
                 self.press("B", note="选否（不换，B 取消）", wait_ms=1200)
                 self.say("研究员：不换，继续…")
             gone = False
-            end = time.time() + 3.0
-            while time.time() < end:
+            end = self._now() + 3.0
+            while self._now() < end:
                 if not self._ocr_here("researcher_ask", ("交换成", "你希望交换")):
                     gone = True
                     break
@@ -2730,8 +2967,8 @@ class Engine:
             raise StopRequested
 
         # 答完等这一页过去，避免同一句被反复识别
-        end = time.time() + 5
-        while time.time() < end:
+        end = self._now() + 5
+        while self._now() < end:
             if not self._ocr_here("researcher_ask", ("交换成", "你希望交换")):
                 break
             self._sleep(300)
@@ -2779,8 +3016,8 @@ class Engine:
         if mode != "pick":
             self.log("info", "背包客：不反应/空手 → 直接 B 退出，不按 A")
             self.press("B", note="B 退出背包客", wait_ms=800)
-            end = time.time() + 3.0
-            while time.time() < end:
+            end = self._now() + 3.0
+            while self._now() < end:
                 self._check()
                 if not self._bag_list_here():
                     self.log("see", "背包客道具列表已消失")
@@ -2788,8 +3025,8 @@ class Engine:
                 self._sleep(250)
             self.log("warn", "B 后背包客列表还在 → 再按一次 B")
             self.press("B", note="B 退出背包客（重试）", wait_ms=800)
-            end = time.time() + 2.0
-            while time.time() < end:
+            end = self._now() + 2.0
+            while self._now() < end:
                 self._check()
                 if not self._bag_list_here():
                     self.log("see", "背包客道具列表已消失")
@@ -2854,14 +3091,14 @@ class Engine:
         # 每场战斗开始时游戏都会把招式光标重置到第 1 招（掉线重连后也会重置），
         # 所以"已经选过第 N 招"的标记必须每场清空，第一回合重新导航一次。
         self._move_sig = None
-        deadline = time.time() + 300
+        deadline = self._now() + 300
         miss = 0                 # 模板连续不命中的次数，够了才动 OCR（OCR 一次几百毫秒）
         ocr_backoff = 0.0        # OCR 兜底冷却，避免每轮都跑
         last_key, same = "", 0   # 同一画面连续出现多少次（卡死检测）
         blind = 0                # 连续多少次没认到任何战斗界面
         watch = 0                # 结算列表兜底巡检计数
         dialog_at = 0.0          # 下一次允许按 A 推进对话的时间
-        while time.time() < deadline:
+        while self._now() < deadline:
             self._check()
             # 一只都没捕获就被击败/战胜：游戏会直接进「获得了报酬」页，
             # 不会出现捕捉提示。以前这里会空等 300 秒，必须在战斗循环里
@@ -2890,8 +3127,8 @@ class Engine:
                 miss += 1
                 # 模板失配时的兜底：指令栏右下角稳定有「逃走」，用它确认「我在战斗页」。
                 # 没有这层，模板一旦在真机上分数不够，整场会卡到 180 秒超时。
-                if miss >= 2 and time.time() >= ocr_backoff:
-                    ocr_backoff = time.time() + 0.8
+                if miss >= 2 and self._now() >= ocr_backoff:
+                    ocr_backoff = self._now() + 0.8
                     if self._ocr_here("battle_escape", ("逃走",)):
                         key = "战斗"
                         self.log("see", f"{label}：模板没命中，但 OCR 认出「逃走」→ 按战斗页处理")
@@ -2944,17 +3181,18 @@ class Engine:
             # 没认出指令栏：只有「对话框里确实有字」才按一次 A 推进，
             # 其余时间只等不按——绝不盲按。
             blind += 1
-            if time.time() >= dialog_at:
-                dialog_at = time.time() + 1.5
+            if self._now() >= dialog_at:
+                dialog_at = self._now() + 1.5
                 self._ocr_here("event_panel", ("。", "！", "…"))
                 txt = (self._last_see.get("event_panel") or {}).get("text") or ""
                 if len(txt.strip()) >= 4:
                     self.log("see", f"{label}：对话框有字「{txt.strip()[:14]}」→ 按 A 推进")
                     self.press("A", note="推进对话", wait_ms=800)
                     continue
-            if blind % 30 == 0:
+            # 战斗动画期间认不出指令栏是正常现象：约 40 秒才提示一次，避免刷屏
+            if blind % 120 == 0:
                 best = max(self.last_scores.values(), default=0.0)
-                self.log("warn", f"{label}：还没认出指令栏（最高分 {best:.0f}），只等不按键")
+                self.log("info", f"{label}：仍在等待指令栏出现（最高分 {best:.0f}），只等不按键")
             self._sleep(350)
         self.log("warn", f"{label}超时：300 秒内既没进捕捉也没判失败")
         return False
@@ -2976,8 +3214,8 @@ class Engine:
                 raise StopRequested
             self.press("A", note="打开招式菜单", wait_ms=120)
             # 不再等四行属性 OCR；光标箭头出现就说明菜单可操作了。
-            end = time.time() + 3.0
-            while time.time() < end:
+            end = self._now() + 3.0
+            while self._now() < end:
                 self._check()
                 # 菜单展开动画期间单次读数会短暂指到别的行；必须等同一位置
                 # 持续稳定后才能按方向键，不能看到一次箭头就当成当前位置。
@@ -3096,9 +3334,9 @@ class Engine:
         """出招后的目标页：认出这一页 → 立即按 A，不再等名字 OCR。"""
         # 目标框里的「效果」是这一页独有的锚点。只查这一个 ROI，
         # 不再同时读顶部/目标名字（那会多花 1~2 秒）。
-        end = time.time() + 3.0
+        end = self._now() + 3.0
         seen = False
-        while time.time() < end:
+        while self._now() < end:
             self._check()
             if self._target_page_here():
                 seen = True
@@ -3123,12 +3361,15 @@ class Engine:
                 return
         self.log("see", "目标页已识别 → 立即按 A 放技能")
         self.press("A", note="确认目标", wait_ms=150)
-        # 只做一次很短的回看；目标页消失就直接结束，不再固定等 1.6 秒。
-        self._sleep(100)
-        if not self._target_page_here():
-            self.log("see", "技能已放出（目标页消失）")
-            return
-        self.log("warn", "按 A 后目标页还在 → 再按一次 A，不按方向键")
+        # 按 A 后页面切到出招/动画需要一点时间：最多轮询约 1.1 秒等目标页消失，
+        # 消失即结束；一直没消失才补按一次 A（避免动画未切走就误判重试）。
+        _gone_deadline = self._now() + 1.1
+        while self._now() < _gone_deadline:
+            self._sleep(220)
+            if not self._target_page_here():
+                self.log("see", "技能已放出（目标页消失）")
+                return
+        self.log("warn", "按 A 后约 1 秒目标页仍在 → 再按一次 A，不按方向键")
         self.press("A", note="确认目标（重试）", wait_ms=150)
 
     # 只认所有招式条最左侧“凸出来”的深色 > 游标，不读技能条内部的文字/图标。
@@ -3174,13 +3415,13 @@ class Engine:
 
     def _stable_cmd_sel(self, quiet_ms: int = 320, query_timeout: float = 1.6) -> int | None:
         """指令栏高亮也要持续稳定；按 B 返回后的动画帧不能立即当作光标状态。"""
-        end = time.time() + float(query_timeout)
+        end = self._now() + float(query_timeout)
         last = 0
         held_since = 0.0
-        while time.time() < end:
+        while self._now() < end:
             self._sleep(120)
             cur = int(self._cmd_sel() or 0)
-            now = time.time()
+            now = self._now()
             if cur:
                 if cur != last:
                     last, held_since = cur, now
@@ -3205,13 +3446,13 @@ class Engine:
 
     def _stable_move_cursor(self, quiet_ms: int = 600, query_timeout: float = 2.4) -> int:
         """等光标在同一格持续 quiet_ms 才返回；动画、转向和采集延迟中的跳数一律不算。"""
-        end = time.time() + float(query_timeout)
+        end = self._now() + float(query_timeout)
         last = 0
         held_since = 0.0
-        while time.time() < end:
+        while self._now() < end:
             self._sleep(120)
             cur = self._move_cursor_slot()
-            now = time.time()
+            now = self._now()
             if cur:
                 if cur != last:
                     last, held_since = cur, now
@@ -3257,13 +3498,13 @@ class Engine:
     def _stable_dynamax_cursor_focus(self, quiet_ms: int = 320,
                                       query_timeout: float = 1.4) -> bool:
         """极巨化按钮焦点也要持续稳定，不能见一帧黑形就当确认。"""
-        end = time.time() + float(query_timeout)
+        end = self._now() + float(query_timeout)
         last = False
         held_since = 0.0
-        while time.time() < end:
+        while self._now() < end:
             self._sleep(120)
             cur = self._dynamax_cursor_focused()
-            now = time.time()
+            now = self._now()
             if cur:
                 if not last:
                     last, held_since = True, now
@@ -3332,7 +3573,14 @@ class Engine:
             # 未经实机充分验证的超短按。每次只发一次，按后等稳定再决定。
             self.press(direction, note=f"招式光标 {before} 向目标第 {target} 招微调", wait_ms=0)
             self._sleep(360)       # 给游戏和采集链路留出按键后刷新画面的时间
-            cur = self._stable_move_cursor()
+            # 极巨化后的极巨招式菜单换行动画比普通招式菜单久（实机失败截图里
+            # 光标已经停到目标行，但 2.4 秒稳定窗口没等到就按 B 退回了）。
+            # 先延长原地稳定确认；不追加方向键，避免在动画中过冲。
+            cur = self._stable_move_cursor(quiet_ms=600, query_timeout=4.5)
+            if not cur:
+                self.log("info", "方向键后光标稳定较慢 → 原地继续等，不追加方向键")
+                self._sleep(400)
+                cur = self._stable_move_cursor(quiet_ms=700, query_timeout=2.8)
             if not cur:
                 self.log("warn", f"方向键后光标读数未稳定（第 {presses} 次），不继续按")
                 return 0
@@ -3352,7 +3600,7 @@ class Engine:
         target = int(target)
         if target < 1 or target > 4:
             return False
-        cur = self._stable_move_cursor(quiet_ms=700, query_timeout=3.2)
+        cur = self._stable_move_cursor(quiet_ms=700, query_timeout=4.0)
         if not cur:
             # 游标不在招式行时先稳定识别它是否在左侧极巨化按钮上；确认后
             # 才按 RIGHT 返回并重新读技能行。其它未知位置仍不盲按任何键。
@@ -3366,7 +3614,7 @@ class Engine:
             self.log("warn", f"闭环移动后仍无法稳定确认第 {target} 招（最后稳定位置 {moved or '未知'}）→ 不按 A")
             return False
         # 到达后不能立刻出招：再等一个完整稳定窗口，确认没有晚到的输入/连发继续移动。
-        final = self._stable_move_cursor(quiet_ms=650)
+        final = self._stable_move_cursor(quiet_ms=650, query_timeout=4.0)
         if final != target:
             self.log("warn", f"到达后复查光标不稳定（目标 {target}，复查 {final or '未知'}）→ 不按 A")
             return False
@@ -3458,10 +3706,12 @@ class Engine:
             self.log("see", f"自动选招：读到属性词 [{detail}]，没有克制加成 → 用第 1 招")
         return best_slot
 
-    def _read_ball_name(self, strict: bool = False) -> str:
+    def _read_ball_name(self, strict: bool = False, fresh: bool = False) -> str:
         """读选球列表当前球名；只解析 OCR 原文，不把描述里的其他球名当当前球。"""
         # 这里故意不传关键词：关键词匹配会把描述里的「超级球」等误当成当前球。
-        self._ocr_here("ball_name", ())
+        # fresh=True 绕过页面级 OCR 缓存：方向键只改球名/说明的小区域，全屏下采样
+        # 可能不足以刷新 _frame_tok，沿用旧缓存会一直把第一颗球当成当前球。
+        self._ocr_here("ball_name", (), force=fresh)
         info = self._last_see.get("ball_name") or {}
         raw = str(info.get("raw") or info.get("text") or "").strip()
         compact = "".join(raw.split())
@@ -3487,42 +3737,133 @@ class Engine:
             pass
         return ""
 
-    def _pick_ball(self, target: str, direction: str = "right") -> bool:
-        """按一个方向找指定球；绕回第一颗球就停在那里并使用它。
+    def _read_ball_name_settled(self, timeout: float = 1.2,
+                                min_wait: float = 0.0) -> str:
+        """方向键后等球名稳定，再连续两次读到同一名字才算确认。
 
-        判定一圈：打开列表时先记下第一颗球的名字；按同一个方向多次后，
-        再次读到这颗球（或第一颗就是精灵球时再次读到精灵球），就是绕完一圈。
-        找不到指定球时使用当前的第一颗球，不再停下。
+        球列表换球时名字/说明会先变化，短时间抓帧可能读到空串。此前每按一次
+        只读一次，读空就继续按，最后绕回第一颗仍只认得出第一颗；用户设置的
+        「月亮球」明明在列表里也会被漏掉。这里改为在原位置轮询，读不到当前
+        球名就绝不继续往前按。
+        """
+        if min_wait > 0:
+            self._sleep(int(min_wait * 1000))
+        attempts = max(2, int(max(0.0, float(timeout)) / 0.15) + 1)
+        last, streak = "", 0
+        for i in range(attempts):
+            name = self._read_ball_name(fresh=True)
+            if name:
+                streak = streak + 1 if name == last else 1
+                last = name
+                if streak >= 2:
+                    return name
+            else:
+                last, streak = "", 0
+            if i + 1 < attempts:
+                self._sleep(150)
+        return ""
+
+    def _pick_ball(self, target: str, direction: str = "right") -> bool:
+        """按一个方向找指定球。
+
+        判定一圈：每读到过一个球名就记下来；同一个方向继续走后再次读到读过的
+        球名，说明已经绕完一圈。某个位置暂时读不出球名时**继续往前扫**，不能
+        因为一个球没读出文字就停下；只有整圈都读不到任何球名才停止。
+        球种不限：目标是未知球名时，只要读到任意一个球名就返回；找不到目标
+        但读到过其他球名时，也在绕圈结束时使用当时确认到的球。
+        返回 False 表示没找到目标或目标不限（当前确认的球名见 self._last_ball）。
         """
         target = str(target or "精灵球").strip() or "精灵球"
         direction = "left" if str(direction or "right").lower() == "left" else "right"
-        if target not in BALL_NAMES:
-            self.log("error", f"选球失败：未知球名「{target}」，已停止")
-            return False
+        self._last_ball = ""
+        known_target = target in BALL_NAMES
+        if not known_target:
+            self.log("warn", f"选球：方案球名「{target}」不在已知球名中；球种不限，按识别到的实际球使用")
 
         first = ""
-        for i in range(40):
-            name = self._read_ball_name()
-            if name:
-                if not first:
-                    first = name
-                    self.log("see", f"选球：第一颗是「{first}」（方向 {direction}）")
-                if name == target:
-                    self.log("see", f"选球：识别到「{target}」（方向 {direction}）")
-                    return True
-                # 经过至少一次移动后，再次读到第一颗 = 已绕完一圈
-                if i > 0 and first and name == first:
-                    self.log("warn", f"球列表已绕回第一颗「{first}」，没找到「{target}」→ 使用第一颗")
-                    return True
-            self.press(direction.upper(), note=f"下一颗球（{direction}）", wait_ms=300)
-            self._sleep(150)
+        seen: set[str] = set()
+        name = self._read_ball_name_settled(timeout=1.2)
+        if name:
+            first = name
+            seen.add(name)
+            self._last_ball = name
+            self.log("see", f"选球：第一颗是「{first}」（方向 {direction}）")
+            if known_target and name == target:
+                self.log("see", f"选球：识别到「{target}」（方向 {direction}）")
+                return True
+            if not known_target:
+                self.log("see", f"选球：识别到当前球「{name}」（球种不限）")
+                return False
 
-        # OCR 没读到第一颗/没识别出绕圈：按约定仍使用当前球，不直接停下
-        self.log("warn", f"没确认到「{target}」，也未识别出绕圈，使用当前球（方向 {direction}）")
-        return True
+        for moved in range(1, BALL_SCAN_MAX + 1):
+            self.press(direction.upper(), note=f"下一颗球（{direction}）", wait_ms=300)
+            name = self._read_ball_name_settled(timeout=1.5, min_wait=0.2)
+            if not name:
+                # 单个球名读空不是停机条件：继续扫，直到读到别的球名或整圈都读不出。
+                if not seen and moved >= len(BALL_NAMES) + 4:
+                    break
+                continue
+            self._last_ball = name
+            if not first:
+                first = name
+                self.log("see", f"选球：读到可识别球「{first}」（方向 {direction}）")
+            if known_target and name == target:
+                self.log("see", f"选球：识别到「{target}」（方向 {direction}）")
+                return True
+            if not known_target:
+                self.log("see", f"选球：识别到当前球「{name}」（球种不限）")
+                return False
+            if name in seen:
+                self.log("warn", f"球列表已绕回读过的「{name}」，没找到「{target}」→ 当前停在「{name}」")
+                return False
+            seen.add(name)
+
+        if not seen:
+            # 连一个球名都没读到，才能判定“球列表识别不到文字”并安全停止。
+            self._last_ball = ""
+            self.log("warn",
+                     f"选球：球列表走了 {moved} 步仍读不到任何球名 → 停止，不盲投")
+            return False
+
+        # 已经读到过球名，只是长时间没碰到重复/目标：再扫一圈，直到重新确认一个当前球名。
+        # 不能因为“没找到指定球”就停，也不能拿很久以前的位置名字冒充当前球。
+        for _ in range(BALL_SCAN_MAX):
+            self.press(direction.upper(), note=f"继续找可识别的球（{direction}）", wait_ms=300)
+            name = self._read_ball_name_settled(timeout=1.5, min_wait=0.2)
+            if not name:
+                continue
+            self._last_ball = name
+            if known_target and name == target:
+                self.log("see", f"选球：识别到「{target}」（方向 {direction}）")
+                return True
+            self.log("warn", f"选球：没找到「{target}」，继续扫描后停在已识别球「{name}」")
+            return False
+
+        self._last_ball = ""
+        self.log("warn", "选球：继续扫描一圈仍读不到当前球名 → 停止，不盲投")
+        return False
+
+    def _choose_ball_for_throw(self, target: str, direction: str = "right") -> str:
+        """选定真正要投的球；只有确实读到一个球名才返回，绝不按“第一颗”盲投。"""
+        target = str(target or "精灵球").strip() or "精灵球"
+        if self._pick_ball(target, direction):
+            self.log("info", f"选球：已确认指定球「{target}」")
+            return target
+        actual = str(getattr(self, "_last_ball", "") or "").strip()
+        if not actual:
+            self.last_error = (
+                f"选球失败：没找到「{target}」，而且球列表里读不到当前球名；"
+                "无法确认实际用哪颗球，已停止（一个球都没投）"
+            )
+            self.log("error", self.last_error)
+            self._dump_frame("ball_pick_unreadable")
+            raise StopRequested
+        self.log("warn", f"选球：没找到指定球「{target}」，改用已识别球「{actual}」投球")
+        self._dump_frame("ball_pick_miss")
+        return actual
 
     def _stage_capture(self, node: dict[str, Any], final: bool) -> None:
-        """⑤ 捕捉与替换。按球名在球列表里逐个识别，默认精灵球（列表第一颗）。"""
+        """⑤ 捕捉与替换。按球名在球列表里逐个识别；默认精灵球，球种不限但必须读到球名。"""
         idx = int(node.get("index") or 0)
         mode = str(node.get("capture") or ("ball" if final else "skip"))
         stage_prefix = self._stage_name(idx, final)
@@ -3603,23 +3944,9 @@ class Engine:
                 raise StopRequested
         # 球列表已打开：接下来是按方案确认球并投球，提示具体操作；确认投球后切为“捕获中”。
         self.state = f"{stage_prefix}·按照要求投球"
-        if target != "精灵球":
-            if not self._pick_ball(target, direction):
-                self.last_error = (f"选球失败：没有确认到指定球「{target}」，"
-                                   "为避免投错球，已停下（不会改投其他球；请检查球列表/OCR）")
-                self.log("error", self.last_error)
-                self._dump_frame("ball_pick_fail")
-                raise StopRequested
-        else:
-            # 默认精灵球也要确认一次当前确实是精灵球，不能盲信“第一颗”
-            if self._read_ball_name() != "精灵球":
-                if not self._pick_ball("精灵球", direction):
-                    self.last_error = "选球失败：没确认到「精灵球」，已停下（绝不投错球）"
-                    self.log("error", self.last_error)
-                    self._dump_frame("ball_pick_fail")
-                    raise StopRequested
-            self.log("info", "选球：已确认「精灵球」")
-        # 识别到目标球后就别再按右键了：多按一次都会投错球
+        self._last_ball = ""
+        self._choose_ball_for_throw(target, direction)
+        # 选好球后就别再按右键了：多按一次可能把光标移到别的球
         done = False
         for attempt in range(2):
             # 确认已选好球并按下投球的同一时刻切到“捕获中”，覆盖投球动画到下一步之间的空档。
@@ -3643,10 +3970,10 @@ class Engine:
             return
         # 等替换界面：这里**绝不能盲按 A**——替换界面后面就是选路页，A 会直接投票。
         # 节奏：读到对话就按句推进；读不到就 1.8 秒慢推；每轮都先确认是不是已经到选路页。
-        end = time.time() + 30
+        end = self._now() + 30
         found = ""
-        press_at = time.time() + 1.2
-        while time.time() < end:
+        press_at = self._now() + 1.2
+        while self._now() < end:
             self._check()
             if self._ocr_here("route_prompt", ("要走哪条路", "哪条路")):
                 self.log("see", "捕获后已经到选路页 → 结束捕捉阶段（不再按 A）")
@@ -3654,7 +3981,7 @@ class Engine:
             found = self._ocr_here("swap_opt", ("替换同行", "继续前进", "维持现状"))
             if found:
                 break
-            now = time.time()
+            now = self._now()
             if now < press_at:
                 self._sleep(150)
                 continue
@@ -3677,8 +4004,8 @@ class Engine:
             prev_tok = self._frame_tok
             self.press("A", note="推进捕获对话", wait_ms=180)
             changed = False
-            wait_end = time.time() + 0.9
-            while time.time() < wait_end:
+            wait_end = self._now() + 0.9
+            while self._now() < wait_end:
                 self._check()
                 if self._dlg_seq != prev_seq:      # 对话换句了 = 推进成功
                     changed = True
@@ -3705,9 +4032,9 @@ class Engine:
                 if changed:
                     break
                 self.log("warn", "按 A 后页面没变化 → 再按一次 A")
-                press_at = time.time() + 0.3
+                press_at = self._now() + 0.3
             else:
-                press_at = time.time() + 0.6
+                press_at = self._now() + 0.6
         if not found:
             # 没认到替换页：可能已经跳过去了（捕获后直接进战斗/选路），
             # 但绝不能带着可能的队伍页继续。确认一次，发现队伍页就停。
@@ -3735,8 +4062,8 @@ class Engine:
             # B 同时也不会选中「替换同行」，最安全。
             self.press("B", note="不换（B 取消）", wait_ms=1200)
         # 之后只看结果：选项消失=过去了；出现“替换哪只”=选错了，立刻停
-        end = time.time() + 15
-        while time.time() < end:
+        end = self._now() + 15
+        while self._now() < end:
             self._check()
             if not self._ocr_here("swap_opt", ("替换同行", "继续前进", "维持现状")):
                 self.log("see", "替换界面已过去")
@@ -3761,8 +4088,8 @@ class Engine:
         if not swap:
             # 结果对话框：正常是「决定和现在的宝可梦们一起继续前进了！」
             # 如果读到「替换」字样，说明还是选错了 —— 立刻停，让人处理
-            end = time.time() + 3.0
-            while time.time() < end:
+            end = self._now() + 3.0
+            while self._now() < end:
                 self._check()
                 if self._ocr_here("event_panel", ("替换了", "替换成", "换成了", "已经替换")):
                     self.last_error = "替换结果对话框显示「替换」→ 选错了，已停下，请手动处理"
@@ -3807,11 +4134,14 @@ class Engine:
         self._auto_recover = bool(data.get("auto_recover", True))
         self._boss_exit = bool(data.get("boss_shiny_exit", True))
 
-    def _recover_game(self, force: bool = False) -> bool:
+    def _recover_game(self, force: bool = False, *, enable_lan: bool | None = None,
+                      require_initial: bool = False) -> bool:
         """出错卡死时：HOME → X → A 关闭游戏 → A 打开 → A 选用户 → 进游戏。
 
         用户实测的键序；每步之间留 5 秒让 Switch 反应。
-        恢复成功的标志：认出「要保存 / 现在就出发 / 不指定」。
+        恢复成功后先认 21-1 无对话框基准；本地局域网方式必须在该基准上自动完成
+        X → 设置 → L+R+左摇杆 → 白框成功 → A/B 回基准，之后才继续后续开房。
+        enable_lan=None 读取当前开房方式；调试可显式传 True/False。
         """
         # 不看开关、不看 force：神兽闪安全停止后任何恢复/重试都不能碰游戏。
         if self._safety_stop or self._boss_shiny_hit:
@@ -3820,6 +4150,8 @@ class Engine:
             return False
         if not (force or self._auto_recover):
             return False
+        want_lan = self._lan_host_mode_enabled() if enable_lan is None else bool(enable_lan)
+        must_initial = bool(require_initial or want_lan)
         self.state = f"{self._current_stage_name()}·恢复·重启游戏"
         self.log("warn", "【恢复】卡住了 → HOME 回主界面，关闭游戏后重新打开")
         self.press("HOME", note="恢复：回主界面", wait_ms=5000)
@@ -3831,8 +4163,8 @@ class Engine:
             self.press("X", note="恢复：打开关闭菜单", wait_ms=4000)
             if self._ocr_here("home_close_tip", ("将关闭", "关闭正在运行")):
                 self.press("A", note="恢复：选择「关闭」", wait_ms=3000)
-                end = time.time() + 30
-                while time.time() < end:
+                end = self._now() + 30
+                while self._now() < end:
                     self._check()
                     if not self._ocr_here("home_closing", ("正在关闭", "关闭")):
                         break
@@ -3848,22 +4180,531 @@ class Engine:
             self.press("A", note="恢复：确认用户", wait_ms=4000)
         else:
             self.log("warn", "【恢复】没看到选用户页（可能已直接进入）→ 继续等加载")
-        end = time.time() + 240
+        end = self._now() + 240
         last_press = 0.0
-        while time.time() < end:
+        saw_initial = False
+        while self._now() < end:
             self._check()
+            if must_initial and self._lan_initial_visible():
+                self.log("see", "【恢复】已识别到21-1初始画面（无任何对话框的基准状态）")
+                saw_initial = True
+                break
             if self._ocr_here("save_ask", ("要保存", "冒险记录")) or \
                     self._ocr_here("door_menu", ("现在就出发", "现在就要出发", "出发挑战")) or \
                     self._ocr_here("lair_ask", ("哪个宝可梦", "要去找")):
+                if must_initial:
+                    self.last_error = (
+                        "恢复后没有识别到21-1无对话框基准，先看到了洞口/存档页面；"
+                        "已停止，不会在未确认的页面按 A 或打开菜单"
+                    )
+                    self.log("error", self.last_error)
+                    self._dump_frame("recover_no_initial21")
+                    return False
                 self.log("see", "【恢复】完成：已回到洞里，继续跑")
                 self.state = f"{self._stage_name(1)}·准备中"
+                self._game_restarted = True
                 return True
-            if time.time() - last_press >= 3.0:
-                last_press = time.time()
+            if self._now() - last_press >= 3.0:
+                last_press = self._now()
                 self.press("A", note="恢复：等进入游戏", wait_ms=2600)
             self._sleep(200)
-        self.log("error", "【恢复】失败：4 分钟内没进到游戏，已停下")
+        if not saw_initial:
+            self.log("error", "【恢复】失败：4 分钟内没进到游戏，已停下")
+            return False
+        self._game_restarted = True
+        self.state = f"{self._stage_name(1)}·准备中"
+        if want_lan:
+            self.log("info", "【恢复】21-1 已确认：开始自动完成 Switch 本地局域网开启流程")
+            if not self._enable_lan_mode_from_initial():
+                return False
+            self.log("info", "【恢复】本地局域网模式已自动开启，并已回到21-1无对话框基准")
+        self.log("see", "【恢复】完成：已回到21-1基准，继续跑")
+        return True
+
+    # ---------- 21 系列：从 21-1 基准自动开启 Switch 本地局域网 ----------
+    def _lan_host_mode_enabled(self) -> bool:
+        """当前是否配置为本地局域网开房；读不到配置按否处理，不凭空开菜单。"""
+        try:
+            return bool((settings_mod.load().get("host") or {}).get("use_lan"))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _lan_initial_visible(self) -> bool:
+        """21-1 无任何对话框的基准：洞口模板命中，且下方没有对话框/菜单条。"""
+        key, _score = self._hit((LAN_INITIAL_TEMPLATE,))
+        if not key:
+            return False
+        overlay = lan_ui.dialog_overlay_state(self._frame())
+        return not bool(overlay.get("present"))
+
+    def _wait_lan_initial(self, timeout: float = LAN_RETURN_TIMEOUT) -> bool:
+        deadline = self._now() + float(timeout)
+        streak = 0
+        while self._now() < deadline:
+            self._check()
+            if self._lan_initial_visible():
+                streak += 1
+                if streak >= 2:
+                    self.log("see", "识图校验：命中21-1初始基准（无对话框、无白色框）")
+                    return True
+            else:
+                streak = 0
+            self._sleep(180)
         return False
+
+    def _wait_menu_state(self, timeout: float = LAN_MENU_TIMEOUT) -> dict[str, Any]:
+        """连续两次识别到同一个选中格才返回，避免转场/光标闪烁误判。"""
+        deadline = self._now() + float(timeout)
+        last: tuple[int, int] | None = None
+        while self._now() < deadline:
+            self._check()
+            st = lan_ui.menu_state(self._frame())
+            if st.get("menu"):
+                pos = st.get("selected")
+                if last is not None and pos == last:
+                    return st
+                last = pos
+            else:
+                last = None
+            self._sleep(180)
+        return {}
+
+    @staticmethod
+    def _menu_cell_name(pos: tuple[int, int]) -> str:
+        try:
+            return str(lan_ui.MENU_NAMES[int(pos[0])][int(pos[1])])
+        except (IndexError, TypeError, ValueError):
+            return str(pos)
+
+    def _lan_fail(self, message: str, tag: str = "") -> bool:
+        self.last_error = str(message)
+        self.log("error", self.last_error)
+        if tag:
+            self._dump_frame(tag)
+        return False
+
+    def _move_lan_cursor_to_settings(self, first_state: dict[str, Any] | None = None) -> bool:
+        """用每一步重新识图的方式把红底主菜单光标移到右下「设置」。"""
+        st = first_state or self._wait_menu_state()
+        if not st:
+            return self._lan_fail("开启了菜单但没识别到红底十图标主菜单，已停止，不盲按方向键", "lan_menu_miss")
+        pos = st.get("selected")
+        self.log(
+            "see",
+            f"识图·主菜单光标在{self._menu_cell_name(pos)} {pos}（该格亮度 "
+            f"{st.get('cells', [0] * 10)[pos[0] * 5 + pos[1]]:.1f}，红底占比 {st.get('red_ratio', 0):.2f}）",
+        )
+        no_wrap = False
+        attempts = 0
+        same_retry = 0
+        while attempts < 16:
+            if st.get("settings_selected"):
+                self.log(
+                    "see",
+                    f"识图校验：光标已在右下「设置」，该格由白变暗（亮度 "
+                    f"{st.get('cells', [0] * 10)[9]:.1f}），其余九格保持亮色",
+                )
+                return True
+            row, col = st["selected"]
+            before = (int(row), int(col))
+            if row == 0:
+                if col == 0 and not no_wrap:
+                    # 参考图 21-3：左上按左直接绕到右上「记录」，再按一次下到「设置」。
+                    key = "LEFT"
+                elif col < 4:
+                    key = "RIGHT"
+                elif col == 4:
+                    key = "DOWN"
+                else:
+                    return self._lan_fail(f"主菜单光标位置异常：{before}", "lan_menu_bad_cell")
+            else:
+                if col < 4:
+                    key = "RIGHT"
+                elif col > 4:
+                    key = "LEFT"
+                else:
+                    return self._lan_fail(f"主菜单光标位置异常：{before}", "lan_menu_bad_cell")
+            self.press(key, note=f"LAN设置光标：{self._menu_cell_name(before)}", wait_ms=320)
+            attempts += 1
+            nxt = self._wait_menu_state(LAN_MENU_MOVE_TIMEOUT)
+            if not nxt:
+                return self._lan_fail("移动主菜单光标后没识别到红底菜单，已停止，不继续盲按", "lan_menu_lost")
+            after = nxt["selected"]
+            if after == before:
+                if key == "LEFT" and before == (0, 0) and not no_wrap:
+                    no_wrap = True
+                    self.log("warn", "左上按左没有绕到右上，改为按右逐格移动并重新识别")
+                    st = nxt
+                    continue
+                same_retry += 1
+                if same_retry >= 3:
+                    return self._lan_fail(
+                        f"按 {key} 后光标仍在{self._menu_cell_name(before)}，已停止，不继续补按", "lan_menu_stuck")
+                self.log("warn", f"按 {key} 后光标似乎没动，重新按同一方向一次并再次识图")
+                st = nxt
+                continue
+            same_retry = 0
+            self.log(
+                "see",
+                f"光标移动：{self._menu_cell_name(before)} → {self._menu_cell_name(after)}"
+                f"（选中格亮度 {nxt.get('cells', [0] * 10)[after[0] * 5 + after[1]]:.1f}）",
+            )
+            st = nxt
+        return self._lan_fail("移动主菜单光标超过 16 次仍未到达「设置」，已停止", "lan_menu_not_reached")
+
+    def _lan_option_visible(self) -> bool:
+        return bool(self._hit((LAN_OPTION_TEMPLATE,))[0])
+
+    def _wait_lan_option(self, timeout: float = LAN_OPTION_TIMEOUT) -> bool:
+        deadline = self._now() + float(timeout)
+        streak = 0
+        while self._now() < deadline:
+            self._check()
+            if self._lan_option_visible():
+                streak += 1
+                if streak >= 2:
+                    _key, score = self._hit((LAN_OPTION_TEMPLATE,))
+                    text = self._ocr_here("lan_option_title", ("OPTION",), force=True)
+                    self.log(
+                        "see",
+                        f"识图校验：OPTION 设置页标题命中（模板 {score:.0f} 分"
+                        + (f"，OCR「{text}」" if text else "")
+                        + "）",
+                    )
+                    return True
+            else:
+                streak = 0
+            self._sleep(200)
+        return False
+
+    def _lan_progress_now(self) -> bool:
+        """21-5：OPTION 下方的“正在开启局域网模式……请稍等片刻。”"""
+        return bool(self._ocr_here(
+            "lan_progress",
+            ("正在开启局域网模式", "请稍等片刻"),
+            force=True,
+        ))
+
+    def _lan_success_state(self) -> dict[str, Any]:
+        """21-6：大面积白色提示 + 成功文本/模板；同时识别“已结束/关闭”的相反提示。"""
+        frame = self._frame()
+        white = lan_ui.white_panel_ratio(frame)
+        out: dict[str, Any] = {"ok": False, "off": False, "white": round(white, 3),
+                               "template": 0.0, "raw": ""}
+        if white < 0.55:
+            return out
+        _key, score = self._hit((LAN_SUCCESS_TEMPLATE,))
+        out["template"] = round(float(score), 1)
+        if score >= self.templates.threshold(LAN_SUCCESS_TEMPLATE):
+            out["ok"] = True
+            self._last_see["lan_success"] = {"hit": "已切换为局域网模式", "raw": "模板命中"}
+            return out
+        raw = self._ocr_text("lan_success")
+        out["raw"] = raw
+        compact = "".join(str(raw or "").split())
+        self._last_see["lan_success"] = {"hit": "", "raw": raw}
+        pnl = "局域网" in compact
+        if pnl and any(w in compact for w in ("结束", "关闭", "禁用", "断开")):
+            out["off"] = True
+        elif pnl and ("切换" in compact or "开启" in compact):
+            out["ok"] = True
+        return out
+
+    def press_combo(self, holds, press, lead_ms: int = 180, hold_ms: int = 450,
+                    note: str = "") -> None:
+        """按住 holds，再叠加 press；走与 press() 相同的安全闸/采集闸/演练闸。"""
+        if self._safety_stop or self._boss_shiny_hit:
+            raise StopRequested
+        self._last_activity = self._now()
+        self._check()
+        frame_getter = getattr(self, "_frame", None)
+        if (getattr(self, "capture", None) is not None
+                and callable(frame_getter) and frame_getter() is None):
+            self._wait_for_capture_recovery("局域网组合键前没有新鲜画面")
+            self._check()
+        held = [holds] if isinstance(holds, str) else list(holds)
+        pressed = [press] if isinstance(press, str) else list(press)
+        label = "+".join(held + pressed)
+        if self._single_step:
+            self._gate.clear()
+            self.state = f"{self._current_stage_name()}·单步等待：{label}"
+            while not self._gate.is_set():
+                if not self._alive.is_set():
+                    raise StopRequested
+                time.sleep(0.1)
+        self.step_index += 1
+        self.last_action = f"按住{'+'.join(held)}→按{'+'.join(pressed)}" + (f"（{note}）" if note else "")
+        if self._dry_run:
+            self.log("dry", f"[演练] 组合键 {self.last_action}", step=self.step_index)
+        else:
+            self.pad.hold_combo(held, pressed, lead_ms=lead_ms, hold_ms=hold_ms)
+            self.log("act", f"组合键 {self.last_action}", step=self.step_index)
+        self._log_action(note or label)
+
+    def _wait_after_lan_toggle(self, timeout: float) -> tuple[str, dict[str, Any]]:
+        """等组合键后的反馈：success / progress / off / unknown_white / none。"""
+        deadline = self._now() + float(timeout)
+        progress_seen = False
+        while self._now() < deadline:
+            self._check()
+            st = self._lan_success_state()
+            if st.get("ok"):
+                return "success", st
+            if st.get("off"):
+                return "off", st
+            if float(st.get("white", 0.0)) >= 0.55:
+                return "unknown_white", st
+            if self._lan_progress_now():
+                if not progress_seen:
+                    self.log("see", "识图校验：命中21-5底部提示「正在开启局域网模式…请稍等片刻」")
+                    progress_seen = True
+                    self.say("Switch 正在开启局域网模式…")
+                # 看到进度后继续等大白色成功框，最多到外层 timeout；不再重按组合键。
+            elif progress_seen:
+                # 底部进度框可能刚被白色大框覆盖；继续看成功框，短暂空窗不当作失败。
+                pass
+            self._sleep(420)
+        return ("progress" if progress_seen else "none"), {}
+
+    def _return_to_option_after_off(self) -> bool:
+        """把“此前已是开启状态、本次把它关闭”的白色提示收掉并回 OPTION。"""
+        self.press("A", note="关闭局域网结束提示", wait_ms=600)
+        end = self._now() + 8
+        while self._now() < end:
+            self._check()
+            if self._lan_option_visible():
+                return True
+            st = lan_ui.menu_state(self._frame())
+            if st.get("menu"):
+                # 21-6 按 A 可能直接回红底主菜单，光标通常仍在「设置」。
+                if not st.get("settings_selected"):
+                    self.last_error = (
+                        "关闭局域网结束提示后，红底主菜单光标不在「设置」；"
+                        "拒绝再按 A，避免误进其他菜单"
+                    )
+                    self.log("error", self.last_error)
+                    return False
+                self.press("A", note="重新打开设置（光标仍应指向设置）", wait_ms=500)
+                if self._wait_lan_option(8):
+                    return True
+                return False
+            self._sleep(220)
+        return False
+
+    def _toggle_lan_and_wait_success(self) -> bool:
+        """在 OPTION 页按 L+R→LSTICK，并等 21-6 白色成功大框。"""
+        for attempt in range(1, 3):
+            self.say("按住 L+R 并按下左摇杆，开启局域网模式…")
+            self.press_combo(["L", "R"], ["LSTICK"], lead_ms=180, hold_ms=450,
+                             note="开启局域网模式")
+            state, detail = self._wait_after_lan_toggle(LAN_TOGGLE_FEEDBACK_TIMEOUT)
+            if state == "success":
+                self.log("see", "识图校验：命中白色大菜单并确认「已切换为局域网模式」")
+                self._dump_frame("lan_mode_success")
+                return True
+            if state == "progress":
+                self.log("info", f"已看到开启进度，继续等白色成功提示（最多 {LAN_PROGRESS_TIMEOUT:.0f} 秒）")
+                deadline = self._now() + LAN_PROGRESS_TIMEOUT
+                while self._now() < deadline:
+                    self._check()
+                    st = self._lan_success_state()
+                    if st.get("ok"):
+                        self.log("see", "识图校验：命中白色大菜单并确认「已切换为局域网模式」")
+                        self._dump_frame("lan_mode_success")
+                        return True
+                    if st.get("off"):
+                        state, detail = "off", st
+                        break
+                    if float(st.get("white", 0.0)) >= 0.55:
+                        state, detail = "unknown_white", st
+                        break
+                    self._sleep(450)
+                else:
+                    return self._lan_fail(
+                        "局域网模式开启进度出现但超时未看到白色成功提示；已停止，不重复切换",
+                        "lan_success_timeout")
+            if state == "off":
+                self.log("warn", "识图：白色提示显示局域网模式被结束/关闭，说明按下前已是开启状态")
+                if attempt == 1 and self._return_to_option_after_off():
+                    self.log("info", "已回到 OPTION，重新发送一次组合键以确保最终为已开启")
+                    continue
+                return self._lan_fail(
+                    "局域网模式被关闭；未能确认重新开启，已停止，不会继续重复切换",
+                    "lan_toggled_off")
+            if state == "unknown_white":
+                raw = str(detail.get("raw") or "")[:80]
+                return self._lan_fail(
+                    f"组合键后出现白色提示，但未识别为「已切换为局域网模式」（OCR：{raw or '空'}）；"
+                    "已停止，不重复按组合键", "lan_unknown_modal")
+            # none：没有看到任何开启进度/白框。只有仍在 OPTION 才允许再试一次。
+            if attempt == 1 and self._lan_option_visible():
+                self.log("warn", "没有看到局域网开启进度或成功框，确认仍在 OPTION 后重试一次组合键")
+                self._sleep(600)
+                continue
+            return self._lan_fail(
+                "发送 L+R+按下左摇杆后，既没看到开启进度，也没看到白色成功提示；已停止",
+                "lan_toggle_no_feedback")
+        return self._lan_fail("局域网模式未能确认开启，已停止", "lan_toggle_failed")
+
+    def _leave_lan_success_to_initial(self) -> bool:
+        """成功白框按 A；按实际画面回红底主菜单，再按 B 回 21-1 基准。"""
+        self.press("A", note="关闭局域网成功白框", wait_ms=600)
+        end = self._now() + 8
+        where = ""
+        while self._now() < end:
+            self._check()
+            if self._wait_menu_state(0.5):
+                where = "menu"
+                break
+            if self._lan_option_visible():
+                where = "option"
+                break
+            if self._lan_initial_visible():
+                where = "initial"
+                break
+            self._sleep(180)
+        if where == "initial":
+            self.log("see", "识图校验：关闭成功提示后已是21-1无白色框初始画面")
+            return True
+        if where == "option":
+            self.log("info", "按 A 后仍在 OPTION；按 B 回红底主菜单，再按 B 回初始画面")
+            self.press("B", note="OPTION 返回主菜单", wait_ms=500)
+            if not self._wait_menu_state(LAN_MENU_TIMEOUT):
+                return self._lan_fail("退出 OPTION 后没识别到红底主菜单，已停止", "lan_back_menu_miss")
+            where = "menu"
+        if where != "menu":
+            return self._lan_fail("关闭局域网成功提示后没识别到主菜单/OPTION，已停止", "lan_after_success_unknown")
+        self.press("B", note="红底主菜单返回初始画面", wait_ms=500)
+        if not self._wait_lan_initial(LAN_RETURN_TIMEOUT):
+            return self._lan_fail("按 B 后没识别到21-1无对话框初始基准，已停止", "lan_return_initial_miss")
+        self.log("see", "识图校验：已从红底主菜单回到21-1无白色框初始画面")
+        return True
+
+    def _enable_lan_mode_from_initial(self) -> bool:
+        """在 21-1 无对话框基准自动完成本地局域网开启并返回基准。
+
+        仅由恢复重启、或调试按钮调用；每一步先识别，绝不按固定次数移动光标，
+        也不会打开「图鉴/宝可梦/包包/联盟卡/记录/城镇地图/露营/神秘礼物/VS」。
+        """
+        if self._safety_stop or self._boss_shiny_hit:
+            raise StopRequested
+        if self._dry_run:
+            self.log("warn", "演练模式不操作 Switch 菜单，也不发送 L+R+左摇杆；跳过开启局域网")
+            return False
+        if not self._wait_lan_initial(2.0):
+            return self._lan_fail("当前不是21-1无对话框初始画面，拒绝按 X/移动菜单", "lan_initial_missing")
+        self.log("info", "【21系列】从21-1无对话框基准开始：X → 视觉定位设置 → A → 按住L+R并按左摇杆 → 成功白框 → A/B 回基准")
+        self.say("打开游戏主菜单…")
+        self.press("X", note="打开主菜单（LAN 流程）", wait_ms=450)
+        st = self._wait_menu_state()
+        if not st:
+            return self._lan_fail("按 X 后没识别到红底十图标主菜单，已停止，不盲按方向键", "lan_menu_open_miss")
+        if not self._move_lan_cursor_to_settings(st):
+            return False
+        self.say("光标已到「设置」，按 A 进入…")
+        self.press("A", note="进入设置（光标已确认在设置）", wait_ms=450)
+        if not self._wait_lan_option():
+            return self._lan_fail("按 A 后没识别到 OPTION 设置页，可能进入了别的菜单；已停止", "lan_option_miss")
+        if not self._toggle_lan_and_wait_success():
+            return False
+        if not self._leave_lan_success_to_initial():
+            return False
+        self.log("info", "【21系列】本地局域网模式已开启，并已回到21-1无白色框基准")
+        return True
+
+    def _force_restart_game_to_initial(self, timeout: float = 240.0) -> bool:
+        """调试专用：不识别当前页面，直接执行固定重开键序，再等 21-1 基准。
+
+        旧恢复流程按 HOME 后要用 OCR 确认“关闭软件”；这只是给自动化恢复做的
+        保护，不该成为调试的启动门槛。调试时按 HOME（补按一次防漏接）、X 打开
+        关闭菜单、A 关闭游戏，等游戏退干净后 A 重新打开，再按游戏节奏进入。
+        只有最后“有没有回到可操作的 21-1”才用画面校验，失败时给出准确原因。
+        """
+        if self._safety_stop or self._boss_shiny_hit:
+            self.last_error = "已触发神兽安全停手，拒绝执行强制重开"
+            self.log("warn", f"【铁律】{self.last_error}")
+            return False
+        self.state = "调试·退出到桌面"
+        self.phase = "调试"
+        self.last_error = ""
+        self.log(
+            "info",
+            "【强制重开】不依赖当前页面识别：HOME（退出游戏到桌面）→ X（打开关闭菜单）"
+            "→ A（选择关闭游戏）→ 等游戏完全退出 → A（重新打开游戏）"
+            "→ 进入游戏直到21-1最初画面 → 按 X 进入后续步骤",
+        )
+        self.say("调试：按 HOME 退出游戏到桌面…")
+        self.press("HOME", note="强制重开：退出游戏到桌面", wait_ms=2500, hold_ms=180)
+        self.state = "调试·关闭游戏"
+        self.say("调试：按 X 打开关闭菜单，再按 A 关闭游戏…")
+        self.press("X", note="强制重开：打开关闭菜单", wait_ms=1800, hold_ms=120)
+        self.press("A", note="强制重开：选择关闭游戏", wait_ms=8000, hold_ms=120)
+        self.log("info", "【强制重开】已按 A 关闭游戏并等待 8 秒让游戏完全退出；下一步重新打开")
+        self.state = "调试·重新打开游戏"
+        self.say("调试：游戏已退出，按 A 重新打开游戏…")
+        self.press("A", note="强制重开：重新打开游戏", wait_ms=2500, hold_ms=120)
+
+        self.state = "调试·进入游戏到最初画面"
+        self.say("调试：已重新打开游戏，进入直到最初画面（21-1）…")
+        end = self._now() + float(timeout)
+        last_press = self._now()
+        while self._now() < end:
+            self._check()
+            if self._lan_initial_visible():
+                self.log("see", "【强制重开】已识别到21-1无对话框初始画面")
+                self.say("调试：已进入最初画面；下一步按 X 进入后续步骤")
+                self._game_restarted = True
+                self.state = f"{self._stage_name(1)}·准备中"
+                return True
+            if self._ocr_here("user_pick", ("由谁来玩", "游玩软件")):
+                self.press("A", note="强制重开：确认用户", wait_ms=2600)
+                last_press = self._now()
+                continue
+            if self._now() - last_press >= 3.0:
+                self.press("A", note="强制重开：进入游戏", wait_ms=2600)
+                last_press = self._now()
+            self._sleep(200)
+        self.last_error = (
+            "已执行强制重开（HOME×2→X→A 关闭→A 打开），但 4 分钟内没识别到"
+            "21-1 无对话框初始画面；已停止，请检查游戏是否真的重新打开"
+        )
+        self.log("error", self.last_error)
+        self._dump_frame("force_restart_initial_miss")
+        return False
+
+    def debug_restart_enable_lan_and_enter_match(self) -> bool:
+        """调试：无视当前页面，直接退出重开→21-1→开启局域网→进匹配页（不选挑战）。"""
+        if self._safety_stop or self._boss_shiny_hit:
+            self.last_error = "已触发神兽安全停手，拒绝执行调试重开/局域网流程"
+            self.log("warn", f"【铁律】{self.last_error}")
+            return False
+        self.last_error = ""
+        self._game_restarted = False
+        self.state = "调试·退出重开并开启局域网"
+        self.phase = "调试"
+        self.log("info", "【调试】开始：不识别当前页面，直接 HOME→X→A 关闭游戏→A 重开→等21-1→自动开启局域网→返回21-1→进入匹配页（不点大家一起挑战）")
+        if not self._force_restart_game_to_initial():
+            if not self.last_error:
+                self.last_error = "强制重开失败：没有回到21-1初始画面"
+            self.log("error", f"【调试】失败：{self.last_error}")
+            return False
+        self.log("info", "【调试】强制重开已完成并识别到21-1；开始自动开启局域网")
+        self.state = "调试·按X进入菜单并开启局域网"
+        self.say("调试：已到最初画面，按 X 进入菜单并开启局域网…")
+        if not self._enable_lan_mode_from_initial():
+            if not self.last_error:
+                self.last_error = "强制重开已到21-1，但自动开启局域网失败"
+            self.log("error", f"【调试】{self.last_error}")
+            return False
+        self.log("info", "【调试】局域网已开启且已回到21-1；继续按 A 推进对话到匹配页，绝不点击挑战方式")
+        ok = self._stage_enter_lair()
+        if not ok:
+            if not self.last_error:
+                self.last_error = "调试已开启局域网，但没能进入极巨大冒险匹配页"
+            self.log("error", f"【调试】{self.last_error}")
+            return False
+        self.log("info", "【调试】完成：已到极巨大冒险匹配页；按约定没有点击「大家一起挑战」")
+        return True
 
     def _stage_restart(self, timeout: float = 90.0) -> bool:
         """⑧ 收尾：把结算后的画面一路推进到洞口「现在就出发」。
@@ -3889,7 +4730,7 @@ class Engine:
         rot = 0
         unknown = 0
         last_tok = -1
-        deadline = time.time() + max(1.0, float(timeout)) if driving else 0.0
+        deadline = self._now() + max(1.0, float(timeout)) if driving else 0.0
         while True:
             self._check()
             if self._safety_stop or self._boss_shiny_hit:
@@ -3924,7 +4765,7 @@ class Engine:
                 return False
 
             # 先认锚点，再检查超时：最后一秒刚好推进到洞口时不能误报失败。
-            if driving and time.time() > deadline:
+            if driving and self._now() > deadline:
                 self.last_error = f"收尾超过 {timeout:.0f} 秒还没到洞口，已停下（避免无限按 A）"
                 self.log("error", self.last_error)
                 self._dump_frame("restart_timeout")
@@ -4190,10 +5031,10 @@ class Engine:
     def _wait_stable_leave_sel(self, timeout: float = 2.0,
                                avoid: int = 0) -> int | None:
         """等结算列表的高亮稳定落在某一项；avoid>0 时排除该项。"""
-        end = time.time() + timeout
+        end = self._now() + timeout
         last: int | None = None
         streak = 0
-        while time.time() < end:
+        while self._now() < end:
             self._check()
             cur = self._settle_list_sel()
             if cur is not None and cur != avoid:
@@ -4376,7 +5217,7 @@ class Engine:
                 except (OSError, ValueError):
                     rows = []
             mon = str((self.profile or {}).get("name") or "").strip()
-            now = time.time()
+            now = self._now()
             rel = ""
             if image:
                 try:
@@ -4463,7 +5304,7 @@ class Engine:
             tag = _re.sub(r'[\\/:*?"<>|]', "_", tag)[:16]
             # 毫秒 + 进程内递增序号 + 趟次 + 序号避免同一秒内重试覆盖；与真实闪光证据 captures/ 分目录保存。
             self._judge_shot_seq = int(getattr(self, "_judge_shot_seq", 0)) + 1
-            file_name = (f"judge_{time.strftime('%Y%m%d_%H%M%S')}_{int(time.time() * 1000) % 1000:03d}"
+            file_name = (f"judge_{time.strftime('%Y%m%d_%H%M%S')}_{int(self._now() * 1000) % 1000:03d}"
                          f"_{self._judge_shot_seq:04d}_t{self.trips + 1:04d}_i{idx}{'_' + tag if tag else ''}.jpg")
             ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
             if not ok:
@@ -4611,8 +5452,8 @@ class Engine:
     def _detail_shift(self, key: str) -> bool:
         prev = self._detail_name()
         self.press(key, note="切换查看的宝可梦", wait_ms=700)
-        end = time.time() + 2.0
-        while time.time() < end:
+        end = self._now() + 2.0
+        while self._now() < end:
             self._check()
             now = self._detail_name()
             if now and now != prev:
@@ -4896,8 +5737,8 @@ class Engine:
             landed = self._detail_name()
             if not landed:
                 self.log("warn", "切过去后没读出名字 → 再确认一次（最多 1.5 秒）")
-                end = time.time() + 1.5
-                while time.time() < end and not landed:
+                end = self._now() + 1.5
+                while self._now() < end and not landed:
                     self._sleep(200)
                     landed = self._detail_name()
             boss_name = records[boss_idx - 1]["name"] if boss_idx else ""
@@ -4956,40 +5797,16 @@ class Engine:
         self.log("warn", "【铁律】神兽闪=停下等你处理；神兽未闪=绝不带走神兽；只带确认过的普通闪")
         # 结算页上**一个键都不按**（A 会弹菜单，再按就可能把宝可梦带走）。
         # 认不出结算页就停下，绝不盲按。
-        end_wait = time.time() + 40
+        end_wait = self._now() + 40
         seen_title = False
         nudges = 0
-        # 丢球后的捕获动画可能赶上采集卡断流，看门狗会重连。此时“没有新帧”不是结算页识别失败：
-        # 暂停识别计时，等采集恢复后再用完整预算重认；只有看到新鲜画面才允许下结论。
-        self._allow_capture_wait = False
-        capture_wait_started = 0.0
-        while time.time() < end_wait:
+        # 丢球后的捕获动画可能赶上采集断流。没有新鲜画面时保持运行并原地等待，
+        # 逻辑时钟冻结，恢复后仍用原来的识别预算继续，不把“没有画面”当成神兽未闪。
+        while self._now() < end_wait:
             self._check()
             if self._frame() is None:
-                now = time.time()
-                if not self._allow_capture_wait:
-                    self._allow_capture_wait = True
-                    capture_wait_started = now
-                    self.state = "最终段·等待采集恢复"
-                    self.log("warn", "结算识别暂停：当前没有新画面，等待采集卡重连后再继续（不把无画面当成神兽未闪，也不盲按）")
-                waited = now - capture_wait_started
-                if waited >= 90.0:
-                    self._allow_capture_wait = False
-                    self._safety_stop = True
-                    self._notify("incomplete", "", 0.0, True, "采集画面未恢复（一个键都没按）")
-                    self.last_error = f"采集画面 {waited:.0f} 秒没有恢复，没能确认结算页和神兽是否闪光，已安全停下（一个键都没按）"
-                    self.log("error", self.last_error)
-                    raise StopRequested
-                sleep_t0 = time.time()
-                self._sleep(250)
-                # 仅把“没帧等待”的实际时长补回识别预算，不能直接把墙上时钟耗到超时。
-                end_wait += max(0.0, time.time() - sleep_t0)
+                self._wait_for_capture_recovery("结算阶段没有新鲜画面")
                 continue
-            if self._allow_capture_wait:
-                waited = time.time() - capture_wait_started
-                self._allow_capture_wait = False
-                self.state = "最终段·结算"
-                self.log("info", f"采集画面已恢复（无新帧约 {waited:.0f} 秒）→ 重新识别结算页")
             # 模板先判（~5ms）：结算列表帧实测 94 分，其它帧 ≤28 分。
             # 命中就不必再等 0.6~1 秒的 OCR —— 结算页能早好几秒被发现。
             if self._hit(("捉到",))[0] or \
@@ -5008,7 +5825,7 @@ class Engine:
                 break
             # 只在「底部确实有一句新对话」时才按 A 推进；没对话就纯等，绝不盲按。
             # 旧对话残留（>1.5 秒）不算，避免在列表页上把 A 打成「打开菜单」。
-            fresh = bool(self._dialog_text()) and (time.time() - self._dlg_last_t) < 1.5
+            fresh = bool(self._dialog_text()) and (self._now() - self._dlg_last_t) < 1.5
             if fresh and nudges < 8:
                 nudges += 1
                 self._press_step("A", "推进结算动画", timeout=1.0)

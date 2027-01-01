@@ -82,6 +82,25 @@ class HostStartupDetectionTests(unittest.TestCase):
         self.assertTrue(launcher.running)
         self.assertEqual(launcher.last_error, "")
 
+    def test_status_exposes_normal_exit_code_for_room_timeout_diagnosis(self) -> None:
+        """正常等待控制台超时的退出码 0 要能被引擎区分，不能误报成串口/板子异常。"""
+        class _ZeroExitProc:
+            pid = 424244
+            stdout = iter(())
+
+            def poll(self):
+                return 0
+
+            def wait(self, timeout=None):
+                return 0
+
+        launcher = HostLauncher()
+        launcher._proc = _ZeroExitProc()
+        launcher._read()
+        self.assertEqual(launcher.last_exit_code, 0)
+        self.assertEqual(launcher.status()["exit_code"], 0)
+        self.assertTrue(any("返回码 0" in line for line in launcher.logs(10)))
+
 
 if __name__ == "__main__":
     unittest.main()

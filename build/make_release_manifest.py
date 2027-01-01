@@ -68,8 +68,10 @@ def main() -> None:
                     "sha256": sha256(dst), "url": f"{base}/{name}"}
 
     froms = [x.strip().lstrip("v") for x in a.from_versions.split(",") if x.strip()]
-    if len(froms) > 10:
-        raise SystemExit("增量最多支持 10 个旧版本")
+    if len(froms) > 20:
+        # 发布时可能要用同一份清单覆盖本轮全部测试版 + 上一正式版；客户端只按
+        # `from` 列表做成员判断，不依赖旧的 10 项上限。
+        raise SystemExit("增量最多支持 20 个旧版本")
     data: dict = {
         "schema": 1,
         "version": version,
